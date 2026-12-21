@@ -1,3 +1,4 @@
+pub mod album;
 pub mod auth;
 pub mod choice_list;
 pub mod collection;
@@ -8,7 +9,9 @@ pub mod item;
 pub mod tag;
 pub mod template;
 pub mod user;
+pub mod wishlist;
 
+pub use album::*;
 pub use auth::*;
 pub use choice_list::*;
 pub use collection::*;
@@ -19,6 +22,7 @@ pub use item::*;
 pub use tag::*;
 pub use template::*;
 pub use user::*;
+pub use wishlist::*;
 
 use serde::{Deserialize, Deserializer};
 

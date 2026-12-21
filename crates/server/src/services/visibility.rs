@@ -247,6 +247,273 @@ pub async fn cascade_item_data_visibility(
     Ok(())
 }
 
+/// Validates that `candidate_parent_id` exists in `koi_wishlist`, is owned by `owner_id`,
+/// and does not create a cycle when assigned as the parent of `wishlist_id`.
+/// Returns the parent's `final_visibility`.
+pub async fn validate_wishlist_parent(
+    tx: &mut Transaction<'_, Postgres>,
+    owner_id: &str,
+    wishlist_id: Option<&str>,
+    candidate_parent_id: &str,
+) -> Result<String, ApiError> {
+    let rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT id, parent_id, final_visibility FROM koi_wishlist WHERE owner_id = $1",
+    )
+    .bind(owner_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let mut parent_by_id: HashMap<String, Option<String>> = HashMap::with_capacity(rows.len());
+    let mut parent_final_visibility: Option<String> = None;
+
+    for (id, pid, final_vis) in rows {
+        let tid = id.trim().to_string();
+        let tpid = pid
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        if tid == candidate_parent_id {
+            parent_final_visibility = Some(final_vis);
+        }
+        parent_by_id.insert(tid, tpid);
+    }
+
+    let Some(final_vis) = parent_final_visibility else {
+        return Err(ApiError::unprocessable(
+            "Parent wishlist not found.",
+            vec![ConstraintViolation {
+                property_path: "parent".to_string(),
+                message: "Parent wishlist not found.".to_string(),
+                code: None,
+            }],
+        ));
+    };
+
+    if let Some(wl_id) = wishlist_id {
+        if let Err(violation) = detect_parent_cycle(wl_id, candidate_parent_id, &parent_by_id) {
+            return Err(ApiError::unprocessable(
+                violation.message.clone(),
+                vec![violation],
+            ));
+        }
+    }
+
+    Ok(final_vis)
+}
+
+/// Cascades `parent_visibility` and `final_visibility` from a wishlist down to all descendant
+/// wishlists and wishes.
+pub async fn cascade_wishlist_visibility(
+    tx: &mut Transaction<'_, Postgres>,
+    owner_id: &str,
+    root_wishlist_id: &str,
+    root_final_visibility: &str,
+) -> Result<(), ApiError> {
+    let rows: Vec<(String, Option<String>, String)> =
+        sqlx::query_as("SELECT id, parent_id, visibility FROM koi_wishlist WHERE owner_id = $1")
+            .bind(owner_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let mut children_map: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for (id, pid, vis) in rows {
+        if let Some(p) = pid.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            children_map
+                .entry(p.to_string())
+                .or_default()
+                .push((id.trim().to_string(), vis));
+        }
+    }
+
+    let mut queue: Vec<(String, String)> = vec![(
+        root_wishlist_id.to_string(),
+        root_final_visibility.to_string(),
+    )];
+    let mut visited = HashSet::new();
+    visited.insert(root_wishlist_id.to_string());
+
+    while let Some((wl_id, wl_final_vis)) = queue.pop() {
+        let wishes: Vec<(String, String)> =
+            sqlx::query_as("SELECT id, visibility FROM koi_wish WHERE wishlist_id = $1")
+                .bind(&wl_id)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+        for (wish_id, wish_vis) in wishes {
+            let wish_final =
+                compute_final_visibility(&wish_vis, Some(&wl_final_vis)).unwrap_or("private");
+            sqlx::query(
+                "UPDATE koi_wish SET parent_visibility = $1, final_visibility = $2 WHERE id = $3",
+            )
+            .bind(&wl_final_vis)
+            .bind(wish_final)
+            .bind(wish_id.trim())
+            .execute(&mut **tx)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+        }
+
+        if let Some(children) = children_map.get(&wl_id) {
+            for (child_id, child_vis) in children {
+                if !visited.insert(child_id.clone()) {
+                    continue;
+                }
+                let child_final =
+                    compute_final_visibility(child_vis, Some(&wl_final_vis)).unwrap_or("private");
+                sqlx::query(
+                    "UPDATE koi_wishlist SET parent_visibility = $1, final_visibility = $2 WHERE id = $3",
+                )
+                .bind(&wl_final_vis)
+                .bind(child_final)
+                .bind(child_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+                queue.push((child_id.clone(), child_final.to_string()));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Validates that `candidate_parent_id` exists in `koi_album`, is owned by `owner_id`,
+/// and does not create a cycle when assigned as the parent of `album_id`.
+/// Returns the parent's `final_visibility`.
+pub async fn validate_album_parent(
+    tx: &mut Transaction<'_, Postgres>,
+    owner_id: &str,
+    album_id: Option<&str>,
+    candidate_parent_id: &str,
+) -> Result<String, ApiError> {
+    let rows: Vec<(String, Option<String>, String)> =
+        sqlx::query_as("SELECT id, parent_id, final_visibility FROM koi_album WHERE owner_id = $1")
+            .bind(owner_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let mut parent_by_id: HashMap<String, Option<String>> = HashMap::with_capacity(rows.len());
+    let mut parent_final_visibility: Option<String> = None;
+
+    for (id, pid, final_vis) in rows {
+        let tid = id.trim().to_string();
+        let tpid = pid
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        if tid == candidate_parent_id {
+            parent_final_visibility = Some(final_vis);
+        }
+        parent_by_id.insert(tid, tpid);
+    }
+
+    let Some(final_vis) = parent_final_visibility else {
+        return Err(ApiError::unprocessable(
+            "Parent album not found.",
+            vec![ConstraintViolation {
+                property_path: "parent".to_string(),
+                message: "Parent album not found.".to_string(),
+                code: None,
+            }],
+        ));
+    };
+
+    if let Some(a_id) = album_id {
+        if let Err(violation) = detect_parent_cycle(a_id, candidate_parent_id, &parent_by_id) {
+            return Err(ApiError::unprocessable(
+                violation.message.clone(),
+                vec![violation],
+            ));
+        }
+    }
+
+    Ok(final_vis)
+}
+
+/// Cascades `parent_visibility` and `final_visibility` from an album down to all descendant
+/// albums and photos.
+pub async fn cascade_album_visibility(
+    tx: &mut Transaction<'_, Postgres>,
+    owner_id: &str,
+    root_album_id: &str,
+    root_final_visibility: &str,
+) -> Result<(), ApiError> {
+    let rows: Vec<(String, Option<String>, String)> =
+        sqlx::query_as("SELECT id, parent_id, visibility FROM koi_album WHERE owner_id = $1")
+            .bind(owner_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let mut children_map: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for (id, pid, vis) in rows {
+        if let Some(p) = pid.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            children_map
+                .entry(p.to_string())
+                .or_default()
+                .push((id.trim().to_string(), vis));
+        }
+    }
+
+    let mut queue: Vec<(String, String)> =
+        vec![(root_album_id.to_string(), root_final_visibility.to_string())];
+    let mut visited = HashSet::new();
+    visited.insert(root_album_id.to_string());
+
+    while let Some((album_id, album_final_vis)) = queue.pop() {
+        let photos: Vec<(String, String)> =
+            sqlx::query_as("SELECT id, visibility FROM koi_photo WHERE album_id = $1")
+                .bind(&album_id)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+        for (photo_id, photo_vis) in photos {
+            let photo_final =
+                compute_final_visibility(&photo_vis, Some(&album_final_vis)).unwrap_or("private");
+            sqlx::query(
+                "UPDATE koi_photo SET parent_visibility = $1, final_visibility = $2 WHERE id = $3",
+            )
+            .bind(&album_final_vis)
+            .bind(photo_final)
+            .bind(photo_id.trim())
+            .execute(&mut **tx)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+        }
+
+        if let Some(children) = children_map.get(&album_id) {
+            for (child_id, child_vis) in children {
+                if !visited.insert(child_id.clone()) {
+                    continue;
+                }
+                let child_final = compute_final_visibility(child_vis, Some(&album_final_vis))
+                    .unwrap_or("private");
+                sqlx::query(
+                    "UPDATE koi_album SET parent_visibility = $1, final_visibility = $2 WHERE id = $3",
+                )
+                .bind(&album_final_vis)
+                .bind(child_final)
+                .bind(child_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+                queue.push((child_id.clone(), child_final.to_string()));
+            }
+        }
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

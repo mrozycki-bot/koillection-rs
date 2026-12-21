@@ -191,37 +191,90 @@ export class YewSpaAdapter implements AppAdapter {
     await expect(this.page.getByTestId('collection-detail')).toBeVisible();
   }
 
-  // --- Stage 6+ placeholders ---
+  // --- Stage 6: Wishlists, Wishes, Albums & Photos ---
 
   async createWishlist(
-    _name: string,
-    _visibility?: 'public' | 'internal' | 'private'
+    name: string,
+    visibility?: 'public' | 'internal' | 'private'
   ): Promise<string> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/wishlists/add');
+    await expect(this.page.getByTestId('wishlist-form')).toBeVisible();
+    await this.page.getByTestId('wishlist-name-input').fill(name);
+    if (visibility) {
+      await this.page.getByTestId('wishlist-visibility-select').selectOption(visibility);
+    }
+    await this.page.getByTestId('wishlist-submit').click();
+    await expect(this.page).toHaveURL(/\/wishlists\/[0-9a-f-]{36}/);
+    const match = this.page.url().match(/\/wishlists\/([0-9a-f-]{36})/);
+    if (!match) {
+      throw new Error(`Could not extract wishlist ID from URL: ${this.page.url()}`);
+    }
+    return match[1];
   }
 
-  async createWish(_wishlistId: string, _name: string, _price?: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async createWish(wishlistId: string, name: string, price?: string): Promise<void> {
+    await this.page.goto(`/wishlists/${wishlistId}/wishes/add`);
+    await expect(this.page.getByTestId('wish-form')).toBeVisible();
+    await this.page.getByTestId('wish-name-input').fill(name);
+    if (price !== undefined) {
+      await this.page.getByTestId('wish-price-input').fill(price);
+    }
+    await this.page.getByTestId('wish-submit').click();
+    await expect(this.page).toHaveURL(new RegExp(`/wishlists/${wishlistId}$`));
+    await expect(this.page.getByTestId('wishlist-detail')).toBeVisible();
   }
 
-  async transferFirstWishToCollection(_wishlistId: string, _collectionId: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async transferFirstWishToCollection(wishlistId: string, collectionId: string): Promise<void> {
+    await this.page.goto(`/wishlists/${wishlistId}`);
+    await expect(this.page.getByTestId('wishlist-detail')).toBeVisible();
+    await this.page.getByTestId('transfer-wish-btn').first().click();
+    await expect(this.page.getByTestId('transfer-wish-panel')).toBeVisible();
+    const colSelect = this.page.getByTestId('transfer-collection-select');
+    await expect(colSelect.locator(`option[value="${collectionId}"]`)).toBeAttached();
+    await colSelect.selectOption(collectionId);
+    await this.page.getByTestId('transfer-confirm-btn').click();
+    await expect(this.page).toHaveURL(/\/items\/[0-9a-f-]{36}/);
+    await expect(this.page.getByTestId('item-detail')).toBeVisible();
   }
 
   async createAlbum(
-    _title: string,
-    _visibility?: 'public' | 'internal' | 'private'
+    title: string,
+    visibility?: 'public' | 'internal' | 'private'
   ): Promise<string> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/albums/add');
+    await expect(this.page.getByTestId('album-form')).toBeVisible();
+    await this.page.getByTestId('album-title-input').fill(title);
+    if (visibility) {
+      await this.page.getByTestId('album-visibility-select').selectOption(visibility);
+    }
+    await this.page.getByTestId('album-submit').click();
+    await expect(this.page).toHaveURL(/\/albums\/[0-9a-f-]{36}/);
+    const match = this.page.url().match(/\/albums\/([0-9a-f-]{36})/);
+    if (!match) {
+      throw new Error(`Could not extract album ID from URL: ${this.page.url()}`);
+    }
+    return match[1];
   }
 
-  async createPhoto(_albumId: string, _title: string, _imageBuffer: Buffer): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async createPhoto(albumId: string, title: string, imageBuffer: Buffer): Promise<void> {
+    await this.page.goto(`/albums/${albumId}/photos/add`);
+    await expect(this.page.getByTestId('photo-form')).toBeVisible();
+    await this.page.getByTestId('photo-title-input').fill(title);
+    await this.page.getByTestId('photo-image-input').setInputFiles({
+      name: 'photo.png',
+      mimeType: 'image/png',
+      buffer: imageBuffer,
+    });
+    await this.page.getByTestId('photo-submit').click();
+    await expect(this.page).toHaveURL(new RegExp(`/albums/${albumId}$`));
+    await expect(this.page.getByTestId('album-detail')).toBeVisible();
   }
 
-  async expectAlbumPhotoVisible(_title: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async expectAlbumPhotoVisible(title: string): Promise<void> {
+    await expect(this.page.getByTestId('album-detail')).toContainText(title);
   }
+
+  // --- Stage 7+ placeholders ---
 
   async lendItem(_itemId: string, _lentTo: string): Promise<void> {
     throw new Error('Not implemented in Stage 2');

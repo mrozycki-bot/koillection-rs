@@ -52,6 +52,30 @@ pub enum Route {
     ChoiceListEdit { id: String },
     #[at("/signatures")]
     Signatures,
+    #[at("/wishlists")]
+    Wishlists,
+    #[at("/wishlists/add")]
+    WishlistAdd,
+    #[at("/wishlists/:id")]
+    WishlistDetail { id: String },
+    #[at("/wishlists/:id/edit")]
+    WishlistEdit { id: String },
+    #[at("/wishlists/:id/wishes/add")]
+    WishAdd { id: String },
+    #[at("/wishes/:id/edit")]
+    WishEdit { id: String },
+    #[at("/albums")]
+    Albums,
+    #[at("/albums/add")]
+    AlbumAdd,
+    #[at("/albums/:id")]
+    AlbumDetail { id: String },
+    #[at("/albums/:id/edit")]
+    AlbumEdit { id: String },
+    #[at("/albums/:id/photos/add")]
+    PhotoAdd { id: String },
+    #[at("/photos/:id/edit")]
+    PhotoEdit { id: String },
     #[not_found]
     #[at("/404")]
     NotFound,

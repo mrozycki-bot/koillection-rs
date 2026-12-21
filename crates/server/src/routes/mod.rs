@@ -1,3 +1,4 @@
+pub mod albums;
 pub mod auth;
 pub mod choice_lists;
 pub mod collections;
@@ -5,10 +6,13 @@ pub mod data;
 pub mod display_configurations;
 pub mod docs;
 pub mod items;
+pub mod photos;
 pub mod tag_categories;
 pub mod tags;
 pub mod templates;
 pub mod users;
+pub mod wishes;
+pub mod wishlists;
 
 use axum::extract::Request;
 use axum::middleware::{self, Next};
@@ -238,6 +242,94 @@ pub fn build_router(state: AppState) -> Router {
                 .patch(choice_lists::update_choice_list)
                 .delete(choice_lists::delete_choice_list),
         )
+        // Wishlists endpoints
+        .route(
+            "/api/wishlists",
+            get(wishlists::list_wishlists).post(wishlists::create_wishlist),
+        )
+        .route(
+            "/api/wishlists/{id}",
+            get(wishlists::get_wishlist)
+                .put(wishlists::update_wishlist)
+                .patch(wishlists::update_wishlist)
+                .delete(wishlists::delete_wishlist),
+        )
+        .route(
+            "/api/wishlists/{id}/children",
+            get(wishlists::list_wishlist_children),
+        )
+        .route(
+            "/api/wishlists/{id}/parent",
+            get(wishlists::get_wishlist_parent),
+        )
+        .route(
+            "/api/wishlists/{id}/wishes",
+            get(wishlists::list_wishlist_wishes),
+        )
+        .route(
+            "/api/wishlists/{id}/image",
+            post(wishlists::upload_wishlist_image),
+        )
+        .route(
+            "/api/wishlists/{id}/breadcrumbs",
+            get(wishlists::get_wishlist_breadcrumbs),
+        )
+        .route(
+            "/api/wishlists/{id}/sort-wishes",
+            post(wishlists::sort_wishlist_wishes),
+        )
+        // Wishes endpoints
+        .route(
+            "/api/wishes",
+            get(wishes::list_wishes).post(wishes::create_wish),
+        )
+        .route(
+            "/api/wishes/{id}",
+            get(wishes::get_wish)
+                .put(wishes::update_wish)
+                .patch(wishes::update_wish)
+                .delete(wishes::delete_wish),
+        )
+        .route("/api/wishes/{id}/wishlist", get(wishes::get_wish_wishlist))
+        .route("/api/wishes/{id}/image", post(wishes::upload_wish_image))
+        .route("/api/wishes/{id}/transfer", post(wishes::transfer_wish))
+        // Albums endpoints
+        .route(
+            "/api/albums",
+            get(albums::list_albums).post(albums::create_album),
+        )
+        .route(
+            "/api/albums/{id}",
+            get(albums::get_album)
+                .put(albums::update_album)
+                .patch(albums::update_album)
+                .delete(albums::delete_album),
+        )
+        .route(
+            "/api/albums/{id}/children",
+            get(albums::list_album_children),
+        )
+        .route("/api/albums/{id}/parent", get(albums::get_album_parent))
+        .route("/api/albums/{id}/photos", get(albums::list_album_photos))
+        .route("/api/albums/{id}/image", post(albums::upload_album_image))
+        .route(
+            "/api/albums/{id}/breadcrumbs",
+            get(albums::get_album_breadcrumbs),
+        )
+        // Photos endpoints
+        .route(
+            "/api/photos",
+            get(photos::list_photos).post(photos::create_photo),
+        )
+        .route(
+            "/api/photos/{id}",
+            get(photos::get_photo)
+                .put(photos::update_photo)
+                .patch(photos::update_photo)
+                .delete(photos::delete_photo),
+        )
+        .route("/api/photos/{id}/album", get(photos::get_photo_album))
+        .route("/api/photos/{id}/image", post(photos::upload_photo_image))
         // SPA DisplayConfiguration endpoints
         .route(
             "/api/me/display-configurations",

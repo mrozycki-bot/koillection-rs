@@ -268,6 +268,259 @@ pub async fn recompute_user_collections_cached_values(
     Ok(())
 }
 
+/// Leaf count row grouped by `(parent_id, final_visibility)` for wishlists (`wishes`) or albums (`photos`).
+#[derive(Debug, Clone)]
+pub struct VisibilityLeafCount {
+    pub parent_id: String,
+    pub visibility: String,
+    pub total: i64,
+}
+
+/// Pure tree calculation for Wishlist (`counter_key = "wishes"`) and Album (`counter_key = "photos"`)
+/// matching Legacy PHP `CachedValuesCalculator::computeTree(..., $withPrices = false)`.
+pub fn compute_counter_tree_cached_values(
+    tree: &[TreeNode],
+    leaf_counts: &[VisibilityLeafCount],
+    counter_key: &str,
+) -> HashMap<String, Value> {
+    let mut visibilities: HashMap<String, String> = HashMap::with_capacity(tree.len());
+    let mut children: HashMap<String, Vec<String>> = HashMap::with_capacity(tree.len());
+    let mut roots: Vec<String> = Vec::new();
+
+    for node in tree {
+        visibilities.insert(node.id.clone(), node.visibility.clone());
+        children.entry(node.id.clone()).or_default();
+        if let Some(ref pid) = node.parent_id {
+            children
+                .entry(pid.clone())
+                .or_default()
+                .push(node.id.clone());
+        } else {
+            roots.push(node.id.clone());
+        }
+    }
+
+    let mut ordered_ids: Vec<String> = Vec::with_capacity(tree.len());
+    let mut seen: HashSet<String> = HashSet::with_capacity(tree.len());
+    let mut stack: Vec<String> = roots.into_iter().rev().collect();
+
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        ordered_ids.push(id.clone());
+        if let Some(kids) = children.get(&id) {
+            for kid in kids.iter().rev() {
+                stack.push(kid.clone());
+            }
+        }
+    }
+
+    // Map: id -> (bucket_key -> (children_count, leaf_count))
+    let mut counters: HashMap<String, BTreeMap<String, (i64, i64)>> =
+        HashMap::with_capacity(ordered_ids.len());
+
+    for id in &ordered_ids {
+        let mut buckets: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+        for vis in Visibility::ALL {
+            buckets.insert(format!("{vis}Counters"), (0, 0));
+        }
+        if let Some(kids) = children.get(id) {
+            for kid in kids {
+                if let Some(vis) = visibilities.get(kid) {
+                    if let Some(entry) = buckets.get_mut(&format!("{vis}Counters")) {
+                        entry.0 += 1;
+                    }
+                }
+            }
+        }
+        counters.insert(id.clone(), buckets);
+    }
+
+    for lc in leaf_counts {
+        if let Some(buckets) = counters.get_mut(&lc.parent_id) {
+            if let Some(entry) = buckets.get_mut(&format!("{}Counters", lc.visibility)) {
+                entry.1 += lc.total;
+            }
+        }
+    }
+
+    for id in ordered_ids.iter().rev() {
+        if let Some(kids) = children.get(id) {
+            let child_buckets: Vec<BTreeMap<String, (i64, i64)>> = kids
+                .iter()
+                .filter_map(|kid| counters.get(kid).cloned())
+                .collect();
+            if let Some(parent_buckets) = counters.get_mut(id) {
+                for cb in &child_buckets {
+                    for (k, (c_children, c_leaves)) in cb {
+                        let entry = parent_buckets.entry(k.clone()).or_insert((0, 0));
+                        entry.0 += c_children;
+                        entry.1 += c_leaves;
+                    }
+                }
+            }
+        }
+    }
+
+    counters
+        .into_iter()
+        .map(|(id, buckets)| {
+            let mut counters_obj = serde_json::Map::new();
+            for (bucket_key, (c_children, c_leaves)) in buckets {
+                let mut inner = serde_json::Map::new();
+                inner.insert("children".to_string(), Value::from(c_children));
+                inner.insert(counter_key.to_string(), Value::from(c_leaves));
+                counters_obj.insert(bucket_key, Value::Object(inner));
+            }
+            let mut root_obj = serde_json::Map::new();
+            root_obj.insert("counters".to_string(), Value::Object(counters_obj));
+            (id, Value::Object(root_obj))
+        })
+        .collect()
+}
+
+/// Builds an empty `cached_values` JSON object for a newly created Wishlist (`"wishes"`) or Album (`"photos"`).
+pub fn empty_counter_cached_values(counter_key: &str) -> Value {
+    let mut counters_obj = serde_json::Map::new();
+    for vis in Visibility::ALL {
+        let mut inner = serde_json::Map::new();
+        inner.insert("children".to_string(), Value::from(0));
+        inner.insert(counter_key.to_string(), Value::from(0));
+        counters_obj.insert(format!("{vis}Counters"), Value::Object(inner));
+    }
+    let mut root_obj = serde_json::Map::new();
+    root_obj.insert("counters".to_string(), Value::Object(counters_obj));
+    Value::Object(root_obj)
+}
+
+/// Recomputes `cached_values` for all wishlists owned by `owner_id` inside the active transaction.
+pub async fn recompute_user_wishlists_cached_values(
+    tx: &mut Transaction<'_, Postgres>,
+    owner_id: &str,
+) -> Result<(), ApiError> {
+    let rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT id, parent_id, final_visibility FROM koi_wishlist WHERE owner_id = $1",
+    )
+    .bind(owner_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    if rows.is_empty() {
+        return Ok(());
+    }
+
+    let tree: Vec<TreeNode> = rows
+        .into_iter()
+        .map(|(id, parent_id, visibility)| TreeNode {
+            id: id.trim().to_string(),
+            parent_id: parent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string),
+            visibility,
+        })
+        .collect();
+
+    let count_rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT wishlist_id, final_visibility, COUNT(*)::bigint \
+         FROM koi_wish \
+         WHERE owner_id = $1 AND wishlist_id IS NOT NULL \
+         GROUP BY wishlist_id, final_visibility",
+    )
+    .bind(owner_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let leaf_counts: Vec<VisibilityLeafCount> = count_rows
+        .into_iter()
+        .map(|(wishlist_id, visibility, total)| VisibilityLeafCount {
+            parent_id: wishlist_id.trim().to_string(),
+            visibility,
+            total,
+        })
+        .collect();
+
+    let computed = compute_counter_tree_cached_values(&tree, &leaf_counts, "wishes");
+
+    for (id, json_val) in computed {
+        sqlx::query("UPDATE koi_wishlist SET cached_values = $1 WHERE id = $2")
+            .bind(json_val)
+            .bind(&id)
+            .execute(&mut **tx)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    }
+
+    Ok(())
+}
+
+/// Recomputes `cached_values` for all albums owned by `owner_id` inside the active transaction.
+pub async fn recompute_user_albums_cached_values(
+    tx: &mut Transaction<'_, Postgres>,
+    owner_id: &str,
+) -> Result<(), ApiError> {
+    let rows: Vec<(String, Option<String>, String)> =
+        sqlx::query_as("SELECT id, parent_id, final_visibility FROM koi_album WHERE owner_id = $1")
+            .bind(owner_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    if rows.is_empty() {
+        return Ok(());
+    }
+
+    let tree: Vec<TreeNode> = rows
+        .into_iter()
+        .map(|(id, parent_id, visibility)| TreeNode {
+            id: id.trim().to_string(),
+            parent_id: parent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string),
+            visibility,
+        })
+        .collect();
+
+    let count_rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT album_id, final_visibility, COUNT(*)::bigint \
+         FROM koi_photo \
+         WHERE owner_id = $1 AND album_id IS NOT NULL \
+         GROUP BY album_id, final_visibility",
+    )
+    .bind(owner_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let leaf_counts: Vec<VisibilityLeafCount> = count_rows
+        .into_iter()
+        .map(|(album_id, visibility, total)| VisibilityLeafCount {
+            parent_id: album_id.trim().to_string(),
+            visibility,
+            total,
+        })
+        .collect();
+
+    let computed = compute_counter_tree_cached_values(&tree, &leaf_counts, "photos");
+
+    for (id, json_val) in computed {
+        sqlx::query("UPDATE koi_album SET cached_values = $1 WHERE id = $2")
+            .bind(json_val)
+            .bind(&id)
+            .execute(&mut **tx)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,5 +605,47 @@ mod tests {
         assert_eq!(child_pub.counters["internalCounters"].children, 1);
         assert_eq!(child_pub.counters["publicCounters"].items, 3);
         assert_eq!(child_pub.counters["internalCounters"].items, 5);
+    }
+
+    #[test]
+    fn aggregates_wishlist_and_album_counter_trees_without_prices() {
+        let tree = vec![
+            TreeNode {
+                id: "wl_root".to_string(),
+                parent_id: None,
+                visibility: "public".to_string(),
+            },
+            TreeNode {
+                id: "wl_child".to_string(),
+                parent_id: Some("wl_root".to_string()),
+                visibility: "internal".to_string(),
+            },
+        ];
+        let leaf_counts = vec![
+            VisibilityLeafCount {
+                parent_id: "wl_root".to_string(),
+                visibility: "public".to_string(),
+                total: 2,
+            },
+            VisibilityLeafCount {
+                parent_id: "wl_child".to_string(),
+                visibility: "internal".to_string(),
+                total: 3,
+            },
+        ];
+
+        let wl_res = compute_counter_tree_cached_values(&tree, &leaf_counts, "wishes");
+        let root_val = &wl_res["wl_root"];
+        assert!(root_val.get("prices").is_none());
+        assert_eq!(root_val["counters"]["publicCounters"]["wishes"], 2);
+        assert_eq!(root_val["counters"]["internalCounters"]["wishes"], 3);
+        assert_eq!(root_val["counters"]["internalCounters"]["children"], 1);
+        assert_eq!(root_val["counters"]["privateCounters"]["wishes"], 0);
+
+        let album_res = compute_counter_tree_cached_values(&tree, &leaf_counts, "photos");
+        let album_root = &album_res["wl_root"];
+        assert!(album_root.get("prices").is_none());
+        assert_eq!(album_root["counters"]["publicCounters"]["photos"], 2);
+        assert_eq!(album_root["counters"]["internalCounters"]["photos"], 3);
     }
 }

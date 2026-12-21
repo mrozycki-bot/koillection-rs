@@ -2,6 +2,9 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::auth::{AuthContext, AuthProvider};
+use crate::pages::album_detail::AlbumDetailPage;
+use crate::pages::album_form::AlbumFormPage;
+use crate::pages::albums::AlbumsPage;
 use crate::pages::batch_tagging::BatchTaggingPage;
 use crate::pages::choice_list_form::ChoiceListFormPage;
 use crate::pages::choice_lists::ChoiceListsPage;
@@ -12,6 +15,7 @@ use crate::pages::first_connection::FirstConnectionPage;
 use crate::pages::item_detail::ItemDetailPage;
 use crate::pages::item_form::ItemFormPage;
 use crate::pages::login::LoginPage;
+use crate::pages::photo_form::PhotoFormPage;
 use crate::pages::signatures::SignaturesPage;
 use crate::pages::tag_categories::TagCategoriesPage;
 use crate::pages::tag_category_form::TagCategoryFormPage;
@@ -20,6 +24,10 @@ use crate::pages::tag_form::TagFormPage;
 use crate::pages::tags::TagsPage;
 use crate::pages::template_form::TemplateFormPage;
 use crate::pages::templates::TemplatesPage;
+use crate::pages::wish_form::WishFormPage;
+use crate::pages::wishlist_detail::WishlistDetailPage;
+use crate::pages::wishlist_form::WishlistFormPage;
+use crate::pages::wishlists::WishlistsPage;
 use crate::router::Route;
 
 #[function_component(HomeRedirect)]
@@ -64,6 +72,18 @@ fn switch(route: Route) -> Html {
         Route::ChoiceListAdd => html! { <ChoiceListFormPage /> },
         Route::ChoiceListEdit { id } => html! { <ChoiceListFormPage id={Some(id)} /> },
         Route::Signatures => html! { <SignaturesPage /> },
+        Route::Wishlists => html! { <WishlistsPage /> },
+        Route::WishlistAdd => html! { <WishlistFormPage /> },
+        Route::WishlistDetail { id } => html! { <WishlistDetailPage {id} /> },
+        Route::WishlistEdit { id } => html! { <WishlistFormPage id={Some(id)} /> },
+        Route::WishAdd { id } => html! { <WishFormPage default_wishlist_id={Some(id)} /> },
+        Route::WishEdit { id } => html! { <WishFormPage wish_id={Some(id)} /> },
+        Route::Albums => html! { <AlbumsPage /> },
+        Route::AlbumAdd => html! { <AlbumFormPage /> },
+        Route::AlbumDetail { id } => html! { <AlbumDetailPage {id} /> },
+        Route::AlbumEdit { id } => html! { <AlbumFormPage id={Some(id)} /> },
+        Route::PhotoAdd { id } => html! { <PhotoFormPage default_album_id={Some(id)} /> },
+        Route::PhotoEdit { id } => html! { <PhotoFormPage photo_id={Some(id)} /> },
         Route::NotFound => html! { <HomeRedirect /> },
     }
 }

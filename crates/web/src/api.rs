@@ -1,16 +1,19 @@
 use gloo_net::http::Request;
 use gloo_storage::{LocalStorage, Storage};
 use koillection_shared::{
-    ApiErrorBody, AuthSessionResponse, AuthStatusResponse, BatchTaggingRequest,
-    BatchTaggingResponse, BreadcrumbItem, ChoiceListCreateRequest, ChoiceListDto,
-    ChoiceListUpdateRequest, CollectionCreateRequest, CollectionDto, CollectionUpdateRequest,
-    DatumCreateRequest, DatumDto, DatumUpdateRequest, DeleteUnusedTagsResponse,
-    DisplayConfigurationPatch, DisplayConfigurationSpaDto, FieldCreateRequest, FieldDto,
-    FieldUpdateRequest, FirstConnectionRequest, GuessItemNameResponse, ItemAutocompleteItem,
-    ItemCreateRequest, ItemDto, ItemUpdateRequest, LoginRequest, RootDisplayConfigurationsResponse,
-    SignatureDto, SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto,
-    TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest, TemplateCreateRequest,
-    TemplateDto, TemplateUpdateRequest,
+    AlbumCreateRequest, AlbumDto, AlbumUpdateRequest, ApiErrorBody, AuthSessionResponse,
+    AuthStatusResponse, BatchTaggingRequest, BatchTaggingResponse, BreadcrumbItem,
+    ChoiceListCreateRequest, ChoiceListDto, ChoiceListUpdateRequest, CollectionCreateRequest,
+    CollectionDto, CollectionUpdateRequest, DatumCreateRequest, DatumDto, DatumUpdateRequest,
+    DeleteUnusedTagsResponse, DisplayConfigurationPatch, DisplayConfigurationSpaDto,
+    FieldCreateRequest, FieldDto, FieldUpdateRequest, FirstConnectionRequest,
+    GuessItemNameResponse, ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemUpdateRequest,
+    LoginRequest, PhotoCreateRequest, PhotoDto, PhotoUpdateRequest,
+    RootDisplayConfigurationsResponse, SignatureDto, SortWishesRequest, SuggestedFieldDto,
+    TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest,
+    TagCreateRequest, TagDto, TagUpdateRequest, TemplateCreateRequest, TemplateDto,
+    TemplateUpdateRequest, TransferWishRequest, WishCreateRequest, WishDto, WishUpdateRequest,
+    WishlistCreateRequest, WishlistDto, WishlistUpdateRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -522,6 +525,161 @@ pub async fn batch_tag_collection(
         req,
     )
     .await
+}
+
+// --- Wishlists & Wishes ---
+
+pub async fn fetch_root_wishlists(
+    sort: Option<&str>,
+    direction: Option<&str>,
+) -> Result<Vec<WishlistDto>, String> {
+    let mut url = "/api/wishlists?parent=null&itemsPerPage=200".to_string();
+    if let Some(s) = sort.filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&sort={s}"));
+    }
+    if let Some(d) = direction.filter(|d| !d.is_empty()) {
+        url.push_str(&format!("&direction={d}"));
+    }
+    get_json(&url).await
+}
+
+pub async fn fetch_all_wishlists() -> Result<Vec<WishlistDto>, String> {
+    get_json("/api/wishlists?itemsPerPage=500").await
+}
+
+pub async fn fetch_wishlist(id: &str) -> Result<WishlistDto, String> {
+    get_json(&format!("/api/wishlists/{id}")).await
+}
+
+pub async fn fetch_wishlist_children(id: &str) -> Result<Vec<WishlistDto>, String> {
+    get_json(&format!("/api/wishlists/{id}/children?itemsPerPage=200")).await
+}
+
+pub async fn fetch_wishlist_wishes(id: &str) -> Result<Vec<WishDto>, String> {
+    get_json(&format!("/api/wishlists/{id}/wishes?itemsPerPage=200")).await
+}
+
+pub async fn fetch_wishlist_breadcrumbs(id: &str) -> Result<Vec<BreadcrumbItem>, String> {
+    get_json(&format!("/api/wishlists/{id}/breadcrumbs")).await
+}
+
+pub async fn create_wishlist(req: &WishlistCreateRequest) -> Result<WishlistDto, String> {
+    post_json("/api/wishlists", req).await
+}
+
+pub async fn update_wishlist(id: &str, req: &WishlistUpdateRequest) -> Result<WishlistDto, String> {
+    patch_json(&format!("/api/wishlists/{id}"), req).await
+}
+
+pub async fn delete_wishlist(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/wishlists/{id}")).await
+}
+
+pub async fn upload_wishlist_image(id: &str, file: &File) -> Result<WishlistDto, String> {
+    upload_file(&format!("/api/wishlists/{id}/image"), "file", file).await
+}
+
+pub async fn sort_wishlist_wishes(
+    id: &str,
+    req: &SortWishesRequest,
+) -> Result<Vec<WishDto>, String> {
+    post_json(&format!("/api/wishlists/{id}/sort-wishes"), req).await
+}
+
+pub async fn fetch_wish(id: &str) -> Result<WishDto, String> {
+    get_json(&format!("/api/wishes/{id}")).await
+}
+
+pub async fn create_wish(req: &WishCreateRequest) -> Result<WishDto, String> {
+    post_json("/api/wishes", req).await
+}
+
+pub async fn update_wish(id: &str, req: &WishUpdateRequest) -> Result<WishDto, String> {
+    patch_json(&format!("/api/wishes/{id}"), req).await
+}
+
+pub async fn delete_wish(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/wishes/{id}")).await
+}
+
+pub async fn upload_wish_image(id: &str, file: &File) -> Result<WishDto, String> {
+    upload_file(&format!("/api/wishes/{id}/image"), "file", file).await
+}
+
+pub async fn transfer_wish(id: &str, req: &TransferWishRequest) -> Result<ItemDto, String> {
+    post_json(&format!("/api/wishes/{id}/transfer"), req).await
+}
+
+// --- Albums & Photos ---
+
+pub async fn fetch_root_albums(
+    sort: Option<&str>,
+    direction: Option<&str>,
+) -> Result<Vec<AlbumDto>, String> {
+    let mut url = "/api/albums?parent=null&itemsPerPage=200".to_string();
+    if let Some(s) = sort.filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&sort={s}"));
+    }
+    if let Some(d) = direction.filter(|d| !d.is_empty()) {
+        url.push_str(&format!("&direction={d}"));
+    }
+    get_json(&url).await
+}
+
+pub async fn fetch_all_albums() -> Result<Vec<AlbumDto>, String> {
+    get_json("/api/albums?itemsPerPage=500").await
+}
+
+pub async fn fetch_album(id: &str) -> Result<AlbumDto, String> {
+    get_json(&format!("/api/albums/{id}")).await
+}
+
+pub async fn fetch_album_children(id: &str) -> Result<Vec<AlbumDto>, String> {
+    get_json(&format!("/api/albums/{id}/children?itemsPerPage=200")).await
+}
+
+pub async fn fetch_album_photos(id: &str) -> Result<Vec<PhotoDto>, String> {
+    get_json(&format!("/api/albums/{id}/photos?itemsPerPage=200")).await
+}
+
+pub async fn fetch_album_breadcrumbs(id: &str) -> Result<Vec<BreadcrumbItem>, String> {
+    get_json(&format!("/api/albums/{id}/breadcrumbs")).await
+}
+
+pub async fn create_album(req: &AlbumCreateRequest) -> Result<AlbumDto, String> {
+    post_json("/api/albums", req).await
+}
+
+pub async fn update_album(id: &str, req: &AlbumUpdateRequest) -> Result<AlbumDto, String> {
+    patch_json(&format!("/api/albums/{id}"), req).await
+}
+
+pub async fn delete_album(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/albums/{id}")).await
+}
+
+pub async fn upload_album_image(id: &str, file: &File) -> Result<AlbumDto, String> {
+    upload_file(&format!("/api/albums/{id}/image"), "file", file).await
+}
+
+pub async fn fetch_photo(id: &str) -> Result<PhotoDto, String> {
+    get_json(&format!("/api/photos/{id}")).await
+}
+
+pub async fn create_photo(req: &PhotoCreateRequest) -> Result<PhotoDto, String> {
+    post_json("/api/photos", req).await
+}
+
+pub async fn update_photo(id: &str, req: &PhotoUpdateRequest) -> Result<PhotoDto, String> {
+    patch_json(&format!("/api/photos/{id}"), req).await
+}
+
+pub async fn delete_photo(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/photos/{id}")).await
+}
+
+pub async fn upload_photo_image(id: &str, file: &File) -> Result<PhotoDto, String> {
+    upload_file(&format!("/api/photos/{id}/image"), "file", file).await
 }
 
 async fn extract_error_message(resp: gloo_net::http::Response) -> String {

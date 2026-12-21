@@ -65,6 +65,28 @@ pub fn app_layout(props: &LayoutProps) -> Html {
         Some(Route::ChoiceLists | Route::ChoiceListAdd | Route::ChoiceListEdit { .. })
     );
     let is_signatures = matches!(current_route, Some(Route::Signatures));
+    let is_wishlists = matches!(
+        current_route,
+        Some(
+            Route::Wishlists
+                | Route::WishlistAdd
+                | Route::WishlistDetail { .. }
+                | Route::WishlistEdit { .. }
+                | Route::WishAdd { .. }
+                | Route::WishEdit { .. }
+        )
+    );
+    let is_albums = matches!(
+        current_route,
+        Some(
+            Route::Albums
+                | Route::AlbumAdd
+                | Route::AlbumDetail { .. }
+                | Route::AlbumEdit { .. }
+                | Route::PhotoAdd { .. }
+                | Route::PhotoEdit { .. }
+        )
+    );
 
     html! {
         <div class="app-shell" data-testid="app-shell">
@@ -99,6 +121,16 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                     <li>
                         <Link<Route> to={Route::Signatures} classes={if is_signatures { "active" } else { "" }}>
                             <span data-testid="nav-signatures">{"Signatures"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::Wishlists} classes={if is_wishlists { "active" } else { "" }}>
+                            <span data-testid="nav-wishlists">{"Wishlists"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::Albums} classes={if is_albums { "active" } else { "" }}>
+                            <span data-testid="nav-albums">{"Albums"}</span>
                         </Link<Route>>
                     </li>
                 </ul>

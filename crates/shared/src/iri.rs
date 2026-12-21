@@ -40,6 +40,22 @@ pub fn tag_category_iri(id: &str) -> String {
     resource_iri("tag_categories", id)
 }
 
+pub fn wishlist_iri(id: &str) -> String {
+    resource_iri("wishlists", id)
+}
+
+pub fn wish_iri(id: &str) -> String {
+    resource_iri("wishes", id)
+}
+
+pub fn album_iri(id: &str) -> String {
+    resource_iri("albums", id)
+}
+
+pub fn photo_iri(id: &str) -> String {
+    resource_iri("photos", id)
+}
+
 /// Extracts the trailing UUID/ID segment from an IRI or returns the input as-is if already a bare ID.
 pub fn extract_id_from_iri(iri_or_id: &str) -> &str {
     iri_or_id
