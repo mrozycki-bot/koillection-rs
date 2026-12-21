@@ -1,0 +1,113 @@
+use axum::extract::FromRequestParts;
+use chrono::Utc;
+use http::header::AUTHORIZATION;
+use http::request::Parts;
+
+use crate::api::error::ApiError;
+use crate::models::user::UserRow;
+use crate::state::AppState;
+
+/// Authenticated user extracted from `Authorization: Bearer <jwt>`.
+/// Also updates `koi_user.last_date_of_activity` on authenticated requests (matching `ActivityListener`).
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    pub user: UserRow,
+}
+
+impl FromRequestParts<AppState> for AuthUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token = extract_bearer_token(parts)
+            .ok_or_else(|| ApiError::unauthorized("JWT Token not found"))?;
+
+        let claims = state
+            .jwt
+            .verify(token)
+            .map_err(|_| ApiError::unauthorized("Invalid JWT Token"))?;
+
+        let user = sqlx::query_as::<_, UserRow>(
+            "SELECT id, username, email, password, avatar, enabled, roles, currency, locale, \
+             timezone, date_format, first_day_of_week, disk_space_allowed, visibility, \
+             last_date_of_activity, theme, wishlists_feature_enabled, tags_feature_enabled, \
+             signs_feature_enabled, albums_feature_enabled, loans_feature_enabled, \
+             templates_feature_enabled, history_feature_enabled, statistics_feature_enabled, \
+             scraping_feature_enabled, import_feature_enabled, \
+             search_in_data_by_default_enabled, display_items_name_in_grid_view, \
+             search_results_display_mode, created_at, updated_at \
+             FROM koi_user WHERE id = $1",
+        )
+        .bind(&claims.sub)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
+        .ok_or_else(|| ApiError::unauthorized("User not found"))?;
+
+        // Update last_date_of_activity once per UTC day (ActivityListener parity)
+        let today = Utc::now().date_naive();
+        if user.last_date_of_activity != Some(today) {
+            if let Err(err) =
+                sqlx::query("UPDATE koi_user SET last_date_of_activity = $1 WHERE id = $2")
+                    .bind(today)
+                    .bind(&user.id)
+                    .execute(&state.pool)
+                    .await
+            {
+                tracing::warn!(error = %err, user_id = %user.id, "Failed to update last_date_of_activity");
+            }
+        }
+
+        Ok(Self { user })
+    }
+}
+
+/// Optional authenticated user extractor (does not reject unauthenticated requests).
+#[derive(Debug, Clone)]
+pub struct OptionalAuthUser(pub Option<UserRow>);
+
+impl FromRequestParts<AppState> for OptionalAuthUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let Some(token) = extract_bearer_token(parts) else {
+            return Ok(Self(None));
+        };
+
+        let Ok(claims) = state.jwt.verify(token) else {
+            return Ok(Self(None));
+        };
+
+        let user = sqlx::query_as::<_, UserRow>(
+            "SELECT id, username, email, password, avatar, enabled, roles, currency, locale, \
+             timezone, date_format, first_day_of_week, disk_space_allowed, visibility, \
+             last_date_of_activity, theme, wishlists_feature_enabled, tags_feature_enabled, \
+             signs_feature_enabled, albums_feature_enabled, loans_feature_enabled, \
+             templates_feature_enabled, history_feature_enabled, statistics_feature_enabled, \
+             scraping_feature_enabled, import_feature_enabled, \
+             search_in_data_by_default_enabled, display_items_name_in_grid_view, \
+             search_results_display_mode, created_at, updated_at \
+             FROM koi_user WHERE id = $1 AND enabled = TRUE",
+        )
+        .bind(&claims.sub)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+        Ok(Self(user))
+    }
+}
+
+pub fn extract_bearer_token(parts: &Parts) -> Option<&str> {
+    let header_val = parts.headers.get(AUTHORIZATION)?.to_str().ok()?;
+    header_val
+        .strip_prefix("Bearer ")
+        .or_else(|| header_val.strip_prefix("bearer "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+}

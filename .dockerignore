@@ -1,0 +1,7 @@
+target/
+e2e/
+docs/
+.git/
+crates/web/dist/
+uploads/
+config/jwt/

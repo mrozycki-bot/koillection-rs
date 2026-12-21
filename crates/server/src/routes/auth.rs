@@ -1,0 +1,360 @@
+use axum::extract::State;
+use axum::response::IntoResponse;
+use axum::Json;
+use chrono::Utc;
+use http::StatusCode;
+use koillection_shared::{
+    AuthSessionResponse, AuthStatusResponse, AuthTokenRequest, AuthTokenResponse,
+    ConstraintViolation, FirstConnectionRequest, LoginRequest,
+};
+use regex::Regex;
+use uuid::Uuid;
+
+use crate::api::content_negotiation::MergePatchJson;
+use crate::api::error::ApiError;
+use crate::auth::extractor::{AuthUser, OptionalAuthUser};
+use crate::auth::password::{hash_password, verify_password};
+use crate::models::user::UserRow;
+use crate::state::AppState;
+
+const USER_SELECT_COLUMNS: &str = "id, username, email, password, avatar, enabled, roles, \
+    currency, locale, timezone, date_format, first_day_of_week, disk_space_allowed, visibility, \
+    last_date_of_activity, theme, wishlists_feature_enabled, tags_feature_enabled, \
+    signs_feature_enabled, albums_feature_enabled, loans_feature_enabled, \
+    templates_feature_enabled, history_feature_enabled, statistics_feature_enabled, \
+    scraping_feature_enabled, import_feature_enabled, search_in_data_by_default_enabled, \
+    display_items_name_in_grid_view, search_results_display_mode, created_at, updated_at";
+
+/// `POST /api/authentication_token`
+/// Legacy API Platform JWT authentication (username only).
+pub async fn authentication_token(
+    State(state): State<AppState>,
+    MergePatchJson(payload): MergePatchJson<AuthTokenRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let query = format!("SELECT {USER_SELECT_COLUMNS} FROM koi_user WHERE username = $1");
+    let user = sqlx::query_as::<_, UserRow>(&query)
+        .bind(&payload.username)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let Some(user) = user else {
+        return Err(ApiError::unauthorized("Invalid credentials."));
+    };
+
+    if !verify_password(&payload.password, &user.password) {
+        return Err(ApiError::unauthorized("Invalid credentials."));
+    }
+
+    let token = state
+        .jwt
+        .sign(&user.id, &user.username, user.effective_roles())
+        .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))?;
+
+    Ok((StatusCode::OK, Json(AuthTokenResponse { token })))
+}
+
+/// `POST /api/auth/login`
+/// SPA login accepting username or email and rejecting disabled accounts (`enabled = false`).
+pub async fn spa_login(
+    State(state): State<AppState>,
+    MergePatchJson(payload): MergePatchJson<LoginRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let identifier = payload.login.trim();
+    if identifier.is_empty() || payload.password.is_empty() {
+        return Err(ApiError::unauthorized("Invalid credentials."));
+    }
+
+    let query =
+        format!("SELECT {USER_SELECT_COLUMNS} FROM koi_user WHERE username = $1 OR email = $1");
+    let user = sqlx::query_as::<_, UserRow>(&query)
+        .bind(identifier)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let Some(user) = user else {
+        return Err(ApiError::unauthorized("Invalid credentials."));
+    };
+
+    if !verify_password(&payload.password, &user.password) {
+        return Err(ApiError::unauthorized("Invalid credentials."));
+    }
+
+    if !user.enabled {
+        return Err(ApiError::forbidden("This account is disabled."));
+    }
+
+    let today = Utc::now().date_naive();
+    if let Err(err) = sqlx::query("UPDATE koi_user SET last_date_of_activity = $1 WHERE id = $2")
+        .bind(today)
+        .bind(&user.id)
+        .execute(&state.pool)
+        .await
+    {
+        tracing::warn!(error = %err, user_id = %user.id, "Failed to update last_date_of_activity");
+    }
+
+    let token = state
+        .jwt
+        .sign(&user.id, &user.username, user.effective_roles())
+        .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))?;
+
+    Ok((
+        StatusCode::OK,
+        Json(AuthSessionResponse {
+            token,
+            user: user.to_summary(),
+        }),
+    ))
+}
+
+/// `POST /api/auth/first-connection`
+/// Allowed ONLY when 0 users exist. Creates initial `ROLE_ADMIN` user + 3 root `DisplayConfiguration`s.
+pub async fn first_connection(
+    State(state): State<AppState>,
+    MergePatchJson(payload): MergePatchJson<FirstConnectionRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let violations = validate_first_connection(&payload);
+    if !violations.is_empty() {
+        let detail = violations
+            .iter()
+            .map(|v| format!("{}: {}", v.property_path, v.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(ApiError::unprocessable(detail, violations));
+    }
+
+    let password_hash = hash_password(&payload.password)
+        .map_err(|err| ApiError::internal(format!("Password hashing error: {err}")))?;
+
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|err| ApiError::internal(format!("Failed to start transaction: {err}")))?;
+
+    let existing_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM koi_user")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    if existing_count > 0 {
+        return Err(ApiError::forbidden(
+            "First connection setup is no longer available.",
+        ));
+    }
+
+    let user_id = Uuid::now_v7().to_string();
+    let col_dc_id = Uuid::now_v7().to_string();
+    let wish_dc_id = Uuid::now_v7().to_string();
+    let album_dc_id = Uuid::now_v7().to_string();
+    let now = Utc::now().naive_utc();
+    let roles = serde_json::json!(["ROLE_ADMIN", "ROLE_USER"]);
+
+    sqlx::query(
+        "INSERT INTO koi_user ( \
+            id, username, email, password, enabled, roles, currency, locale, timezone, \
+            date_format, first_day_of_week, disk_space_allowed, visibility, theme, \
+            wishlists_feature_enabled, tags_feature_enabled, signs_feature_enabled, \
+            albums_feature_enabled, loans_feature_enabled, templates_feature_enabled, \
+            history_feature_enabled, statistics_feature_enabled, scraping_feature_enabled, \
+            import_feature_enabled, search_in_data_by_default_enabled, \
+            display_items_name_in_grid_view, search_results_display_mode, created_at \
+        ) VALUES ( \
+            $1, $2, $3, $4, TRUE, $5, 'EUR', 'en', 'UTC', \
+            'Y-m-d', 1, 536870912, 'private', 'browser', \
+            TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, \
+            FALSE, 'grid', $6 \
+        )",
+    )
+    .bind(&user_id)
+    .bind(payload.username.trim())
+    .bind(payload.email.trim())
+    .bind(&password_hash)
+    .bind(&roles)
+    .bind(now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| ApiError::internal(format!("Failed to create admin user: {err}")))?;
+
+    for dc_id in [&col_dc_id, &wish_dc_id, &album_dc_id] {
+        sqlx::query(
+            "INSERT INTO koi_display_configuration ( \
+                id, owner_id, display_mode, sorting_direction, \
+                show_visibility, show_actions, show_number_of_children, \
+                show_number_of_items, show_item_quantities, columns, created_at \
+            ) VALUES ($1, $2, 'grid', 'ASC', TRUE, TRUE, TRUE, TRUE, FALSE, '[]'::json, $3)",
+        )
+        .bind(dc_id)
+        .bind(&user_id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| {
+            ApiError::internal(format!("Failed to create display configuration: {err}"))
+        })?;
+    }
+
+    sqlx::query(
+        "UPDATE koi_user \
+         SET collections_display_configuration_id = $1, \
+             wishlists_display_configuration_id = $2, \
+             albums_display_configuration_id = $3 \
+         WHERE id = $4",
+    )
+    .bind(&col_dc_id)
+    .bind(&wish_dc_id)
+    .bind(&album_dc_id)
+    .bind(&user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| ApiError::internal(format!("Failed to link display configurations: {err}")))?;
+
+    let select_query = format!("SELECT {USER_SELECT_COLUMNS} FROM koi_user WHERE id = $1");
+    let user = sqlx::query_as::<_, UserRow>(&select_query)
+        .bind(&user_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|err| ApiError::internal(format!("Failed to fetch created user: {err}")))?;
+
+    tx.commit()
+        .await
+        .map_err(|err| ApiError::internal(format!("Failed to commit transaction: {err}")))?;
+
+    let token = state
+        .jwt
+        .sign(&user.id, &user.username, user.effective_roles())
+        .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(AuthSessionResponse {
+            token,
+            user: user.to_summary(),
+        }),
+    ))
+}
+
+/// `POST /api/auth/refresh`
+/// Issues a fresh JWT for an authenticated enabled user.
+pub async fn refresh(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<impl IntoResponse, ApiError> {
+    if !auth.user.enabled {
+        return Err(ApiError::forbidden("This account is disabled."));
+    }
+
+    let token = state
+        .jwt
+        .sign(
+            &auth.user.id,
+            &auth.user.username,
+            auth.user.effective_roles(),
+        )
+        .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))?;
+
+    Ok((
+        StatusCode::OK,
+        Json(AuthSessionResponse {
+            token,
+            user: auth.user.to_summary(),
+        }),
+    ))
+}
+
+/// `GET /api/auth/status`
+/// Public status endpoint so the Yew SPA knows whether to show First Connection, Login, or Dashboard.
+pub async fn status(
+    State(state): State<AppState>,
+    OptionalAuthUser(user): OptionalAuthUser,
+) -> Result<impl IntoResponse, ApiError> {
+    let user_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM koi_user")
+        .fetch_one(&state.pool)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let authenticated = user.is_some();
+    let summary = user.map(|u| u.to_summary());
+
+    Ok((
+        StatusCode::OK,
+        Json(AuthStatusResponse {
+            has_users: user_count > 0,
+            authenticated,
+            user: summary,
+        }),
+    ))
+}
+
+pub fn validate_first_connection(payload: &FirstConnectionRequest) -> Vec<ConstraintViolation> {
+    let mut violations = Vec::new();
+    let username = payload.username.trim();
+    let email = payload.email.trim();
+    let password = payload.password.as_str();
+
+    let username_re = Regex::new(r"^[a-zA-Z0-9_]{2,32}$").expect("valid static username regex");
+    if !username_re.is_match(username) {
+        violations.push(ConstraintViolation {
+            property_path: "username".to_string(),
+            message: "Username must be 2 to 32 characters (letters, digits, or underscore)."
+                .to_string(),
+            code: None,
+        });
+    }
+
+    if !is_valid_email(email) {
+        violations.push(ConstraintViolation {
+            property_path: "email".to_string(),
+            message: "Please provide a valid email address.".to_string(),
+            code: None,
+        });
+    }
+
+    if password.len() < 8 {
+        violations.push(ConstraintViolation {
+            property_path: "password".to_string(),
+            message: "Password must be at least 8 characters long.".to_string(),
+            code: None,
+        });
+    }
+
+    violations
+}
+
+fn is_valid_email(email: &str) -> bool {
+    let Some((local, domain)) = email.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !domain.is_empty()
+        && domain.contains('.')
+        && !email.chars().any(char::is_whitespace)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_first_connection_payloads() {
+        let valid = FirstConnectionRequest {
+            username: "admin_1".to_string(),
+            email: "admin@example.com".to_string(),
+            password: "Password123!".to_string(),
+        };
+        assert!(validate_first_connection(&valid).is_empty());
+
+        let invalid = FirstConnectionRequest {
+            username: "a".to_string(),
+            email: "not-an-email".to_string(),
+            password: "short".to_string(),
+        };
+        let violations = validate_first_connection(&invalid);
+        assert_eq!(violations.len(), 3);
+        assert_eq!(violations[0].property_path, "username");
+        assert_eq!(violations[1].property_path, "email");
+        assert_eq!(violations[2].property_path, "password");
+    }
+}

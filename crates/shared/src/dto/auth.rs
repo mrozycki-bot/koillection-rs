@@ -1,0 +1,61 @@
+use serde::{Deserialize, Serialize};
+
+/// Legacy API Platform JWT login request (`POST /api/authentication_token`, username only).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthTokenRequest {
+    pub username: String,
+    pub password: String,
+}
+
+/// Legacy API Platform JWT login response (`POST /api/authentication_token`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthTokenResponse {
+    pub token: String,
+}
+
+/// SPA login request (`POST /api/auth/login`, accepts username or email).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginRequest {
+    pub login: String,
+    pub password: String,
+}
+
+/// First-connection admin bootstrap request (`POST /api/auth/first-connection`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FirstConnectionRequest {
+    pub username: String,
+    pub email: String,
+    pub password: String,
+}
+
+/// Lightweight user summary returned by SPA auth endpoints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserSummary {
+    pub id: String,
+    pub username: String,
+    pub email: String,
+    pub roles: Vec<String>,
+    pub avatar: Option<String>,
+    pub theme: String,
+    pub locale: String,
+    pub currency: String,
+    pub visibility: String,
+}
+
+/// Response returned by `/api/auth/login`, `/api/auth/first-connection`, and `/api/auth/refresh`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthSessionResponse {
+    pub token: String,
+    pub user: UserSummary,
+}
+
+/// Response returned by `GET /api/auth/status`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthStatusResponse {
+    pub has_users: bool,
+    pub authenticated: bool,
+    pub user: Option<UserSummary>,
+}
