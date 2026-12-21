@@ -76,6 +76,48 @@ pub enum Route {
     PhotoAdd { id: String },
     #[at("/photos/:id/edit")]
     PhotoEdit { id: String },
+    #[at("/loans")]
+    Loans,
+    #[at("/items/:id/loan")]
+    ItemLoan { id: String },
+    #[at("/inventories")]
+    Inventories,
+    #[at("/inventories/add")]
+    InventoryAdd,
+    #[at("/inventories/:id")]
+    InventoryDetail { id: String },
+    #[at("/history")]
+    History,
+    #[at("/user/:username")]
+    SharedProfile { username: String },
+    #[at("/user/:username/collections")]
+    SharedCollections { username: String },
+    #[at("/user/:username/collections/:id")]
+    SharedCollectionDetail { username: String, id: String },
+    #[at("/user/:username/collections/:id/items")]
+    SharedCollectionItems { username: String, id: String },
+    #[at("/user/:username/items/:id")]
+    SharedItemDetail { username: String, id: String },
+    #[at("/user/:username/tags")]
+    SharedTags { username: String },
+    #[at("/user/:username/tags/:id")]
+    SharedTagDetail { username: String, id: String },
+    #[at("/user/:username/tags/:tag_id/items/:item_id")]
+    SharedTagItemDetail {
+        username: String,
+        tag_id: String,
+        item_id: String,
+    },
+    #[at("/user/:username/wishlists")]
+    SharedWishlists { username: String },
+    #[at("/user/:username/wishlists/:id")]
+    SharedWishlistDetail { username: String, id: String },
+    #[at("/user/:username/albums")]
+    SharedAlbums { username: String },
+    #[at("/user/:username/albums/:id")]
+    SharedAlbumDetail { username: String, id: String },
+    #[at("/user/:username/signatures")]
+    SharedSignatures { username: String },
     #[not_found]
     #[at("/404")]
     NotFound,

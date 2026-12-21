@@ -274,35 +274,91 @@ export class YewSpaAdapter implements AppAdapter {
     await expect(this.page.getByTestId('album-detail')).toContainText(title);
   }
 
-  // --- Stage 7+ placeholders ---
+  // --- Stage 7: Loans, Inventories, History & Sharing ---
 
-  async lendItem(_itemId: string, _lentTo: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async lendItem(itemId: string, lentTo: string): Promise<void> {
+    await this.page.goto(`/items/${itemId}/loan`);
+    await expect(this.page.getByTestId('loan-form')).toBeVisible();
+    await this.page.getByTestId('loan-lent-to-input').fill(lentTo);
+    await this.page.getByTestId('loan-lent-at-input').fill('2026-01-15');
+    await this.page.getByTestId('loan-submit').click();
+    await expect(this.page).toHaveURL(/\/loans$/);
+    await expect(this.page.getByTestId('loans-page')).toBeVisible();
+    await expect(this.page.getByTestId('active-loans-section')).toContainText(lentTo);
   }
 
   async openLoansPage(): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/loans');
+    await expect(this.page.getByTestId('loans-page')).toBeVisible();
   }
 
   async markFirstLoanReturned(): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    const returnBtn = this.page.getByTestId('mark-loan-returned-btn').first();
+    await expect(returnBtn).toBeVisible();
+    await returnBtn.click();
+    await expect(this.page.getByTestId('returned-loans-section')).toContainText('2026');
   }
 
-  async createInventory(_name: string): Promise<string> {
-    throw new Error('Not implemented in Stage 2');
+  async createInventory(name: string): Promise<string> {
+    await this.page.goto('/inventories/add');
+    await expect(this.page.getByTestId('inventory-form')).toBeVisible();
+    await this.page.getByTestId('inventory-name-input').fill(name);
+    const allCheckbox = this.page.getByTestId('inventory-select-all');
+    if (!(await allCheckbox.isChecked())) {
+      await allCheckbox.check();
+    }
+    await this.page.getByTestId('inventory-submit').click();
+    await expect(this.page).toHaveURL(/\/inventories\/[0-9a-f-]{36}/);
+    await expect(this.page.getByTestId('inventory-detail')).toBeVisible();
+    await expect(this.page.getByTestId('inventory-name')).toContainText(name);
+    const match = this.page.url().match(/\/inventories\/([0-9a-f-]{36})/);
+    if (!match) {
+      throw new Error(`Could not extract inventory ID from URL: ${this.page.url()}`);
+    }
+    return match[1];
   }
 
   async openHistoryPage(): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/history');
+    await expect(this.page.getByTestId('history-page')).toBeVisible();
+    await expect(this.page.getByTestId('history-row').first()).toBeVisible();
   }
 
-  async openSharedUserProfile(_username: string): Promise<number> {
-    throw new Error('Not implemented in Stage 2');
+  async openSharedUserProfile(username: string): Promise<number> {
+    const [apiResp] = await Promise.all([
+      this.page.waitForResponse(
+        (r) => r.url().endsWith(`/api/shared/${username}`) && r.request().method() === 'GET'
+      ),
+      this.page.goto(`/user/${username}`),
+    ]);
+    const status = apiResp.status();
+    if (status === 200) {
+      await expect(this.page.getByTestId('shared-profile-page')).toBeVisible();
+    } else {
+      await expect(this.page.getByTestId('shared-not-found')).toBeVisible();
+    }
+    return status;
   }
 
-  async openSharedCollection(_username: string, _collectionId: string): Promise<number> {
-    throw new Error('Not implemented in Stage 2');
+  async openSharedCollection(username: string, collectionId: string): Promise<number> {
+    const [apiResp] = await Promise.all([
+      this.page.waitForResponse(
+        (r) =>
+          r.url().endsWith(`/api/shared/${username}/collections/${collectionId}`) &&
+          r.request().method() === 'GET'
+      ),
+      this.page.goto(`/user/${username}/collections/${collectionId}`),
+    ]);
+    const status = apiResp.status();
+    if (status === 200) {
+      await expect(this.page.getByTestId('shared-collection-detail')).toBeVisible();
+    } else {
+      await expect(this.page.getByTestId('shared-not-found')).toBeVisible();
+    }
+    return status;
   }
+
+  // --- Stage 8+ placeholders ---
 
   async quickSearch(_term: string): Promise<void> {
     throw new Error('Not implemented in Stage 2');

@@ -7,13 +7,16 @@ use koillection_shared::{
     CollectionDto, CollectionUpdateRequest, DatumCreateRequest, DatumDto, DatumUpdateRequest,
     DeleteUnusedTagsResponse, DisplayConfigurationPatch, DisplayConfigurationSpaDto,
     FieldCreateRequest, FieldDto, FieldUpdateRequest, FirstConnectionRequest,
-    GuessItemNameResponse, ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemUpdateRequest,
-    LoginRequest, PhotoCreateRequest, PhotoDto, PhotoUpdateRequest,
-    RootDisplayConfigurationsResponse, SignatureDto, SortWishesRequest, SuggestedFieldDto,
-    TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest,
-    TagCreateRequest, TagDto, TagUpdateRequest, TemplateCreateRequest, TemplateDto,
-    TemplateUpdateRequest, TransferWishRequest, WishCreateRequest, WishDto, WishUpdateRequest,
-    WishlistCreateRequest, WishlistDto, WishlistUpdateRequest,
+    GuessItemNameResponse, InventoryCheckRequest, InventoryCreateRequest, InventoryDto,
+    ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemUpdateRequest, LoanCreateRequest,
+    LoanDto, LogDto, LoginRequest, PhotoCreateRequest, PhotoDto, PhotoUpdateRequest,
+    RootDisplayConfigurationsResponse, SharedAlbumDetailDto, SharedCollectionDetailDto,
+    SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto,
+    SignatureDto, SortWishesRequest, SuggestedFieldDto, TagAutocompleteItem,
+    TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest, TagCreateRequest, TagDto,
+    TagUpdateRequest, TemplateCreateRequest, TemplateDto, TemplateUpdateRequest,
+    TransferWishRequest, WishCreateRequest, WishDto, WishUpdateRequest, WishlistCreateRequest,
+    WishlistDto, WishlistUpdateRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -680,6 +683,132 @@ pub async fn delete_photo(id: &str) -> Result<(), String> {
 
 pub async fn upload_photo_image(id: &str, file: &File) -> Result<PhotoDto, String> {
     upload_file(&format!("/api/photos/{id}/image"), "file", file).await
+}
+
+// --- Loans ---
+
+pub async fn fetch_loans() -> Result<Vec<LoanDto>, String> {
+    get_json("/api/loans?itemsPerPage=200").await
+}
+
+pub async fn create_loan(req: &LoanCreateRequest) -> Result<LoanDto, String> {
+    post_json("/api/loans", req).await
+}
+
+pub async fn return_loan(id: &str) -> Result<LoanDto, String> {
+    post_json(&format!("/api/loans/{id}/return"), &serde_json::json!({})).await
+}
+
+pub async fn delete_loan(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/loans/{id}")).await
+}
+
+// --- Inventories ---
+
+pub async fn fetch_inventories() -> Result<Vec<InventoryDto>, String> {
+    get_json("/api/inventories?itemsPerPage=200").await
+}
+
+pub async fn fetch_inventory(id: &str) -> Result<InventoryDto, String> {
+    get_json(&format!("/api/inventories/{id}")).await
+}
+
+pub async fn create_inventory(req: &InventoryCreateRequest) -> Result<InventoryDto, String> {
+    post_json("/api/inventories", req).await
+}
+
+pub async fn delete_inventory(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/inventories/{id}")).await
+}
+
+pub async fn check_inventory_item(
+    id: &str,
+    req: &InventoryCheckRequest,
+) -> Result<InventoryDto, String> {
+    post_json(&format!("/api/inventories/{id}/check"), req).await
+}
+
+// --- History / Logs ---
+
+pub async fn fetch_logs(
+    log_type: Option<&str>,
+    object_class: Option<&str>,
+    page: u64,
+) -> Result<Vec<LogDto>, String> {
+    let mut url = format!("/api/logs?itemsPerPage=50&page={page}");
+    if let Some(t) = log_type.map(str::trim).filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&type={t}"));
+    }
+    if let Some(c) = object_class.map(str::trim).filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&objectClass={c}"));
+    }
+    get_json(&url).await
+}
+
+// --- Public / Internal Shared Views ---
+
+pub async fn fetch_shared_profile(username: &str) -> Result<SharedProfileDto, String> {
+    get_json(&format!("/api/shared/{username}")).await
+}
+
+pub async fn fetch_shared_collection(
+    username: &str,
+    id: &str,
+) -> Result<SharedCollectionDetailDto, String> {
+    get_json(&format!("/api/shared/{username}/collections/{id}")).await
+}
+
+pub async fn fetch_shared_collection_items(
+    username: &str,
+    id: &str,
+) -> Result<Vec<ItemDto>, String> {
+    get_json(&format!("/api/shared/{username}/collections/{id}/items")).await
+}
+
+pub async fn fetch_shared_item(username: &str, id: &str) -> Result<SharedItemDetailDto, String> {
+    get_json(&format!("/api/shared/{username}/items/{id}")).await
+}
+
+pub async fn fetch_shared_tags(username: &str) -> Result<Vec<TagDto>, String> {
+    get_json(&format!("/api/shared/{username}/tags")).await
+}
+
+pub async fn fetch_shared_tag(username: &str, id: &str) -> Result<SharedTagDetailDto, String> {
+    get_json(&format!("/api/shared/{username}/tags/{id}")).await
+}
+
+pub async fn fetch_shared_tag_item(
+    username: &str,
+    tag_id: &str,
+    item_id: &str,
+) -> Result<SharedItemDetailDto, String> {
+    get_json(&format!(
+        "/api/shared/{username}/tags/{tag_id}/items/{item_id}"
+    ))
+    .await
+}
+
+pub async fn fetch_shared_wishlists(username: &str) -> Result<Vec<WishlistDto>, String> {
+    get_json(&format!("/api/shared/{username}/wishlists")).await
+}
+
+pub async fn fetch_shared_wishlist(
+    username: &str,
+    id: &str,
+) -> Result<SharedWishlistDetailDto, String> {
+    get_json(&format!("/api/shared/{username}/wishlists/{id}")).await
+}
+
+pub async fn fetch_shared_albums(username: &str) -> Result<Vec<AlbumDto>, String> {
+    get_json(&format!("/api/shared/{username}/albums")).await
+}
+
+pub async fn fetch_shared_album(username: &str, id: &str) -> Result<SharedAlbumDetailDto, String> {
+    get_json(&format!("/api/shared/{username}/albums/{id}")).await
+}
+
+pub async fn fetch_shared_signatures(username: &str) -> Result<Vec<SignatureDto>, String> {
+    get_json(&format!("/api/shared/{username}/signatures")).await
 }
 
 async fn extract_error_message(resp: gloo_net::http::Response) -> String {

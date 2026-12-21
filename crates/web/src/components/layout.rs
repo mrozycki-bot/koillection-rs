@@ -87,6 +87,12 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                 | Route::PhotoEdit { .. }
         )
     );
+    let is_loans = matches!(current_route, Some(Route::Loans | Route::ItemLoan { .. }));
+    let is_inventories = matches!(
+        current_route,
+        Some(Route::Inventories | Route::InventoryAdd | Route::InventoryDetail { .. })
+    );
+    let is_history = matches!(current_route, Some(Route::History));
 
     html! {
         <div class="app-shell" data-testid="app-shell">
@@ -133,6 +139,21 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                             <span data-testid="nav-albums">{"Albums"}</span>
                         </Link<Route>>
                     </li>
+                    <li>
+                        <Link<Route> to={Route::Loans} classes={if is_loans { "active" } else { "" }}>
+                            <span data-testid="nav-loans">{"Loans"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::Inventories} classes={if is_inventories { "active" } else { "" }}>
+                            <span data-testid="nav-inventories">{"Inventories"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::History} classes={if is_history { "active" } else { "" }}>
+                            <span data-testid="nav-history">{"History"}</span>
+                        </Link<Route>>
+                    </li>
                 </ul>
             </aside>
             <div class="main-area">
@@ -148,6 +169,117 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                         >
                             {"Logout"}
                         </button>
+                    </div>
+                </header>
+                <main class="content">
+                    { for props.children.iter() }
+                </main>
+            </div>
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SharedLayoutProps {
+    pub username: AttrValue,
+    pub title: AttrValue,
+    pub children: Children,
+}
+
+#[function_component(SharedLayout)]
+pub fn shared_layout(props: &SharedLayoutProps) -> Html {
+    let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
+    let username = props.username.to_string();
+    let current_route = use_route::<Route>();
+
+    let is_collections = matches!(
+        current_route,
+        Some(
+            Route::SharedProfile { .. }
+                | Route::SharedCollections { .. }
+                | Route::SharedCollectionDetail { .. }
+                | Route::SharedCollectionItems { .. }
+                | Route::SharedItemDetail { .. }
+        )
+    );
+    let is_tags = matches!(
+        current_route,
+        Some(
+            Route::SharedTags { .. }
+                | Route::SharedTagDetail { .. }
+                | Route::SharedTagItemDetail { .. }
+        )
+    );
+    let is_wishlists = matches!(
+        current_route,
+        Some(Route::SharedWishlists { .. } | Route::SharedWishlistDetail { .. })
+    );
+    let is_albums = matches!(
+        current_route,
+        Some(Route::SharedAlbums { .. } | Route::SharedAlbumDetail { .. })
+    );
+    let is_signatures = matches!(current_route, Some(Route::SharedSignatures { .. }));
+
+    html! {
+        <div class="app-shell" data-testid="shared-shell">
+            <aside class="sidebar">
+                <div class="sidebar-brand">{ format!("{}'s Koillection", props.username) }</div>
+                <ul class="sidebar-nav">
+                    <li>
+                        <Link<Route>
+                            to={Route::SharedCollections { username: username.clone() }}
+                            classes={if is_collections { "active" } else { "" }}
+                        >
+                            <span data-testid="shared-nav-collections">{"Collections"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route>
+                            to={Route::SharedTags { username: username.clone() }}
+                            classes={if is_tags { "active" } else { "" }}
+                        >
+                            <span data-testid="shared-nav-tags">{"Tags"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route>
+                            to={Route::SharedWishlists { username: username.clone() }}
+                            classes={if is_wishlists { "active" } else { "" }}
+                        >
+                            <span data-testid="shared-nav-wishlists">{"Wishlists"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route>
+                            to={Route::SharedAlbums { username: username.clone() }}
+                            classes={if is_albums { "active" } else { "" }}
+                        >
+                            <span data-testid="shared-nav-albums">{"Albums"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route>
+                            to={Route::SharedSignatures { username }}
+                            classes={if is_signatures { "active" } else { "" }}
+                        >
+                            <span data-testid="shared-nav-signatures">{"Signatures"}</span>
+                        </Link<Route>>
+                    </li>
+                </ul>
+            </aside>
+            <div class="main-area">
+                <header class="topbar">
+                    <div class="topbar-title">{ &props.title }</div>
+                    <div class="topbar-user">
+                        if let Some(ref viewer) = auth.user {
+                            <Link<Route> to={Route::Collections} classes="btn btn-secondary btn-sm">
+                                { format!("My Collections ({})", viewer.username) }
+                            </Link<Route>>
+                        } else {
+                            <Link<Route> to={Route::Login} classes="btn btn-secondary btn-sm">
+                                {"Sign In"}
+                            </Link<Route>>
+                        }
                     </div>
                 </header>
                 <main class="content">

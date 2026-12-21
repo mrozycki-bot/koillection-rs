@@ -1,0 +1,1051 @@
+use koillection_shared::{
+    AlbumDto, ItemDto, SharedAlbumDetailDto, SharedCollectionDetailDto, SharedItemDetailDto,
+    SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, TagDto,
+    WishlistDto,
+};
+use wasm_bindgen_futures::spawn_local;
+use yew::prelude::*;
+use yew_router::prelude::*;
+
+use crate::api;
+use crate::components::datum_display::DatumDisplayList;
+use crate::components::layout::SharedLayout;
+use crate::router::Route;
+
+fn render_shared_not_found(err: &str) -> Html {
+    html! {
+        <div class="card" data-testid="shared-not-found">
+            <h2>{"404 — Not Found"}</h2>
+            <p style="margin-top:0.5rem;opacity:0.8;">{ err }</p>
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SharedUsernameProps {
+    pub username: String,
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SharedResourceProps {
+    pub username: String,
+    pub id: String,
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SharedTagItemProps {
+    pub username: String,
+    pub tag_id: String,
+    pub item_id: String,
+}
+
+#[function_component(SharedProfilePage)]
+pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
+    let profile = use_state(|| None::<SharedProfileDto>);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let profile = profile.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with(username, move |uname| {
+            let uname = uname.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_profile(&uname).await {
+                    Ok(found) => {
+                        profile.set(Some(found));
+                        error.set(None);
+                    }
+                    Err(err) => {
+                        profile.set(None);
+                        error.set(Some(err));
+                    }
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    html! {
+        <SharedLayout username={props.username.clone()} title={format!("{}'s Collections", props.username)}>
+            if *loading {
+                <div class="empty-state">{"Loading profile..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else if let Some(ref prof) = *profile {
+                <div data-testid="shared-profile-page">
+                    <div class="page-header">
+                        <h2>{ format!("{}'s Collections", prof.username) }</h2>
+                        <div style="display:flex;gap:0.75rem;font-size:0.9rem;opacity:0.85;">
+                            <span>{ format!("{} collections", prof.collections_count) }</span>
+                            <span>{ format!("{} items", prof.items_count) }</span>
+                        </div>
+                    </div>
+
+                    if prof.collections.is_empty() {
+                        <div class="empty-state">{"No visible collections."}</div>
+                    } else {
+                        <div class="grid-cards">
+                            { for prof.collections.iter().map(|col| {
+                                let uname = props.username.clone();
+                                let cid = col.id.clone();
+                                html! {
+                                    <Link<Route>
+                                        to={Route::SharedCollectionDetail { username: uname, id: cid }}
+                                        classes="card-link"
+                                    >
+                                        <div class="entity-card" data-testid="shared-collection-card">
+                                            if let Some(ref img) = col.image {
+                                                <img src={format!("/{img}")} alt={col.title.clone()} class="card-thumb" />
+                                            }
+                                            <div class="card-title">{ &col.title }</div>
+                                        </div>
+                                    </Link<Route>>
+                                }
+                            }) }
+                        </div>
+                    }
+                </div>
+            }
+        </SharedLayout>
+    }
+}
+
+#[function_component(SharedCollectionDetailPage)]
+pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
+    let detail = use_state(|| None::<SharedCollectionDetailDto>);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let id = props.id.clone();
+        let detail = detail.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with((username, id), move |(uname, cid)| {
+            let uname = uname.clone();
+            let cid = cid.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_collection(&uname, &cid).await {
+                    Ok(found) => {
+                        detail.set(Some(found));
+                        error.set(None);
+                    }
+                    Err(err) => {
+                        detail.set(None);
+                        error.set(Some(err));
+                    }
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    let page_title = detail
+        .as_ref()
+        .map(|d| d.collection.title.clone())
+        .unwrap_or_else(|| "Collection".to_string());
+
+    html! {
+        <SharedLayout username={props.username.clone()} title={page_title}>
+            if *loading {
+                <div class="empty-state">{"Loading collection..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else if let Some(ref d) = *detail {
+                <div data-testid="shared-collection-detail">
+                    <nav class="breadcrumbs">
+                        <Link<Route> to={Route::SharedCollections { username: props.username.clone() }}>
+                            {"Collections"}
+                        </Link<Route>>
+                        { for d.breadcrumbs.iter().map(|bc| {
+                            let uname = props.username.clone();
+                            let cid = bc.id.clone();
+                            html! {
+                                <>
+                                    <span>{"/"}</span>
+                                    <Link<Route> to={Route::SharedCollectionDetail { username: uname, id: cid }}>
+                                        { &bc.title }
+                                    </Link<Route>>
+                                </>
+                            }
+                        }) }
+                    </nav>
+
+                    <div class="page-header">
+                        <h2 data-testid="shared-collection-title">{ &d.collection.title }</h2>
+                    </div>
+
+                    if !d.data.is_empty() {
+                        <DatumDisplayList data={d.data.clone()} />
+                    }
+
+                    if !d.children.is_empty() {
+                        <h3 style="margin: 1rem 0 0.5rem;">{"Sub-collections"}</h3>
+                        <div class="grid-cards">
+                            { for d.children.iter().map(|child| {
+                                let uname = props.username.clone();
+                                let cid = child.id.clone();
+                                html! {
+                                    <Link<Route>
+                                        to={Route::SharedCollectionDetail { username: uname, id: cid }}
+                                        classes="card-link"
+                                    >
+                                        <div class="entity-card">
+                                            if let Some(ref img) = child.image {
+                                                <img src={format!("/{img}")} alt={child.title.clone()} class="card-thumb" />
+                                            }
+                                            <div class="card-title">{ &child.title }</div>
+                                        </div>
+                                    </Link<Route>>
+                                }
+                            }) }
+                        </div>
+                    }
+
+                    <h3 style="margin: 1rem 0 0.5rem;">{ format!("Items ({})", d.items.len()) }</h3>
+                    if d.items.is_empty() {
+                        <div class="empty-state">{"No visible items in this collection."}</div>
+                    } else {
+                        <div class="grid-cards">
+                            { for d.items.iter().map(|it| {
+                                let uname = props.username.clone();
+                                let iid = it.id.clone();
+                                let thumb = it.image_small_thumbnail.as_deref().or(it.image.as_deref());
+                                html! {
+                                    <Link<Route>
+                                        to={Route::SharedItemDetail { username: uname, id: iid }}
+                                        classes="card-link"
+                                    >
+                                        <div class="entity-card">
+                                            if let Some(img) = thumb {
+                                                <img src={format!("/{img}")} alt={it.name.clone()} class="card-thumb" />
+                                            }
+                                            <div class="card-title">{ &it.name }</div>
+                                        </div>
+                                    </Link<Route>>
+                                }
+                            }) }
+                        </div>
+                    }
+                </div>
+            }
+        </SharedLayout>
+    }
+}
+
+#[function_component(SharedCollectionItemsPage)]
+pub fn shared_collection_items_page(props: &SharedResourceProps) -> Html {
+    let items = use_state(Vec::<ItemDto>::new);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let id = props.id.clone();
+        let items = items.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with((username, id), move |(uname, cid)| {
+            let uname = uname.clone();
+            let cid = cid.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_collection_items(&uname, &cid).await {
+                    Ok(list) => {
+                        items.set(list);
+                        error.set(None);
+                    }
+                    Err(err) => error.set(Some(err)),
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    html! {
+        <SharedLayout username={props.username.clone()} title="Items">
+            if *loading {
+                <div class="empty-state">{"Loading items..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else {
+                <div data-testid="shared-collection-items">
+                    <div class="grid-cards">
+                        { for items.iter().map(|it| {
+                            let uname = props.username.clone();
+                            let iid = it.id.clone();
+                            html! {
+                                <Link<Route>
+                                    to={Route::SharedItemDetail { username: uname, id: iid }}
+                                    classes="card-link"
+                                >
+                                    <div class="entity-card">
+                                        <div class="card-title">{ &it.name }</div>
+                                    </div>
+                                </Link<Route>>
+                            }
+                        }) }
+                    </div>
+                </div>
+            }
+        </SharedLayout>
+    }
+}
+
+fn render_shared_item_body(username: &str, d: &SharedItemDetailDto) -> Html {
+    let display_img = d
+        .item
+        .image_large_thumbnail
+        .as_deref()
+        .or(d.item.image.as_deref());
+
+    html! {
+        <div data-testid="shared-item-detail">
+            <nav class="breadcrumbs">
+                <Link<Route> to={Route::SharedCollections { username: username.to_string() }}>
+                    {"Collections"}
+                </Link<Route>>
+                { for d.breadcrumbs.iter().map(|bc| {
+                    let uname = username.to_string();
+                    let cid = bc.id.clone();
+                    html! {
+                        <>
+                            <span>{"/"}</span>
+                            <Link<Route> to={Route::SharedCollectionDetail { username: uname, id: cid }}>
+                                { &bc.title }
+                            </Link<Route>>
+                        </>
+                    }
+                }) }
+            </nav>
+
+            <div class="page-header">
+                <h2>{ &d.item.name }</h2>
+            </div>
+
+            <div class="card">
+                <div class="item-detail-layout">
+                    <div>
+                        if let Some(img) = display_img {
+                            <img src={format!("/{img}")} alt={d.item.name.clone()} class="item-detail-image" />
+                        } else {
+                            <div class="empty-state">{"No image"}</div>
+                        }
+                    </div>
+                    <div>
+                        <p>
+                            <strong>{"Quantity: "}</strong>
+                            { d.item.quantity }
+                        </p>
+                        if let Some(ref desc) = d.item.description {
+                            <p style="margin-top:0.75rem;">
+                                <strong>{"Description: "}</strong>
+                                { desc }
+                            </p>
+                        }
+                        if !d.tags.is_empty() {
+                            <div style="margin-top:1rem;">
+                                <strong>{"Tags:"}</strong>
+                                <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.4rem;">
+                                    { for d.tags.iter().map(|t| {
+                                        let uname = username.to_string();
+                                        let tid = t.id.clone();
+                                        html! {
+                                            <Link<Route>
+                                                to={Route::SharedTagDetail { username: uname, id: tid }}
+                                                classes="btn btn-secondary btn-sm"
+                                            >
+                                                { &t.label }
+                                            </Link<Route>>
+                                        }
+                                    }) }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <DatumDisplayList data={d.data.clone()} />
+
+            if !d.related_items.is_empty() {
+                <div class="card" style="margin-top:1rem;">
+                    <h3 style="margin-bottom:0.75rem;">{"Related Items"}</h3>
+                    <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+                        { for d.related_items.iter().map(|rel| {
+                            let uname = username.to_string();
+                            let rid = rel.id.clone();
+                            html! {
+                                <Link<Route>
+                                    to={Route::SharedItemDetail { username: uname, id: rid }}
+                                    classes="btn btn-secondary btn-sm"
+                                >
+                                    { &rel.name }
+                                </Link<Route>>
+                            }
+                        }) }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+}
+
+#[function_component(SharedItemDetailPage)]
+pub fn shared_item_detail_page(props: &SharedResourceProps) -> Html {
+    let detail = use_state(|| None::<SharedItemDetailDto>);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let id = props.id.clone();
+        let detail = detail.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with((username, id), move |(uname, iid)| {
+            let uname = uname.clone();
+            let iid = iid.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_item(&uname, &iid).await {
+                    Ok(found) => {
+                        detail.set(Some(found));
+                        error.set(None);
+                    }
+                    Err(err) => {
+                        detail.set(None);
+                        error.set(Some(err));
+                    }
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    let page_title = detail
+        .as_ref()
+        .map(|d| d.item.name.clone())
+        .unwrap_or_else(|| "Item".to_string());
+
+    html! {
+        <SharedLayout username={props.username.clone()} title={page_title}>
+            if *loading {
+                <div class="empty-state">{"Loading item..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else if let Some(ref d) = *detail {
+                { render_shared_item_body(&props.username, d) }
+            }
+        </SharedLayout>
+    }
+}
+
+#[function_component(SharedTagsPage)]
+pub fn shared_tags_page(props: &SharedUsernameProps) -> Html {
+    let tags = use_state(Vec::<TagDto>::new);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let tags = tags.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with(username, move |uname| {
+            let uname = uname.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_tags(&uname).await {
+                    Ok(list) => {
+                        tags.set(list);
+                        error.set(None);
+                    }
+                    Err(err) => error.set(Some(err)),
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    html! {
+        <SharedLayout username={props.username.clone()} title="Tags">
+            if *loading {
+                <div class="empty-state">{"Loading tags..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else {
+                <div data-testid="shared-tags-page">
+                    <div class="page-header">
+                        <h2>{"Tags"}</h2>
+                    </div>
+                    if tags.is_empty() {
+                        <div class="empty-state">{"No visible tags."}</div>
+                    } else {
+                        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+                            { for tags.iter().map(|t| {
+                                let uname = props.username.clone();
+                                let tid = t.id.clone();
+                                html! {
+                                    <Link<Route>
+                                        to={Route::SharedTagDetail { username: uname, id: tid }}
+                                        classes="btn btn-secondary"
+                                    >
+                                        { &t.label }
+                                    </Link<Route>>
+                                }
+                            }) }
+                        </div>
+                    }
+                </div>
+            }
+        </SharedLayout>
+    }
+}
+
+#[function_component(SharedTagDetailPage)]
+pub fn shared_tag_detail_page(props: &SharedResourceProps) -> Html {
+    let detail = use_state(|| None::<SharedTagDetailDto>);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let id = props.id.clone();
+        let detail = detail.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with((username, id), move |(uname, tid)| {
+            let uname = uname.clone();
+            let tid = tid.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_tag(&uname, &tid).await {
+                    Ok(found) => {
+                        detail.set(Some(found));
+                        error.set(None);
+                    }
+                    Err(err) => {
+                        detail.set(None);
+                        error.set(Some(err));
+                    }
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    let page_title = detail
+        .as_ref()
+        .map(|d| d.tag.label.clone())
+        .unwrap_or_else(|| "Tag".to_string());
+
+    html! {
+        <SharedLayout username={props.username.clone()} title={page_title}>
+            if *loading {
+                <div class="empty-state">{"Loading tag..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else if let Some(ref d) = *detail {
+                <div data-testid="shared-tag-detail">
+                    <div class="page-header">
+                        <h2>{ &d.tag.label }</h2>
+                    </div>
+                    if let Some(ref desc) = d.tag.description {
+                        <p style="margin-bottom:1rem;">{ desc }</p>
+                    }
+                    if d.items.is_empty() {
+                        <div class="empty-state">{"No visible items with this tag."}</div>
+                    } else {
+                        <div class="grid-cards">
+                            { for d.items.iter().map(|it| {
+                                let uname = props.username.clone();
+                                let tid = props.id.clone();
+                                let iid = it.id.clone();
+                                html! {
+                                    <Link<Route>
+                                        to={Route::SharedTagItemDetail { username: uname, tag_id: tid, item_id: iid }}
+                                        classes="card-link"
+                                    >
+                                        <div class="entity-card">
+                                            <div class="card-title">{ &it.name }</div>
+                                        </div>
+                                    </Link<Route>>
+                                }
+                            }) }
+                        </div>
+                    }
+                </div>
+            }
+        </SharedLayout>
+    }
+}
+
+#[function_component(SharedTagItemDetailPage)]
+pub fn shared_tag_item_detail_page(props: &SharedTagItemProps) -> Html {
+    let detail = use_state(|| None::<SharedItemDetailDto>);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let tag_id = props.tag_id.clone();
+        let item_id = props.item_id.clone();
+        let detail = detail.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with((username, tag_id, item_id), move |(uname, tid, iid)| {
+            let uname = uname.clone();
+            let tid = tid.clone();
+            let iid = iid.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_tag_item(&uname, &tid, &iid).await {
+                    Ok(found) => {
+                        detail.set(Some(found));
+                        error.set(None);
+                    }
+                    Err(err) => {
+                        detail.set(None);
+                        error.set(Some(err));
+                    }
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    let page_title = detail
+        .as_ref()
+        .map(|d| d.item.name.clone())
+        .unwrap_or_else(|| "Item".to_string());
+
+    html! {
+        <SharedLayout username={props.username.clone()} title={page_title}>
+            if *loading {
+                <div class="empty-state">{"Loading item..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else if let Some(ref d) = *detail {
+                { render_shared_item_body(&props.username, d) }
+            }
+        </SharedLayout>
+    }
+}
+
+#[function_component(SharedWishlistsPage)]
+pub fn shared_wishlists_page(props: &SharedUsernameProps) -> Html {
+    let wishlists = use_state(Vec::<WishlistDto>::new);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let wishlists = wishlists.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with(username, move |uname| {
+            let uname = uname.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_wishlists(&uname).await {
+                    Ok(list) => {
+                        wishlists.set(list);
+                        error.set(None);
+                    }
+                    Err(err) => error.set(Some(err)),
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    html! {
+        <SharedLayout username={props.username.clone()} title="Wishlists">
+            if *loading {
+                <div class="empty-state">{"Loading wishlists..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else {
+                <div data-testid="shared-wishlists-page">
+                    <div class="page-header">
+                        <h2>{"Wishlists"}</h2>
+                    </div>
+                    if wishlists.is_empty() {
+                        <div class="empty-state">{"No visible wishlists."}</div>
+                    } else {
+                        <div class="grid-cards">
+                            { for wishlists.iter().map(|wl| {
+                                let uname = props.username.clone();
+                                let wid = wl.id.clone();
+                                html! {
+                                    <Link<Route>
+                                        to={Route::SharedWishlistDetail { username: uname, id: wid }}
+                                        classes="card-link"
+                                    >
+                                        <div class="entity-card">
+                                            if let Some(ref img) = wl.image {
+                                                <img src={format!("/{img}")} alt={wl.name.clone()} class="card-thumb" />
+                                            }
+                                            <div class="card-title">{ &wl.name }</div>
+                                        </div>
+                                    </Link<Route>>
+                                }
+                            }) }
+                        </div>
+                    }
+                </div>
+            }
+        </SharedLayout>
+    }
+}
+
+#[function_component(SharedWishlistDetailPage)]
+pub fn shared_wishlist_detail_page(props: &SharedResourceProps) -> Html {
+    let detail = use_state(|| None::<SharedWishlistDetailDto>);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let id = props.id.clone();
+        let detail = detail.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with((username, id), move |(uname, wid)| {
+            let uname = uname.clone();
+            let wid = wid.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_wishlist(&uname, &wid).await {
+                    Ok(found) => {
+                        detail.set(Some(found));
+                        error.set(None);
+                    }
+                    Err(err) => {
+                        detail.set(None);
+                        error.set(Some(err));
+                    }
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    let page_title = detail
+        .as_ref()
+        .map(|d| d.wishlist.name.clone())
+        .unwrap_or_else(|| "Wishlist".to_string());
+
+    html! {
+        <SharedLayout username={props.username.clone()} title={page_title}>
+            if *loading {
+                <div class="empty-state">{"Loading wishlist..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else if let Some(ref d) = *detail {
+                <div data-testid="shared-wishlist-detail">
+                    <div class="page-header">
+                        <h2>{ &d.wishlist.name }</h2>
+                    </div>
+                    if !d.children.is_empty() {
+                        <div class="grid-cards" style="margin-bottom:1rem;">
+                            { for d.children.iter().map(|child| {
+                                let uname = props.username.clone();
+                                let wid = child.id.clone();
+                                html! {
+                                    <Link<Route>
+                                        to={Route::SharedWishlistDetail { username: uname, id: wid }}
+                                        classes="card-link"
+                                    >
+                                        <div class="entity-card">
+                                            <div class="card-title">{ &child.name }</div>
+                                        </div>
+                                    </Link<Route>>
+                                }
+                            }) }
+                        </div>
+                    }
+                    if d.wishes.is_empty() {
+                        <div class="empty-state">{"No visible wishes."}</div>
+                    } else {
+                        <div class="card">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>{"Name"}</th>
+                                        <th>{"Price"}</th>
+                                        <th>{"Comment"}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    { for d.wishes.iter().map(|w| html! {
+                                        <tr>
+                                            <td>{ &w.name }</td>
+                                            <td>{ w.price.as_deref().unwrap_or("—") }</td>
+                                            <td>{ w.comment.as_deref().unwrap_or("—") }</td>
+                                        </tr>
+                                    }) }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+            }
+        </SharedLayout>
+    }
+}
+
+#[function_component(SharedAlbumsPage)]
+pub fn shared_albums_page(props: &SharedUsernameProps) -> Html {
+    let albums = use_state(Vec::<AlbumDto>::new);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let albums = albums.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with(username, move |uname| {
+            let uname = uname.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_albums(&uname).await {
+                    Ok(list) => {
+                        albums.set(list);
+                        error.set(None);
+                    }
+                    Err(err) => error.set(Some(err)),
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    html! {
+        <SharedLayout username={props.username.clone()} title="Albums">
+            if *loading {
+                <div class="empty-state">{"Loading albums..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else {
+                <div data-testid="shared-albums-page">
+                    <div class="page-header">
+                        <h2>{"Albums"}</h2>
+                    </div>
+                    if albums.is_empty() {
+                        <div class="empty-state">{"No visible albums."}</div>
+                    } else {
+                        <div class="grid-cards">
+                            { for albums.iter().map(|a| {
+                                let uname = props.username.clone();
+                                let aid = a.id.clone();
+                                html! {
+                                    <Link<Route>
+                                        to={Route::SharedAlbumDetail { username: uname, id: aid }}
+                                        classes="card-link"
+                                    >
+                                        <div class="entity-card">
+                                            if let Some(ref img) = a.image {
+                                                <img src={format!("/{img}")} alt={a.title.clone()} class="card-thumb" />
+                                            }
+                                            <div class="card-title">{ &a.title }</div>
+                                        </div>
+                                    </Link<Route>>
+                                }
+                            }) }
+                        </div>
+                    }
+                </div>
+            }
+        </SharedLayout>
+    }
+}
+
+#[function_component(SharedAlbumDetailPage)]
+pub fn shared_album_detail_page(props: &SharedResourceProps) -> Html {
+    let detail = use_state(|| None::<SharedAlbumDetailDto>);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let id = props.id.clone();
+        let detail = detail.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with((username, id), move |(uname, aid)| {
+            let uname = uname.clone();
+            let aid = aid.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_album(&uname, &aid).await {
+                    Ok(found) => {
+                        detail.set(Some(found));
+                        error.set(None);
+                    }
+                    Err(err) => {
+                        detail.set(None);
+                        error.set(Some(err));
+                    }
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    let page_title = detail
+        .as_ref()
+        .map(|d| d.album.title.clone())
+        .unwrap_or_else(|| "Album".to_string());
+
+    html! {
+        <SharedLayout username={props.username.clone()} title={page_title}>
+            if *loading {
+                <div class="empty-state">{"Loading album..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else if let Some(ref d) = *detail {
+                <div data-testid="shared-album-detail">
+                    <div class="page-header">
+                        <h2>{ &d.album.title }</h2>
+                    </div>
+                    if !d.children.is_empty() {
+                        <div class="grid-cards" style="margin-bottom:1rem;">
+                            { for d.children.iter().map(|child| {
+                                let uname = props.username.clone();
+                                let aid = child.id.clone();
+                                html! {
+                                    <Link<Route>
+                                        to={Route::SharedAlbumDetail { username: uname, id: aid }}
+                                        classes="card-link"
+                                    >
+                                        <div class="entity-card">
+                                            <div class="card-title">{ &child.title }</div>
+                                        </div>
+                                    </Link<Route>>
+                                }
+                            }) }
+                        </div>
+                    }
+                    if d.photos.is_empty() {
+                        <div class="empty-state">{"No visible photos."}</div>
+                    } else {
+                        <div class="grid-cards">
+                            { for d.photos.iter().map(|p| {
+                                let src = p.image_small_thumbnail.as_deref().or(p.image.as_deref());
+                                html! {
+                                    <div class="entity-card">
+                                        if let Some(img) = src {
+                                            <img src={format!("/{img}")} alt={p.title.clone()} class="card-thumb" />
+                                        }
+                                        <div class="card-title">{ &p.title }</div>
+                                    </div>
+                                }
+                            }) }
+                        </div>
+                    }
+                </div>
+            }
+        </SharedLayout>
+    }
+}
+
+#[function_component(SharedSignaturesPage)]
+pub fn shared_signatures_page(props: &SharedUsernameProps) -> Html {
+    let signatures = use_state(Vec::<SignatureDto>::new);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+
+    {
+        let username = props.username.clone();
+        let signatures = signatures.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+
+        use_effect_with(username, move |uname| {
+            let uname = uname.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_shared_signatures(&uname).await {
+                    Ok(list) => {
+                        signatures.set(list);
+                        error.set(None);
+                    }
+                    Err(err) => error.set(Some(err)),
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    html! {
+        <SharedLayout username={props.username.clone()} title="Signatures">
+            if *loading {
+                <div class="empty-state">{"Loading signatures..."}</div>
+            } else if let Some(ref err) = *error {
+                { render_shared_not_found(err) }
+            } else {
+                <div data-testid="shared-signatures-page">
+                    <div class="page-header">
+                        <h2>{"Signatures"}</h2>
+                    </div>
+                    if signatures.is_empty() {
+                        <div class="empty-state">{"No visible signatures."}</div>
+                    } else {
+                        <div class="grid-cards">
+                            { for signatures.iter().map(|sig| {
+                                let uname = props.username.clone();
+                                let iid = sig.item_id.clone();
+                                let src = sig.image_small_thumbnail.as_deref().or(sig.image.as_deref());
+                                html! {
+                                    <Link<Route>
+                                        to={Route::SharedItemDetail { username: uname, id: iid }}
+                                        classes="card-link"
+                                    >
+                                        <div class="entity-card">
+                                            if let Some(img) = src {
+                                                <img src={format!("/{img}")} alt={sig.item_name.clone()} class="card-thumb" />
+                                            }
+                                            <div class="card-title">{ &sig.item_name }</div>
+                                        </div>
+                                    </Link<Route>>
+                                }
+                            }) }
+                        </div>
+                    }
+                </div>
+            }
+        </SharedLayout>
+    }
+}

@@ -12,10 +12,18 @@ use crate::pages::collection_detail::CollectionDetailPage;
 use crate::pages::collection_form::CollectionFormPage;
 use crate::pages::collections::CollectionsPage;
 use crate::pages::first_connection::FirstConnectionPage;
+use crate::pages::history::HistoryPage;
+use crate::pages::inventories::{InventoriesPage, InventoryDetailPage, InventoryFormPage};
 use crate::pages::item_detail::ItemDetailPage;
 use crate::pages::item_form::ItemFormPage;
+use crate::pages::loans::{LoanFormPage, LoansPage};
 use crate::pages::login::LoginPage;
 use crate::pages::photo_form::PhotoFormPage;
+use crate::pages::shared::{
+    SharedAlbumDetailPage, SharedAlbumsPage, SharedCollectionDetailPage, SharedCollectionItemsPage,
+    SharedItemDetailPage, SharedProfilePage, SharedSignaturesPage, SharedTagDetailPage,
+    SharedTagItemDetailPage, SharedTagsPage, SharedWishlistDetailPage, SharedWishlistsPage,
+};
 use crate::pages::signatures::SignaturesPage;
 use crate::pages::tag_categories::TagCategoriesPage;
 use crate::pages::tag_category_form::TagCategoryFormPage;
@@ -84,6 +92,44 @@ fn switch(route: Route) -> Html {
         Route::AlbumEdit { id } => html! { <AlbumFormPage id={Some(id)} /> },
         Route::PhotoAdd { id } => html! { <PhotoFormPage default_album_id={Some(id)} /> },
         Route::PhotoEdit { id } => html! { <PhotoFormPage photo_id={Some(id)} /> },
+        Route::Loans => html! { <LoansPage /> },
+        Route::ItemLoan { id } => html! { <LoanFormPage item_id={id} /> },
+        Route::Inventories => html! { <InventoriesPage /> },
+        Route::InventoryAdd => html! { <InventoryFormPage /> },
+        Route::InventoryDetail { id } => html! { <InventoryDetailPage {id} /> },
+        Route::History => html! { <HistoryPage /> },
+        Route::SharedProfile { username } | Route::SharedCollections { username } => {
+            html! { <SharedProfilePage {username} /> }
+        }
+        Route::SharedCollectionDetail { username, id } => {
+            html! { <SharedCollectionDetailPage {username} {id} /> }
+        }
+        Route::SharedCollectionItems { username, id } => {
+            html! { <SharedCollectionItemsPage {username} {id} /> }
+        }
+        Route::SharedItemDetail { username, id } => {
+            html! { <SharedItemDetailPage {username} {id} /> }
+        }
+        Route::SharedTags { username } => html! { <SharedTagsPage {username} /> },
+        Route::SharedTagDetail { username, id } => {
+            html! { <SharedTagDetailPage {username} {id} /> }
+        }
+        Route::SharedTagItemDetail {
+            username,
+            tag_id,
+            item_id,
+        } => {
+            html! { <SharedTagItemDetailPage {username} {tag_id} {item_id} /> }
+        }
+        Route::SharedWishlists { username } => html! { <SharedWishlistsPage {username} /> },
+        Route::SharedWishlistDetail { username, id } => {
+            html! { <SharedWishlistDetailPage {username} {id} /> }
+        }
+        Route::SharedAlbums { username } => html! { <SharedAlbumsPage {username} /> },
+        Route::SharedAlbumDetail { username, id } => {
+            html! { <SharedAlbumDetailPage {username} {id} /> }
+        }
+        Route::SharedSignatures { username } => html! { <SharedSignaturesPage {username} /> },
         Route::NotFound => html! { <HomeRedirect /> },
     }
 }

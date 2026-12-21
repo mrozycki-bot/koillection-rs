@@ -56,6 +56,18 @@ pub fn photo_iri(id: &str) -> String {
     resource_iri("photos", id)
 }
 
+pub fn loan_iri(id: &str) -> String {
+    resource_iri("loans", id)
+}
+
+pub fn inventory_iri(id: &str) -> String {
+    resource_iri("inventories", id)
+}
+
+pub fn log_iri(id: &str) -> String {
+    resource_iri("logs", id)
+}
+
 /// Extracts the trailing UUID/ID segment from an IRI or returns the input as-is if already a bare ID.
 pub fn extract_id_from_iri(iri_or_id: &str) -> &str {
     iri_or_id

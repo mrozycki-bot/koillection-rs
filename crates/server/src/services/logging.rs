@@ -14,6 +14,7 @@ pub const CLASS_WISHLIST: &str = r"App\Entity\Wishlist";
 pub const CLASS_WISH: &str = r"App\Entity\Wish";
 pub const CLASS_ALBUM: &str = r"App\Entity\Album";
 pub const CLASS_PHOTO: &str = r"App\Entity\Photo";
+pub const CLASS_INVENTORY: &str = r"App\Entity\Inventory";
 
 /// Records a `create` entry in `koi_log` using Legacy PHP FQCN `object_class`.
 pub async fn log_create(

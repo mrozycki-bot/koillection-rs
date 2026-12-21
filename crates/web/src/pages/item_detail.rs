@@ -148,6 +148,12 @@ fn render_item_content(
                 </div>
                 <div class="page-actions">
                     <Link<Route>
+                        to={Route::ItemLoan { id: item_id.clone() }}
+                        classes="btn btn-secondary"
+                    >
+                        <span data-testid="lend-item-btn">{"Lend Item"}</span>
+                    </Link<Route>>
+                    <Link<Route>
                         to={Route::ItemEdit { id: item_id }}
                         classes="btn btn-secondary"
                     >

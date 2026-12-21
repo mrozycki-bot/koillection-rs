@@ -5,8 +5,12 @@ pub mod collections;
 pub mod data;
 pub mod display_configurations;
 pub mod docs;
+pub mod inventories;
 pub mod items;
+pub mod loans;
+pub mod logs;
 pub mod photos;
+pub mod shared;
 pub mod tag_categories;
 pub mod tags;
 pub mod templates;
@@ -330,6 +334,84 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/photos/{id}/album", get(photos::get_photo_album))
         .route("/api/photos/{id}/image", post(photos::upload_photo_image))
+        // Loans endpoints
+        .route(
+            "/api/loans",
+            get(loans::list_loans).post(loans::create_loan),
+        )
+        .route(
+            "/api/loans/{id}",
+            get(loans::get_loan)
+                .put(loans::update_loan)
+                .patch(loans::update_loan)
+                .delete(loans::delete_loan),
+        )
+        .route("/api/loans/{id}/item", get(loans::get_loan_item))
+        .route("/api/loans/{id}/return", post(loans::return_loan))
+        .route("/api/items/{id}/loans", get(loans::list_item_loans))
+        // Inventories endpoints
+        .route(
+            "/api/inventories",
+            get(inventories::list_inventories).post(inventories::create_inventory),
+        )
+        .route(
+            "/api/inventories/{id}",
+            get(inventories::get_inventory).delete(inventories::delete_inventory),
+        )
+        .route(
+            "/api/inventories/{id}/check",
+            post(inventories::check_inventory_item),
+        )
+        // Logs endpoints
+        .route("/api/logs", get(logs::list_logs))
+        .route("/api/logs/{id}", get(logs::get_log))
+        // Public / Internal Shared endpoints
+        .route("/api/shared/{username}", get(shared::get_shared_profile))
+        .route(
+            "/api/shared/{username}/collections",
+            get(shared::list_shared_collections),
+        )
+        .route(
+            "/api/shared/{username}/collections/{id}",
+            get(shared::get_shared_collection),
+        )
+        .route(
+            "/api/shared/{username}/collections/{id}/items",
+            get(shared::list_shared_collection_items),
+        )
+        .route(
+            "/api/shared/{username}/items/{id}",
+            get(shared::get_shared_item),
+        )
+        .route("/api/shared/{username}/tags", get(shared::list_shared_tags))
+        .route(
+            "/api/shared/{username}/tags/{id}",
+            get(shared::get_shared_tag),
+        )
+        .route(
+            "/api/shared/{username}/tags/{tag_id}/items/{item_id}",
+            get(shared::get_shared_tag_item),
+        )
+        .route(
+            "/api/shared/{username}/wishlists",
+            get(shared::list_shared_wishlists),
+        )
+        .route(
+            "/api/shared/{username}/wishlists/{id}",
+            get(shared::get_shared_wishlist),
+        )
+        .route(
+            "/api/shared/{username}/albums",
+            get(shared::list_shared_albums),
+        )
+        .route(
+            "/api/shared/{username}/albums/{id}",
+            get(shared::get_shared_album),
+        )
+        .route(
+            "/api/shared/{username}/signatures",
+            get(shared::list_shared_signatures),
+        )
         // SPA DisplayConfiguration endpoints
         .route(
             "/api/me/display-configurations",
