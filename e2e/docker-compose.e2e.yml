@@ -1,0 +1,104 @@
+services:
+  postgresql:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: koillection
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d koillection"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  mock-http:
+    image: nginx:alpine
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ > /dev/null || exit 1"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  koillection-legacy:
+    profiles: ["legacy-php"]
+    build:
+      context: ../../koillection
+      dockerfile: Dockerfile
+    ports:
+      - "8081:80"
+    environment:
+      APP_ENV: prod
+      APP_DEBUG: "0"
+      APP_SECRET: e2eTestAppSecretChangeMe123456
+      JWT_PASSPHRASE: e2eJwtPassphrase
+      DB_DRIVER: pdo_pgsql
+      DB_NAME: koillection
+      DB_HOST: postgresql
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: password
+      DB_VERSION: "18"
+      FRANKENPHP_SERVER_NAME: ":80"
+      CORS_ALLOW_ORIGIN: "^https?://.*$$"
+    volumes:
+      - e2e_uploads:/uploads
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:80/ > /dev/null || exit 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  koillection-rust:
+    profiles: ["rust-yew"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    ports:
+      - "8082:80"
+    environment:
+      APP_SECRET: e2eTestAppSecretChangeMe123456
+      JWT_PASSPHRASE: e2eJwtPassphrase
+      DB_NAME: koillection
+      DB_HOST: postgresql
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: password
+      FRANKENPHP_SERVER_NAME: ":80"
+      CORS_ALLOW_ORIGIN: "^https?://.*$$"
+    volumes:
+      - e2e_uploads:/uploads
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:80/ > /dev/null || exit 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  playwright:
+    profiles: ["runner"]
+    image: mcr.microsoft.com/playwright:v1.52.0-noble
+    working_dir: /work
+    environment:
+      TARGET: ${TARGET:-legacy-php}
+      BASE_URL: ${BASE_URL:-http://koillection-legacy}
+      DATABASE_URL: postgresql://postgres:password@postgresql:5432/koillection
+      MOCK_SERVER_URL: http://mock-http:80
+      UPLOADS_DIR: /uploads
+    volumes:
+      - ./:/work
+      - e2e_uploads:/uploads
+      - playwright_node_modules:/work/node_modules
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      mock-http:
+        condition: service_healthy
+
+volumes:
+  e2e_uploads:
+  playwright_node_modules:
