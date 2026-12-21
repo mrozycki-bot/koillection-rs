@@ -81,7 +81,7 @@ pub fn sanitize_cached_values(cached_values: &Value, viewer_authenticated: bool)
 }
 
 /// Resolves the target shared user by `username`, enforcing the `koi_user.visibility` gate.
-async fn resolve_shared_user(
+pub(crate) async fn resolve_shared_user(
     pool: &PgPool,
     username: &str,
     viewer: &OptionalAuthUser,

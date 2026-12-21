@@ -52,6 +52,13 @@ impl SearchNormalizer {
             _ => Self::normalize(json),
         }
     }
+
+    /// Normalizes a single element for substring matching inside a normalized JSON list,
+    /// matching Legacy PHP `SearchNormalizer::normalizeListElement`.
+    pub fn normalize_list_element(input: &str) -> String {
+        let normalized = Self::normalize(input);
+        serde_json::to_string(&normalized).unwrap_or_else(|_| format!("\"{normalized}\""))
+    }
 }
 
 /// Converts Hiragana code points to their Katakana equivalents (ICU `Hiragana-Katakana` parity).

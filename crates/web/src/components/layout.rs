@@ -1,6 +1,10 @@
+use koillection_shared::AutocompleteResultDto;
+use wasm_bindgen_futures::spawn_local;
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
+use crate::api;
 use crate::auth::{AuthAction, AuthContext};
 use crate::router::Route;
 
@@ -93,6 +97,74 @@ pub fn app_layout(props: &LayoutProps) -> Html {
         Some(Route::Inventories | Route::InventoryAdd | Route::InventoryDetail { .. })
     );
     let is_history = matches!(current_route, Some(Route::History));
+    let is_search = matches!(current_route, Some(Route::Search));
+    let is_advanced_search = matches!(
+        current_route,
+        Some(Route::AdvancedSearch | Route::AdvancedSearchDetail { .. })
+    );
+    let is_statistics = matches!(current_route, Some(Route::Statistics));
+
+    let search_term = use_state(String::new);
+    let autocomplete = use_state(|| Option::<AutocompleteResultDto>::None);
+
+    let on_search_input = {
+        let search_term = search_term.clone();
+        let autocomplete = autocomplete.clone();
+        Callback::from(move |e: InputEvent| {
+            let value = e.target_unchecked_into::<HtmlInputElement>().value();
+            search_term.set(value.clone());
+            let trimmed = value.trim().to_string();
+            if trimmed.len() < 2 {
+                autocomplete.set(None);
+                return;
+            }
+            let autocomplete = autocomplete.clone();
+            spawn_local(async move {
+                match api::fetch_search_autocomplete(&trimmed).await {
+                    Ok(res) => autocomplete.set(Some(res)),
+                    Err(_) => autocomplete.set(None),
+                }
+            });
+        })
+    };
+
+    let on_search_submit = {
+        let search_term = search_term.clone();
+        let autocomplete = autocomplete.clone();
+        let navigator = navigator.clone();
+        Callback::from(move |e: SubmitEvent| {
+            e.prevent_default();
+            let term = search_term.trim().to_string();
+            autocomplete.set(None);
+            if term.is_empty() {
+                navigator.push(&Route::Search);
+            } else {
+                #[derive(serde::Serialize)]
+                struct SearchQuery<'a> {
+                    term: &'a str,
+                }
+                let _ = navigator.push_with_query(&Route::Search, &SearchQuery { term: &term });
+            }
+        })
+    };
+
+    let on_autocomplete_click = {
+        let autocomplete = autocomplete.clone();
+        let search_term = search_term.clone();
+        let navigator = navigator.clone();
+        Callback::from(move |(kind, id): (String, String)| {
+            autocomplete.set(None);
+            search_term.set(String::new());
+            match kind.as_str() {
+                "collection" => navigator.push(&Route::CollectionDetail { id }),
+                "item" => navigator.push(&Route::ItemDetail { id }),
+                "tag" => navigator.push(&Route::TagDetail { id }),
+                "album" => navigator.push(&Route::AlbumDetail { id }),
+                "wishlist" => navigator.push(&Route::WishlistDetail { id }),
+                _ => navigator.push(&Route::Search),
+            }
+        })
+    };
 
     html! {
         <div class="app-shell" data-testid="app-shell">
@@ -154,11 +226,65 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                             <span data-testid="nav-history">{"History"}</span>
                         </Link<Route>>
                     </li>
+                    <li>
+                        <Link<Route> to={Route::Search} classes={if is_search { "active" } else { "" }}>
+                            <span data-testid="nav-search">{"Search"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::AdvancedSearch} classes={if is_advanced_search { "active" } else { "" }}>
+                            <span data-testid="nav-advanced-search">{"Advanced Search"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::Statistics} classes={if is_statistics { "active" } else { "" }}>
+                            <span data-testid="nav-statistics">{"Statistics"}</span>
+                        </Link<Route>>
+                    </li>
                 </ul>
             </aside>
             <div class="main-area">
                 <header class="topbar">
                     <div class="topbar-title">{ &props.title }</div>
+                    <div class="topbar-search">
+                        <form class="topbar-search-form" data-testid="topbar-search-form" onsubmit={on_search_submit}>
+                            <input
+                                type="search"
+                                class="topbar-search-input"
+                                data-testid="topbar-search-input"
+                                placeholder="Quick search..."
+                                value={(*search_term).clone()}
+                                oninput={on_search_input}
+                            />
+                            <button type="submit" class="btn btn-secondary btn-sm" data-testid="topbar-search-submit">
+                                {"Search"}
+                            </button>
+                        </form>
+                        if let Some(ref ac) = *autocomplete {
+                            if !ac.results.is_empty() {
+                                <div class="autocomplete-dropdown" data-testid="topbar-autocomplete-dropdown">
+                                    { for ac.results.iter().map(|entry| {
+                                        let kind = entry.kind.clone();
+                                        let id = entry.id.clone();
+                                        let on_click = on_autocomplete_click.clone();
+                                        html! {
+                                            <button
+                                                type="button"
+                                                class="autocomplete-item"
+                                                onclick={Callback::from(move |_| on_click.emit((kind.clone(), id.clone())))}
+                                            >
+                                                <span class="autocomplete-label">{ &entry.label }</span>
+                                                <span class="badge">{ &entry.kind }</span>
+                                            </button>
+                                        }
+                                    }) }
+                                    <div class="autocomplete-footer">
+                                        { format!("{} total matches", ac.total_results_counter) }
+                                    </div>
+                                </div>
+                            }
+                        }
+                    </div>
                     <div class="topbar-user">
                         <span data-testid="topbar-username">{ &user.username }</span>
                         <button
@@ -219,6 +345,8 @@ pub fn shared_layout(props: &SharedLayoutProps) -> Html {
         Some(Route::SharedAlbums { .. } | Route::SharedAlbumDetail { .. })
     );
     let is_signatures = matches!(current_route, Some(Route::SharedSignatures { .. }));
+    let is_search = matches!(current_route, Some(Route::SharedSearch { .. }));
+    let is_statistics = matches!(current_route, Some(Route::SharedStatistics { .. }));
 
     html! {
         <div class="app-shell" data-testid="shared-shell">
@@ -259,10 +387,26 @@ pub fn shared_layout(props: &SharedLayoutProps) -> Html {
                     </li>
                     <li>
                         <Link<Route>
-                            to={Route::SharedSignatures { username }}
+                            to={Route::SharedSignatures { username: username.clone() }}
                             classes={if is_signatures { "active" } else { "" }}
                         >
                             <span data-testid="shared-nav-signatures">{"Signatures"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route>
+                            to={Route::SharedSearch { username: username.clone() }}
+                            classes={if is_search { "active" } else { "" }}
+                        >
+                            <span data-testid="shared-nav-search">{"Search"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route>
+                            to={Route::SharedStatistics { username }}
+                            classes={if is_statistics { "active" } else { "" }}
+                        >
+                            <span data-testid="shared-nav-statistics">{"Statistics"}</span>
                         </Link<Route>>
                     </li>
                 </ul>

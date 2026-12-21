@@ -358,23 +358,32 @@ export class YewSpaAdapter implements AppAdapter {
     return status;
   }
 
-  // --- Stage 8+ placeholders ---
+  // --- Stage 8: Quick Search, Advanced Saved Searches & Statistics ---
 
-  async quickSearch(_term: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async quickSearch(term: string): Promise<void> {
+    await this.page.goto('/search');
+    await expect(this.page.getByTestId('search-page')).toBeVisible();
+    await this.page.getByTestId('search-term-input').fill(term);
+    await this.page.getByTestId('search-submit').click();
+    await expect(this.page.getByTestId('search-results')).toBeVisible();
   }
 
-  async expectSearchResultVisible(_name: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async expectSearchResultVisible(name: string): Promise<void> {
+    await expect(this.page.getByTestId('search-results')).toContainText(name);
   }
 
   async openAdvancedSearchPage(): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/advanced-item-search');
+    await expect(this.page.getByTestId('advanced-search-page')).toBeVisible();
   }
 
   async openStatisticsPage(): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/statistics');
+    await expect(this.page.getByTestId('statistics-page')).toBeVisible();
+    await expect(this.page.getByTestId('statistics-counters')).toBeVisible();
   }
+
+  // --- Stage 9+ placeholders ---
 
   async openToolsPage(): Promise<void> {
     throw new Error('Not implemented in Stage 2');

@@ -1,0 +1,120 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{AlbumDto, CollectionDto, ItemDto, TagDto, WishlistDto};
+
+/// Global quick search results grouped by entity type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResultsDto {
+    pub term: String,
+    pub search_in_data: bool,
+    pub collections: Vec<CollectionDto>,
+    pub items: Vec<ItemDto>,
+    pub tags: Vec<TagDto>,
+    pub albums: Vec<AlbumDto>,
+    pub wishlists: Vec<WishlistDto>,
+}
+
+/// Single autocomplete suggestion returned by `/api/search/autocomplete`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutocompleteEntryDto {
+    pub id: String,
+    pub label: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub url: String,
+}
+
+/// Autocomplete response matching Legacy PHP `Autocompleter::findForAutocomplete`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutocompleteResultDto {
+    pub results: Vec<AutocompleteEntryDto>,
+    pub total_results_counter: i64,
+}
+
+/// Single filter inside an Advanced Item Search block (`koi_search_filter`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchFilterDto {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub condition: Option<String>,
+    #[serde(rename = "type")]
+    pub filter_type: String,
+    #[serde(default)]
+    pub datum_label: Option<String>,
+    #[serde(default)]
+    pub datum_type: Option<String>,
+    pub operator: String,
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
+/// Logical block inside an Advanced Item Search (`koi_search_block`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchBlockDto {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub condition: Option<String>,
+    #[serde(default)]
+    pub filters: Vec<SearchFilterDto>,
+}
+
+/// Saved Advanced Item Search (`koi_search`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchDto {
+    pub id: String,
+    pub name: String,
+    pub number_of_results: Option<i64>,
+    pub blocks: Vec<SearchBlockDto>,
+}
+
+/// Request payload for `POST /api/advanced-searches`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchCreateRequest {
+    pub name: String,
+    #[serde(default)]
+    pub blocks: Vec<SearchBlockDto>,
+}
+
+/// Request payload for `PUT /api/advanced-searches/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchUpdateRequest {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub blocks: Option<Vec<SearchBlockDto>>,
+}
+
+/// Request payload for `POST /api/advanced-searches/execute`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchExecuteRequest {
+    #[serde(default)]
+    pub blocks: Vec<SearchBlockDto>,
+}
+
+/// Response payload for executing an Advanced Item Search.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchExecuteResponse {
+    pub items: Vec<ItemDto>,
+    pub total_items: usize,
+}
+
+/// Unique `(label, type)` datum option for the Advanced Item Search builder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatumLabelOptionDto {
+    pub label: String,
+    #[serde(rename = "type")]
+    pub datum_type: String,
+}

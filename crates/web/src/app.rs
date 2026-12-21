@@ -2,6 +2,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::auth::{AuthContext, AuthProvider};
+use crate::pages::advanced_search::AdvancedSearchPage;
 use crate::pages::album_detail::AlbumDetailPage;
 use crate::pages::album_form::AlbumFormPage;
 use crate::pages::albums::AlbumsPage;
@@ -19,12 +20,14 @@ use crate::pages::item_form::ItemFormPage;
 use crate::pages::loans::{LoanFormPage, LoansPage};
 use crate::pages::login::LoginPage;
 use crate::pages::photo_form::PhotoFormPage;
+use crate::pages::search::{SearchPage, SharedSearchPage};
 use crate::pages::shared::{
     SharedAlbumDetailPage, SharedAlbumsPage, SharedCollectionDetailPage, SharedCollectionItemsPage,
     SharedItemDetailPage, SharedProfilePage, SharedSignaturesPage, SharedTagDetailPage,
     SharedTagItemDetailPage, SharedTagsPage, SharedWishlistDetailPage, SharedWishlistsPage,
 };
 use crate::pages::signatures::SignaturesPage;
+use crate::pages::statistics::{SharedStatisticsPage, StatisticsPage};
 use crate::pages::tag_categories::TagCategoriesPage;
 use crate::pages::tag_category_form::TagCategoryFormPage;
 use crate::pages::tag_detail::TagDetailPage;
@@ -98,6 +101,10 @@ fn switch(route: Route) -> Html {
         Route::InventoryAdd => html! { <InventoryFormPage /> },
         Route::InventoryDetail { id } => html! { <InventoryDetailPage {id} /> },
         Route::History => html! { <HistoryPage /> },
+        Route::Search => html! { <SearchPage /> },
+        Route::AdvancedSearch => html! { <AdvancedSearchPage /> },
+        Route::AdvancedSearchDetail { id } => html! { <AdvancedSearchPage search_id={Some(id)} /> },
+        Route::Statistics => html! { <StatisticsPage /> },
         Route::SharedProfile { username } | Route::SharedCollections { username } => {
             html! { <SharedProfilePage {username} /> }
         }
@@ -130,6 +137,8 @@ fn switch(route: Route) -> Html {
             html! { <SharedAlbumDetailPage {username} {id} /> }
         }
         Route::SharedSignatures { username } => html! { <SharedSignaturesPage {username} /> },
+        Route::SharedSearch { username } => html! { <SharedSearchPage {username} /> },
+        Route::SharedStatistics { username } => html! { <SharedStatisticsPage {username} /> },
         Route::NotFound => html! { <HomeRedirect /> },
     }
 }

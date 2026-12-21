@@ -7,6 +7,7 @@ pub mod inventory;
 pub mod item;
 pub mod loan;
 pub mod log;
+pub mod search;
 pub mod tag;
 pub mod template;
 pub mod user;

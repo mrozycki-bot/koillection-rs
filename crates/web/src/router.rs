@@ -88,6 +88,14 @@ pub enum Route {
     InventoryDetail { id: String },
     #[at("/history")]
     History,
+    #[at("/search")]
+    Search,
+    #[at("/advanced-item-search")]
+    AdvancedSearch,
+    #[at("/advanced-item-search/:id")]
+    AdvancedSearchDetail { id: String },
+    #[at("/statistics")]
+    Statistics,
     #[at("/user/:username")]
     SharedProfile { username: String },
     #[at("/user/:username/collections")]
@@ -118,6 +126,10 @@ pub enum Route {
     SharedAlbumDetail { username: String, id: String },
     #[at("/user/:username/signatures")]
     SharedSignatures { username: String },
+    #[at("/user/:username/search")]
+    SharedSearch { username: String },
+    #[at("/user/:username/statistics")]
+    SharedStatistics { username: String },
     #[not_found]
     #[at("/404")]
     NotFound,

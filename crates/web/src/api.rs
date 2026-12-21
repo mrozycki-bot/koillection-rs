@@ -2,21 +2,22 @@ use gloo_net::http::Request;
 use gloo_storage::{LocalStorage, Storage};
 use koillection_shared::{
     AlbumCreateRequest, AlbumDto, AlbumUpdateRequest, ApiErrorBody, AuthSessionResponse,
-    AuthStatusResponse, BatchTaggingRequest, BatchTaggingResponse, BreadcrumbItem,
-    ChoiceListCreateRequest, ChoiceListDto, ChoiceListUpdateRequest, CollectionCreateRequest,
-    CollectionDto, CollectionUpdateRequest, DatumCreateRequest, DatumDto, DatumUpdateRequest,
-    DeleteUnusedTagsResponse, DisplayConfigurationPatch, DisplayConfigurationSpaDto,
-    FieldCreateRequest, FieldDto, FieldUpdateRequest, FirstConnectionRequest,
-    GuessItemNameResponse, InventoryCheckRequest, InventoryCreateRequest, InventoryDto,
-    ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemUpdateRequest, LoanCreateRequest,
-    LoanDto, LogDto, LoginRequest, PhotoCreateRequest, PhotoDto, PhotoUpdateRequest,
-    RootDisplayConfigurationsResponse, SharedAlbumDetailDto, SharedCollectionDetailDto,
-    SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto,
-    SignatureDto, SortWishesRequest, SuggestedFieldDto, TagAutocompleteItem,
-    TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest, TagCreateRequest, TagDto,
-    TagUpdateRequest, TemplateCreateRequest, TemplateDto, TemplateUpdateRequest,
-    TransferWishRequest, WishCreateRequest, WishDto, WishUpdateRequest, WishlistCreateRequest,
-    WishlistDto, WishlistUpdateRequest,
+    AuthStatusResponse, AutocompleteResultDto, BatchTaggingRequest, BatchTaggingResponse,
+    BreadcrumbItem, ChoiceListCreateRequest, ChoiceListDto, ChoiceListUpdateRequest,
+    CollectionCreateRequest, CollectionDto, CollectionUpdateRequest, DatumCreateRequest, DatumDto,
+    DatumLabelOptionDto, DatumUpdateRequest, DeleteUnusedTagsResponse, DisplayConfigurationPatch,
+    DisplayConfigurationSpaDto, FieldCreateRequest, FieldDto, FieldUpdateRequest,
+    FirstConnectionRequest, GuessItemNameResponse, InventoryCheckRequest, InventoryCreateRequest,
+    InventoryDto, ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemUpdateRequest,
+    LoanCreateRequest, LoanDto, LogDto, LoginRequest, PhotoCreateRequest, PhotoDto,
+    PhotoUpdateRequest, RootDisplayConfigurationsResponse, SearchCreateRequest, SearchDto,
+    SearchExecuteRequest, SearchExecuteResponse, SearchResultsDto, SearchUpdateRequest,
+    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedItemDetailDto, SharedProfileDto,
+    SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest, StatisticsDto,
+    SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto,
+    TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest, TemplateCreateRequest,
+    TemplateDto, TemplateUpdateRequest, TransferWishRequest, WishCreateRequest, WishDto,
+    WishUpdateRequest, WishlistCreateRequest, WishlistDto, WishlistUpdateRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -61,6 +62,25 @@ async fn get_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
 
 async fn post_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
     let mut builder = Request::post(url).header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .json(body)
+        .map_err(|err| format!("Serialization error: {err}"))?
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<T>()
+        .await
+        .map_err(|err| format!("Failed to decode response: {err}"))
+}
+
+async fn put_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
+    let mut builder = Request::put(url).header("Accept", "application/json");
     if let Some(auth) = auth_header() {
         builder = builder.header("Authorization", &auth);
     }
@@ -809,6 +829,94 @@ pub async fn fetch_shared_album(username: &str, id: &str) -> Result<SharedAlbumD
 
 pub async fn fetch_shared_signatures(username: &str) -> Result<Vec<SignatureDto>, String> {
     get_json(&format!("/api/shared/{username}/signatures")).await
+}
+
+// --- Stage 8: Quick Search, Advanced Saved Searches & Statistics ---
+
+fn encode_query_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            _ => {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    out
+}
+
+pub async fn fetch_quick_search(
+    term: &str,
+    search_in_data: Option<bool>,
+) -> Result<SearchResultsDto, String> {
+    let encoded = encode_query_component(term);
+    let url = match search_in_data {
+        Some(flag) => format!("/api/search?term={encoded}&searchInData={flag}"),
+        None => format!("/api/search?term={encoded}"),
+    };
+    get_json(&url).await
+}
+
+pub async fn fetch_search_autocomplete(term: &str) -> Result<AutocompleteResultDto, String> {
+    let encoded = encode_query_component(term);
+    get_json(&format!("/api/search/autocomplete?term={encoded}")).await
+}
+
+pub async fn fetch_shared_quick_search(
+    username: &str,
+    term: &str,
+    search_in_data: Option<bool>,
+) -> Result<SearchResultsDto, String> {
+    let encoded = encode_query_component(term);
+    let url = match search_in_data {
+        Some(flag) => format!("/api/shared/{username}/search?term={encoded}&searchInData={flag}"),
+        None => format!("/api/shared/{username}/search?term={encoded}"),
+    };
+    get_json(&url).await
+}
+
+pub async fn fetch_advanced_searches() -> Result<Vec<SearchDto>, String> {
+    get_json("/api/advanced-searches").await
+}
+
+pub async fn fetch_advanced_search(id: &str) -> Result<SearchDto, String> {
+    get_json(&format!("/api/advanced-searches/{id}")).await
+}
+
+pub async fn create_advanced_search(payload: &SearchCreateRequest) -> Result<SearchDto, String> {
+    post_json("/api/advanced-searches", payload).await
+}
+
+pub async fn update_advanced_search(
+    id: &str,
+    payload: &SearchUpdateRequest,
+) -> Result<SearchDto, String> {
+    put_json(&format!("/api/advanced-searches/{id}"), payload).await
+}
+
+pub async fn delete_advanced_search(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/advanced-searches/{id}")).await
+}
+
+pub async fn execute_advanced_search(
+    payload: &SearchExecuteRequest,
+) -> Result<SearchExecuteResponse, String> {
+    post_json("/api/advanced-searches/execute", payload).await
+}
+
+pub async fn fetch_datum_label_options() -> Result<Vec<DatumLabelOptionDto>, String> {
+    get_json("/api/advanced-searches/datum-labels").await
+}
+
+pub async fn fetch_statistics() -> Result<StatisticsDto, String> {
+    get_json("/api/statistics").await
+}
+
+pub async fn fetch_shared_statistics(username: &str) -> Result<StatisticsDto, String> {
+    get_json(&format!("/api/shared/{username}/statistics")).await
 }
 
 async fn extract_error_message(resp: gloo_net::http::Response) -> String {

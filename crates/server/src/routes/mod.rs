@@ -1,3 +1,4 @@
+pub mod advanced_searches;
 pub mod albums;
 pub mod auth;
 pub mod choice_lists;
@@ -10,7 +11,9 @@ pub mod items;
 pub mod loans;
 pub mod logs;
 pub mod photos;
+pub mod search;
 pub mod shared;
+pub mod statistics;
 pub mod tag_categories;
 pub mod tags;
 pub mod templates;
@@ -365,6 +368,35 @@ pub fn build_router(state: AppState) -> Router {
         // Logs endpoints
         .route("/api/logs", get(logs::list_logs))
         .route("/api/logs/{id}", get(logs::get_log))
+        // Quick Search & Autocomplete endpoints
+        .route("/api/search", get(search::quick_search))
+        .route("/api/search/autocomplete", get(search::autocomplete))
+        // Advanced Saved Searches endpoints
+        .route(
+            "/api/advanced-searches",
+            get(advanced_searches::list_advanced_searches)
+                .post(advanced_searches::create_advanced_search),
+        )
+        .route(
+            "/api/advanced-searches/datum-labels",
+            get(advanced_searches::list_datum_labels),
+        )
+        .route(
+            "/api/advanced-searches/execute",
+            post(advanced_searches::execute_adhoc_search),
+        )
+        .route(
+            "/api/advanced-searches/{id}",
+            get(advanced_searches::get_advanced_search)
+                .put(advanced_searches::update_advanced_search)
+                .delete(advanced_searches::delete_advanced_search),
+        )
+        .route(
+            "/api/advanced-searches/{id}/execute",
+            post(advanced_searches::execute_saved_search),
+        )
+        // Statistics endpoints
+        .route("/api/statistics", get(statistics::get_statistics))
         // Public / Internal Shared endpoints
         .route("/api/shared/{username}", get(shared::get_shared_profile))
         .route(
@@ -411,6 +443,18 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/shared/{username}/signatures",
             get(shared::list_shared_signatures),
+        )
+        .route(
+            "/api/shared/{username}/search",
+            get(search::shared_quick_search),
+        )
+        .route(
+            "/api/shared/{username}/search/autocomplete",
+            get(search::shared_autocomplete),
+        )
+        .route(
+            "/api/shared/{username}/statistics",
+            get(statistics::get_shared_statistics),
         )
         // SPA DisplayConfiguration endpoints
         .route(

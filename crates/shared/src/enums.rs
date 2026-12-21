@@ -289,6 +289,10 @@ impl DatumType {
         }
     }
 
+    /// Datum types searchable by quick search & autocomplete (`DatumTypeEnum::AVAILABLE_FOR_SEARCH`).
+    pub const AVAILABLE_FOR_SEARCH: [&'static str; 5] =
+        ["text", "list", "choice-list", "textarea", "markdown"];
+
     /// Returns `true` for media/upload types whose `value` must be null (`image`, `sign`, `file`, `video`).
     pub fn is_media(self) -> bool {
         matches!(self, Self::Image | Self::Sign | Self::File | Self::Video)
@@ -297,6 +301,228 @@ impl DatumType {
     /// Returns `true` for layout/structural types (`blank-line`, `section`).
     pub fn is_structure(self) -> bool {
         matches!(self, Self::BlankLine | Self::Section)
+    }
+}
+
+/// Logical condition combining blocks or filters in Advanced Item Search (`ConditionEnum`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchCondition {
+    #[default]
+    And,
+    Or,
+}
+
+impl SearchCondition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::And => "and",
+            Self::Or => "or",
+        }
+    }
+}
+
+impl fmt::Display for SearchCondition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for SearchCondition {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "and" => Ok(Self::And),
+            "or" => Ok(Self::Or),
+            other => Err(format!("Invalid search condition: {other}")),
+        }
+    }
+}
+
+/// Filter target type in Advanced Item Search (`TypeEnum`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchFilterType {
+    #[default]
+    Name,
+    Datum,
+    Collection,
+    Tag,
+}
+
+impl SearchFilterType {
+    pub const ALL: [Self; 4] = [Self::Name, Self::Collection, Self::Tag, Self::Datum];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Datum => "datum",
+            Self::Collection => "collection",
+            Self::Tag => "tag",
+        }
+    }
+
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Datum => "Datum",
+            Self::Collection => "Collection",
+            Self::Tag => "Tag",
+        }
+    }
+}
+
+impl fmt::Display for SearchFilterType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for SearchFilterType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "name" => Ok(Self::Name),
+            "datum" => Ok(Self::Datum),
+            "collection" => Ok(Self::Collection),
+            "tag" => Ok(Self::Tag),
+            other => Err(format!("Invalid search filter type: {other}")),
+        }
+    }
+}
+
+/// Filter operator in Advanced Item Search (`OperatorEnum`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SearchOperator {
+    #[default]
+    Equal,
+    NotEqual,
+    Contains,
+    DoesNotContain,
+    Superior,
+    SuperiorOrEqual,
+    Inferior,
+    InferiorOrEqual,
+    Empty,
+    NotEmpty,
+    Exists,
+    DoesNotExist,
+}
+
+impl SearchOperator {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Equal => "equal",
+            Self::NotEqual => "not-equal",
+            Self::Contains => "contains",
+            Self::DoesNotContain => "does-not-contain",
+            Self::Superior => "superior",
+            Self::SuperiorOrEqual => "superior-or-equal",
+            Self::Inferior => "inferior",
+            Self::InferiorOrEqual => "inferior-or-equal",
+            Self::Empty => "empty",
+            Self::NotEmpty => "not-empty",
+            Self::Exists => "exists",
+            Self::DoesNotExist => "does-not-exist",
+        }
+    }
+
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::Equal => "Equals (=)",
+            Self::NotEqual => "Not equals (!=)",
+            Self::Contains => "Contains",
+            Self::DoesNotContain => "Does not contain",
+            Self::Superior => "Greater than (>)",
+            Self::SuperiorOrEqual => "Greater or equal (>=)",
+            Self::Inferior => "Less than (<)",
+            Self::InferiorOrEqual => "Less or equal (<=)",
+            Self::Empty => "Is empty",
+            Self::NotEmpty => "Is not empty",
+            Self::Exists => "Exists",
+            Self::DoesNotExist => "Does not exist",
+        }
+    }
+
+    pub fn requires_value(self) -> bool {
+        !matches!(
+            self,
+            Self::Empty | Self::NotEmpty | Self::Exists | Self::DoesNotExist
+        )
+    }
+
+    /// Valid operators for a given filter type and optional datum type (matching `OperatorEnum::getOperatorsByType`).
+    pub fn for_filter(filter_type: SearchFilterType, datum_type: Option<&str>) -> Vec<Self> {
+        match filter_type {
+            SearchFilterType::Name => vec![
+                Self::Equal,
+                Self::NotEqual,
+                Self::Contains,
+                Self::DoesNotContain,
+            ],
+            SearchFilterType::Collection | SearchFilterType::Tag => {
+                vec![Self::Equal, Self::NotEqual]
+            }
+            SearchFilterType::Datum => {
+                let mut ops = match datum_type.unwrap_or("text") {
+                    "text" | "textarea" | "markdown" | "link" => vec![
+                        Self::Equal,
+                        Self::NotEqual,
+                        Self::Contains,
+                        Self::DoesNotContain,
+                    ],
+                    "country" | "checkbox" => vec![Self::Equal, Self::NotEqual],
+                    "date" | "number" | "rating" | "price" => vec![
+                        Self::Equal,
+                        Self::NotEqual,
+                        Self::Superior,
+                        Self::SuperiorOrEqual,
+                        Self::Inferior,
+                        Self::InferiorOrEqual,
+                    ],
+                    "list" | "choice-list" => vec![Self::Contains, Self::DoesNotContain],
+                    _ => Vec::new(),
+                };
+                ops.extend([
+                    Self::Empty,
+                    Self::NotEmpty,
+                    Self::Exists,
+                    Self::DoesNotExist,
+                ]);
+                ops
+            }
+        }
+    }
+}
+
+impl fmt::Display for SearchOperator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for SearchOperator {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "equal" | "=" => Ok(Self::Equal),
+            "not-equal" | "!=" => Ok(Self::NotEqual),
+            "contains" => Ok(Self::Contains),
+            "does-not-contain" | "not contains" => Ok(Self::DoesNotContain),
+            "superior" | ">" => Ok(Self::Superior),
+            "superior-or-equal" | ">=" => Ok(Self::SuperiorOrEqual),
+            "inferior" | "<" => Ok(Self::Inferior),
+            "inferior-or-equal" | "<=" => Ok(Self::InferiorOrEqual),
+            "empty" => Ok(Self::Empty),
+            "not-empty" | "not empty" => Ok(Self::NotEmpty),
+            "exists" => Ok(Self::Exists),
+            "does-not-exist" | "does not exist" => Ok(Self::DoesNotExist),
+            other => Err(format!("Invalid search operator: {other}")),
+        }
     }
 }
 
