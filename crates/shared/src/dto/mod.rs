@@ -1,15 +1,21 @@
 pub mod auth;
+pub mod choice_list;
 pub mod collection;
+pub mod datum;
 pub mod display_configuration;
 pub mod hydra;
 pub mod item;
+pub mod template;
 pub mod user;
 
 pub use auth::*;
+pub use choice_list::*;
 pub use collection::*;
+pub use datum::*;
 pub use display_configuration::*;
 pub use hydra::*;
 pub use item::*;
+pub use template::*;
 pub use user::*;
 
 use serde::{Deserialize, Deserializer};

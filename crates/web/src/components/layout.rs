@@ -34,14 +34,52 @@ pub fn app_layout(props: &LayoutProps) -> Html {
         })
     };
 
+    let current_route = use_route::<Route>();
+    let is_collections = matches!(
+        current_route,
+        Some(
+            Route::Collections
+                | Route::CollectionAdd
+                | Route::CollectionDetail { .. }
+                | Route::CollectionEdit { .. }
+                | Route::ItemAdd { .. }
+                | Route::ItemDetail { .. }
+                | Route::ItemEdit { .. }
+        )
+    );
+    let is_templates = matches!(
+        current_route,
+        Some(Route::Templates | Route::TemplateAdd | Route::TemplateEdit { .. })
+    );
+    let is_choice_lists = matches!(
+        current_route,
+        Some(Route::ChoiceLists | Route::ChoiceListAdd | Route::ChoiceListEdit { .. })
+    );
+    let is_signatures = matches!(current_route, Some(Route::Signatures));
+
     html! {
         <div class="app-shell" data-testid="app-shell">
             <aside class="sidebar">
                 <div class="sidebar-brand">{"Koillection"}</div>
                 <ul class="sidebar-nav">
                     <li>
-                        <Link<Route> to={Route::Collections} classes="active">
-                            {"Collections"}
+                        <Link<Route> to={Route::Collections} classes={if is_collections { "active" } else { "" }}>
+                            <span data-testid="nav-collections">{"Collections"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::Templates} classes={if is_templates { "active" } else { "" }}>
+                            <span data-testid="nav-templates">{"Templates"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::ChoiceLists} classes={if is_choice_lists { "active" } else { "" }}>
+                            <span data-testid="nav-choice-lists">{"Choice Lists"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::Signatures} classes={if is_signatures { "active" } else { "" }}>
+                            <span data-testid="nav-signatures">{"Signatures"}</span>
                         </Link<Route>>
                     </li>
                 </ul>

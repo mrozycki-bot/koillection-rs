@@ -20,6 +20,18 @@ pub fn template_iri(id: &str) -> String {
     resource_iri("templates", id)
 }
 
+pub fn datum_iri(id: &str) -> String {
+    resource_iri("data", id)
+}
+
+pub fn field_iri(id: &str) -> String {
+    resource_iri("fields", id)
+}
+
+pub fn choice_list_iri(id: &str) -> String {
+    resource_iri("choice_lists", id)
+}
+
 /// Extracts the trailing UUID/ID segment from an IRI or returns the input as-is if already a bare ID.
 pub fn extract_id_from_iri(iri_or_id: &str) -> &str {
     iri_or_id

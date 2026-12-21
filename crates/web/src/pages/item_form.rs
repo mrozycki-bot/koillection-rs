@@ -7,6 +7,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::datum_editor::{sync_entity_data, DatumEditor, DraftDatum};
 use crate::components::layout::AppLayout;
 use crate::router::Route;
 
@@ -32,6 +33,8 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
     let delete_image = use_state(|| false);
     let selected_file = use_state(|| None::<File>);
     let all_collections = use_state(Vec::<CollectionDto>::new);
+    let drafts = use_state(Vec::<DraftDatum>::new);
+    let original_datum_ids = use_state(Vec::<String>::new);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
@@ -45,6 +48,8 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
         let visibility = visibility.clone();
         let existing_image = existing_image.clone();
         let all_collections = all_collections.clone();
+        let drafts = drafts.clone();
+        let original_datum_ids = original_datum_ids.clone();
         let error = error.clone();
 
         use_effect_with((item_id, default_col_id), move |(edit_id, def_col)| {
@@ -64,6 +69,12 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                             collection_id.set(extract_id_from_iri(&item.collection).to_string());
                             visibility.set(item.visibility);
                             existing_image.set(item.image);
+                            if let Ok(existing_data) = api::fetch_item_data(iid).await {
+                                original_datum_ids
+                                    .set(existing_data.iter().map(|d| d.id.clone()).collect());
+                                drafts
+                                    .set(existing_data.iter().map(DraftDatum::from_dto).collect());
+                            }
                         }
                         Err(err) => error.set(Some(err)),
                     }
@@ -72,6 +83,30 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                     if let Ok(res) = api::fetch_guess_item_name(cid).await {
                         if let Some(suggested) = res.suggestion {
                             name.set(suggested);
+                        }
+                    }
+                    // Auto-load collection's itemsDefaultTemplate fields if configured
+                    if let Ok(col) = api::fetch_collection(cid).await {
+                        if let Some(ref tpl_iri) = col.items_default_template {
+                            let tid = extract_id_from_iri(tpl_iri);
+                            if let Ok(fields) = api::fetch_template_fields(tid).await {
+                                let prefilled: Vec<DraftDatum> = fields
+                                    .into_iter()
+                                    .map(|f| {
+                                        let mut d = DraftDatum::new_empty(&f.field_type);
+                                        d.label = f.name;
+                                        d.visibility = f.visibility;
+                                        d.choice_list_id = f
+                                            .choice_list
+                                            .as_deref()
+                                            .map(extract_id_from_iri)
+                                            .unwrap_or("")
+                                            .to_string();
+                                        d
+                                    })
+                                    .collect();
+                                drafts.set(prefilled);
+                            }
                         }
                     }
                 }
@@ -89,6 +124,8 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
         let visibility = visibility.clone();
         let delete_image = delete_image.clone();
         let selected_file = selected_file.clone();
+        let drafts = drafts.clone();
+        let original_datum_ids = original_datum_ids.clone();
         let submitting = submitting.clone();
         let error = error.clone();
         let navigator = navigator.clone();
@@ -106,6 +143,8 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
             let vis_val = (*visibility).clone();
             let del_img = *delete_image;
             let file_opt = (*selected_file).clone();
+            let draft_list = (*drafts).clone();
+            let orig_ids = (*original_datum_ids).clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
@@ -148,6 +187,13 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                     Ok(saved) => {
                         if let Some(ref f) = file_opt {
                             let _ = api::upload_item_image(&saved.id, f).await;
+                        }
+                        if let Err(err) =
+                            sync_entity_data(&saved.id, true, &orig_ids, &draft_list).await
+                        {
+                            error.set(Some(err));
+                            submitting.set(false);
+                            return;
                         }
                         submitting.set(false);
                         navigator.push(&Route::ItemDetail { id: saved.id });
@@ -317,6 +363,15 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                             </label>
                         </div>
                     }
+
+                    <DatumEditor
+                        drafts={(*drafts).clone()}
+                        on_change={{
+                            let drafts = drafts.clone();
+                            Callback::from(move |next| drafts.set(next))
+                        }}
+                        collection_id_for_suggestions={Some((*collection_id).clone())}
+                    />
 
                     <div class="form-actions">
                         <button

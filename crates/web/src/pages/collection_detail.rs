@@ -1,6 +1,6 @@
 use koillection_shared::{
-    BreadcrumbItem, CollectionDto, CollectionUpdateRequest, DisplayConfigurationPatch, ItemDto,
-    ReservedLabel,
+    BreadcrumbItem, CollectionDto, CollectionUpdateRequest, DatumDto, DisplayConfigurationPatch,
+    ItemDto, ReservedLabel,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
@@ -8,6 +8,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::datum_display::DatumDisplayList;
 use crate::components::layout::AppLayout;
 use crate::pages::collections::{render_collections_grid, render_collections_list};
 use crate::router::Route;
@@ -23,6 +24,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
     let collection = use_state(|| None::<CollectionDto>);
     let children = use_state(Vec::<CollectionDto>::new);
     let items = use_state(Vec::<ItemDto>::new);
+    let data = use_state(Vec::<DatumDto>::new);
     let breadcrumbs = use_state(Vec::<BreadcrumbItem>::new);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -42,6 +44,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
         let collection = collection.clone();
         let children = children.clone();
         let items = items.clone();
+        let data = data.clone();
         let breadcrumbs = breadcrumbs.clone();
         let loading = loading.clone();
         let error = error.clone();
@@ -97,6 +100,9 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                 .await
                         {
                             items.set(item_list);
+                        }
+                        if let Ok(datum_list) = api::fetch_collection_data(&col_id).await {
+                            data.set(datum_list);
                         }
                     }
                     Err(err) => {
@@ -365,6 +371,8 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                 <button type="submit" class="btn btn-primary btn-sm">{"Save Display Settings"}</button>
                             </form>
                         }
+
+                        <DatumDisplayList data={(*data).clone()} />
 
                         if !children.is_empty() {
                             <div class="section-header">

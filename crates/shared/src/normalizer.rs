@@ -32,6 +32,26 @@ impl SearchNormalizer {
             .nfc()
             .collect()
     }
+
+    /// Normalizes a JSON array of strings (for `list` and `choice-list` datum values),
+    /// matching Legacy PHP `SearchNormalizer::normalizeList`.
+    pub fn normalize_list(json: &str) -> String {
+        match serde_json::from_str::<serde_json::Value>(json) {
+            Ok(serde_json::Value::Array(items)) => {
+                let normalized: Vec<serde_json::Value> = items
+                    .into_iter()
+                    .map(|v| match v {
+                        serde_json::Value::String(s) => {
+                            serde_json::Value::String(Self::normalize(&s))
+                        }
+                        other => other,
+                    })
+                    .collect();
+                serde_json::to_string(&normalized).unwrap_or_else(|_| Self::normalize(json))
+            }
+            _ => Self::normalize(json),
+        }
+    }
 }
 
 /// Converts Hiragana code points to their Katakana equivalents (ICU `Hiragana-Katakana` parity).

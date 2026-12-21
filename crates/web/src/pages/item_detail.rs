@@ -1,9 +1,10 @@
-use koillection_shared::{extract_id_from_iri, ItemDto};
+use koillection_shared::{extract_id_from_iri, DatumDto, ItemDto};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::datum_display::DatumDisplayList;
 use crate::components::layout::AppLayout;
 use crate::router::Route;
 
@@ -16,6 +17,7 @@ pub struct ItemDetailProps {
 pub fn item_detail_page(props: &ItemDetailProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
     let item = use_state(|| None::<ItemDto>);
+    let data = use_state(Vec::<DatumDto>::new);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let lightbox_open = use_state(|| false);
@@ -23,6 +25,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
     {
         let id = props.id.clone();
         let item = item.clone();
+        let data = data.clone();
         let loading = loading.clone();
         let error = error.clone();
 
@@ -34,10 +37,14 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                     Ok(found) => {
                         item.set(Some(found));
                         error.set(None);
+                        if let Ok(datum_list) = api::fetch_item_data(&item_id).await {
+                            data.set(datum_list);
+                        }
                     }
                     Err(err) => {
                         error.set(Some(err));
                         item.set(None);
+                        data.set(Vec::new());
                     }
                 }
                 loading.set(false);
@@ -90,7 +97,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                 if *loading {
                     <div class="empty-state">{"Loading item..."}</div>
                 } else if let Some(ref it) = *item {
-                    { render_item_content(it, &lightbox_open, &on_delete) }
+                    { render_item_content(it, &data, &lightbox_open, &on_delete) }
                 }
             </div>
         </AppLayout>
@@ -99,6 +106,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
 
 fn render_item_content(
     it: &ItemDto,
+    data: &[DatumDto],
     lightbox_open: &UseStateHandle<bool>,
     on_delete: &Callback<MouseEvent>,
 ) -> Html {
@@ -174,6 +182,8 @@ fn render_item_content(
                     </div>
                 </div>
             </div>
+
+            <DatumDisplayList data={data.to_vec()} />
 
             if **lightbox_open {
                 if let Some(ref img) = full_img {

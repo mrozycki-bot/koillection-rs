@@ -1,6 +1,6 @@
 use koillection_shared::{
-    collection_iri, extract_id_from_iri, CollectionCreateRequest, CollectionDto,
-    CollectionUpdateRequest, DisplayConfigurationPatch,
+    collection_iri, extract_id_from_iri, template_iri, CollectionCreateRequest, CollectionDto,
+    CollectionUpdateRequest, DisplayConfigurationPatch, TemplateDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement};
@@ -8,6 +8,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::datum_editor::{sync_entity_data, DatumEditor, DraftDatum};
 use crate::components::layout::AppLayout;
 use crate::router::Route;
 
@@ -27,10 +28,14 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
     let visibility = use_state(|| "public".to_string());
     let display_mode = use_state(|| "grid".to_string());
     let color = use_state(String::new);
+    let default_template_id = use_state(String::new);
     let existing_image = use_state(|| None::<String>);
     let delete_image = use_state(|| false);
     let selected_file = use_state(|| None::<File>);
     let all_collections = use_state(Vec::<CollectionDto>::new);
+    let all_templates = use_state(Vec::<TemplateDto>::new);
+    let drafts = use_state(Vec::<DraftDatum>::new);
+    let original_datum_ids = use_state(Vec::<String>::new);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
@@ -41,8 +46,12 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
         let visibility = visibility.clone();
         let display_mode = display_mode.clone();
         let color = color.clone();
+        let default_template_id = default_template_id.clone();
         let existing_image = existing_image.clone();
         let all_collections = all_collections.clone();
+        let all_templates = all_templates.clone();
+        let drafts = drafts.clone();
+        let original_datum_ids = original_datum_ids.clone();
         let error = error.clone();
 
         use_effect_with(id, move |edit_id| {
@@ -50,6 +59,9 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
             spawn_local(async move {
                 if let Ok(list) = api::fetch_all_collections().await {
                     all_collections.set(list);
+                }
+                if let Ok(tpls) = api::fetch_templates().await {
+                    all_templates.set(tpls);
                 }
                 if let Some(ref cid) = edit_id {
                     match api::fetch_collection(cid).await {
@@ -65,7 +77,20 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                             visibility.set(col.visibility);
                             display_mode.set(col.items_display_configuration.display_mode);
                             color.set(col.color);
+                            default_template_id.set(
+                                col.items_default_template
+                                    .as_deref()
+                                    .map(extract_id_from_iri)
+                                    .unwrap_or("")
+                                    .to_string(),
+                            );
                             existing_image.set(col.image);
+                            if let Ok(existing_data) = api::fetch_collection_data(cid).await {
+                                original_datum_ids
+                                    .set(existing_data.iter().map(|d| d.id.clone()).collect());
+                                drafts
+                                    .set(existing_data.iter().map(DraftDatum::from_dto).collect());
+                            }
                         }
                         Err(err) => error.set(Some(err)),
                     }
@@ -82,8 +107,11 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
         let visibility = visibility.clone();
         let display_mode = display_mode.clone();
         let color = color.clone();
+        let default_template_id = default_template_id.clone();
         let delete_image = delete_image.clone();
         let selected_file = selected_file.clone();
+        let drafts = drafts.clone();
+        let original_datum_ids = original_datum_ids.clone();
         let submitting = submitting.clone();
         let error = error.clone();
         let navigator = navigator.clone();
@@ -99,8 +127,11 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
             let vis_val = (*visibility).clone();
             let mode_val = (*display_mode).clone();
             let color_val = (*color).clone();
+            let tpl_val = (*default_template_id).clone();
             let del_img = *delete_image;
             let file_opt = (*selected_file).clone();
+            let draft_list = (*drafts).clone();
+            let orig_ids = (*original_datum_ids).clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
@@ -119,6 +150,11 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                         } else {
                             Some(collection_iri(&parent_val))
                         }),
+                        items_default_template: Some(if tpl_val.is_empty() {
+                            None
+                        } else {
+                            Some(template_iri(&tpl_val))
+                        }),
                         color: if color_val.trim().is_empty() {
                             None
                         } else {
@@ -128,7 +164,6 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                         delete_image: if del_img { Some(true) } else { None },
                         children_display_configuration: Some(dc_patch.clone()),
                         items_display_configuration: Some(dc_patch),
-                        ..Default::default()
                     };
                     api::update_collection(&cid, &req).await
                 } else {
@@ -139,6 +174,11 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                         } else {
                             Some(collection_iri(&parent_val))
                         },
+                        items_default_template: if tpl_val.is_empty() {
+                            None
+                        } else {
+                            Some(template_iri(&tpl_val))
+                        },
                         color: if color_val.trim().is_empty() {
                             None
                         } else {
@@ -147,7 +187,6 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                         visibility: Some(vis_val),
                         children_display_configuration: Some(dc_patch.clone()),
                         items_display_configuration: Some(dc_patch),
-                        ..Default::default()
                     };
                     api::create_collection(&req).await
                 };
@@ -156,6 +195,13 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                     Ok(saved) => {
                         if let Some(ref f) = file_opt {
                             let _ = api::upload_collection_image(&saved.id, f).await;
+                        }
+                        if let Err(err) =
+                            sync_entity_data(&saved.id, false, &orig_ids, &draft_list).await
+                        {
+                            error.set(Some(err));
+                            submitting.set(false);
+                            return;
                         }
                         submitting.set(false);
                         navigator.push(&Route::CollectionDetail { id: saved.id });
@@ -303,6 +349,31 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                                 }}
                             />
                         </div>
+                        <div class="form-group">
+                            <label for="collection-template">{"Default Item Template"}</label>
+                            <select
+                                id="collection-template"
+                                data-testid="collection-template-select"
+                                value={(*default_template_id).clone()}
+                                onchange={{
+                                    let default_template_id = default_template_id.clone();
+                                    Callback::from(move |e: Event| {
+                                        let sel: HtmlSelectElement = e.target_unchecked_into();
+                                        default_template_id.set(sel.value());
+                                    })
+                                }}
+                            >
+                                <option value="" selected={default_template_id.is_empty()}>{"None"}</option>
+                                { for all_templates.iter().map(|t| {
+                                    let tid = t.id.clone();
+                                    html! {
+                                        <option value={tid.clone()} selected={*default_template_id == tid}>
+                                            { &t.name }
+                                        </option>
+                                    }
+                                }) }
+                            </select>
+                        </div>
                     </div>
 
                     if let Some(ref img) = *existing_image {
@@ -324,6 +395,14 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                             </label>
                         </div>
                     }
+
+                    <DatumEditor
+                        drafts={(*drafts).clone()}
+                        on_change={{
+                            let drafts = drafts.clone();
+                            Callback::from(move |next| drafts.set(next))
+                        }}
+                    />
 
                     <div class="form-actions">
                         <button

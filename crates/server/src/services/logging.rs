@@ -6,6 +6,8 @@ use crate::api::error::ApiError;
 
 pub const CLASS_COLLECTION: &str = r"App\Entity\Collection";
 pub const CLASS_ITEM: &str = r"App\Entity\Item";
+pub const CLASS_TEMPLATE: &str = r"App\Entity\Template";
+pub const CLASS_CHOICE_LIST: &str = r"App\Entity\ChoiceList";
 
 /// Records a `create` entry in `koi_log` using Legacy PHP FQCN `object_class`.
 pub async fn log_create(

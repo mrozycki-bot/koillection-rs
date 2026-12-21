@@ -1,8 +1,11 @@
 pub mod auth;
+pub mod choice_lists;
 pub mod collections;
+pub mod data;
 pub mod display_configurations;
 pub mod docs;
 pub mod items;
+pub mod templates;
 pub mod users;
 
 use axum::extract::Request;
@@ -104,6 +107,81 @@ pub fn build_router(state: AppState) -> Router {
             get(items::get_item_collection),
         )
         .route("/api/items/{id}/image", post(items::upload_item_image))
+        // Data endpoints
+        .route("/api/data", get(data::list_data).post(data::create_datum))
+        .route(
+            "/api/data/{id}",
+            get(data::get_datum)
+                .put(data::update_datum)
+                .patch(data::update_datum)
+                .delete(data::delete_datum),
+        )
+        .route("/api/data/{id}/collection", get(data::get_datum_collection))
+        .route("/api/data/{id}/item", get(data::get_datum_item))
+        .route("/api/data/{id}/image", post(data::upload_datum_image))
+        .route("/api/data/{id}/file", post(data::upload_datum_file))
+        .route("/api/data/{id}/video", post(data::upload_datum_video))
+        .route(
+            "/api/collections/{id}/data",
+            get(data::list_collection_data),
+        )
+        .route("/api/items/{id}/data", get(data::list_item_data))
+        .route("/api/signatures", get(data::list_signatures))
+        .route(
+            "/api/collections/{id}/common-fields",
+            get(data::list_collection_common_fields),
+        )
+        .route(
+            "/api/collections/{id}/collection-fields",
+            get(data::list_collection_fields),
+        )
+        // Templates & Fields endpoints
+        .route(
+            "/api/templates",
+            get(templates::list_templates).post(templates::create_template),
+        )
+        .route(
+            "/api/templates/{id}",
+            get(templates::get_template)
+                .put(templates::update_template)
+                .patch(templates::update_template)
+                .delete(templates::delete_template),
+        )
+        .route(
+            "/api/templates/{id}/fields",
+            get(templates::list_template_fields),
+        )
+        .route(
+            "/api/collections/{id}/items_default_template",
+            get(templates::get_collection_default_template),
+        )
+        .route(
+            "/api/fields",
+            get(templates::list_fields).post(templates::create_field),
+        )
+        .route(
+            "/api/fields/{id}",
+            get(templates::get_field)
+                .put(templates::update_field)
+                .patch(templates::update_field)
+                .delete(templates::delete_field),
+        )
+        .route(
+            "/api/fields/{id}/template",
+            get(templates::get_field_template),
+        )
+        // Choice Lists endpoints
+        .route(
+            "/api/choice_lists",
+            get(choice_lists::list_choice_lists).post(choice_lists::create_choice_list),
+        )
+        .route(
+            "/api/choice_lists/{id}",
+            get(choice_lists::get_choice_list)
+                .put(choice_lists::update_choice_list)
+                .patch(choice_lists::update_choice_list)
+                .delete(choice_lists::delete_choice_list),
+        )
         // SPA DisplayConfiguration endpoints
         .route(
             "/api/me/display-configurations",

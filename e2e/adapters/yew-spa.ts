@@ -121,23 +121,46 @@ export class YewSpaAdapter implements AppAdapter {
     await expect(this.page.getByTestId('collection-detail')).toContainText(name);
   }
 
-  // --- Stage 4+ placeholders ---
+  // --- Stage 4: Metadata, Templates, Choice Lists & Signatures ---
 
-  async createChoiceList(_name: string, _choices: string[]): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async createChoiceList(name: string, choices: string[]): Promise<void> {
+    await this.page.goto('/choice-lists/add');
+    await expect(this.page.getByTestId('choice-list-form')).toBeVisible();
+    await this.page.getByTestId('choice-list-name-input').fill(name);
+
+    for (let i = 0; i < choices.length; i++) {
+      if (i > 0) {
+        await this.page.getByTestId('add-choice-btn').click();
+      }
+      await this.page.getByTestId(`choice-input-${i}`).fill(choices[i]);
+    }
+
+    await this.page.getByTestId('choice-list-submit').click();
+    await expect(this.page).toHaveURL(/\/choice-lists$/);
+    await expect(this.page.getByTestId('choice-lists-page')).toBeVisible();
   }
 
-  async createTemplate(_name: string, _fieldName: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async createTemplate(name: string, fieldName: string): Promise<void> {
+    await this.page.goto('/templates/add');
+    await expect(this.page.getByTestId('template-form')).toBeVisible();
+    await this.page.getByTestId('template-name-input').fill(name);
+    await this.page.getByTestId('add-field-btn').click();
+    await this.page.getByTestId('field-name-input-0').fill(fieldName);
+    await this.page.getByTestId('template-submit').click();
+    await expect(this.page).toHaveURL(/\/templates$/);
+    await expect(this.page.getByTestId('templates-page')).toBeVisible();
   }
 
   async openSignaturesPage(): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/signatures');
+    await expect(this.page.getByTestId('signatures-page')).toBeVisible();
   }
 
-  async expectSignatureVisible(_itemName: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async expectSignatureVisible(itemName: string): Promise<void> {
+    await expect(this.page.getByTestId('signatures-page')).toContainText(itemName);
   }
+
+  // --- Stage 5+ placeholders ---
 
   async createTagCategory(_label: string, _colorHexWithHash?: string): Promise<void> {
     throw new Error('Not implemented in Stage 2');

@@ -27,7 +27,7 @@ use crate::models::item::ItemRow;
 use crate::routes::display_configurations::{
     apply_display_configuration_patch, insert_display_configuration, DC_SELECT_COLUMNS,
 };
-use crate::routes::items::ITEM_SELECT_COLUMNS;
+use crate::routes::items::{push_item_order_clause, ITEM_SELECT_COLUMNS_ALIASED};
 use crate::services::cached_values::{
     recompute_user_collections_cached_values, CollectionCachedValues,
 };
@@ -318,6 +318,27 @@ pub async fn create_collection(
         None => None,
     };
 
+    if let Some(ref tid) = template_id {
+        let tpl_owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM koi_template WHERE id = $1 AND owner_id = $2)",
+        )
+        .bind(tid)
+        .bind(&owner_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+        if !tpl_owned {
+            return Err(ApiError::unprocessable(
+                "itemsDefaultTemplate: Template not found.",
+                vec![ConstraintViolation {
+                    property_path: "itemsDefaultTemplate".to_string(),
+                    message: "Template not found.".to_string(),
+                    code: None,
+                }],
+            ));
+        }
+    }
+
     let final_visibility = compute_final_visibility(&visibility, parent_visibility.as_deref())
         .map_err(ApiError::bad_request)?;
 
@@ -532,6 +553,24 @@ pub async fn update_collection(
             if tid.is_empty() {
                 None
             } else {
+                let tpl_owned: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM koi_template WHERE id = $1 AND owner_id = $2)",
+                )
+                .bind(&tid)
+                .bind(&owner_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+                if !tpl_owned {
+                    return Err(ApiError::unprocessable(
+                        "itemsDefaultTemplate: Template not found.",
+                        vec![ConstraintViolation {
+                            property_path: "itemsDefaultTemplate".to_string(),
+                            message: "Template not found.".to_string(),
+                            code: None,
+                        }],
+                    ));
+                }
                 Some(tid)
             }
         }
@@ -1065,35 +1104,26 @@ pub async fn list_collection_items(
     count_qb.push_bind(&collection_id);
 
     let mut select_qb: QueryBuilder<'_, Postgres> = QueryBuilder::new(format!(
-        "SELECT {ITEM_SELECT_COLUMNS} FROM koi_item WHERE owner_id = "
+        "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i WHERE i.owner_id = "
     ));
     select_qb.push_bind(&owner_id);
-    select_qb.push(" AND collection_id = ");
+    select_qb.push(" AND i.collection_id = ");
     select_qb.push_bind(&collection_id);
 
     if let Some(ref norm) = normalized_name {
         let pattern = format!("%{norm}%");
         count_qb.push(" AND normalized_name LIKE ");
         count_qb.push_bind(pattern.clone());
-        select_qb.push(" AND normalized_name LIKE ");
+        select_qb.push(" AND i.normalized_name LIKE ");
         select_qb.push_bind(pattern);
     }
 
-    let dir = query
-        .direction
-        .as_deref()
-        .and_then(|d| SortingDirection::from_str(d).ok())
-        .unwrap_or(SortingDirection::Asc)
-        .as_str();
-
-    let order_by = match query.sort.as_deref() {
-        Some(ReservedLabel::QUANTITY) => format!("quantity {dir}, name ASC"),
-        Some("createdAt" | "created_at") => format!("created_at {dir}, id {dir}"),
-        Some("name") => format!("LOWER(name) {dir}, id {dir}"),
-        _ => format!("name {dir}, id {dir}"),
-    };
-
-    select_qb.push(format!(" ORDER BY {order_by} LIMIT "));
+    push_item_order_clause(
+        &mut select_qb,
+        query.sort.as_deref(),
+        query.direction.as_deref(),
+    );
+    select_qb.push(" LIMIT ");
     select_qb.push_bind(pagination.items_per_page() as i64);
     select_qb.push(" OFFSET ");
     select_qb.push_bind(pagination.offset() as i64);

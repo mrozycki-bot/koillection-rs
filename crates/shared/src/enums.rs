@@ -175,6 +175,165 @@ impl FromStr for ReservedLabel {
     }
 }
 
+/// All 18 custom metadata (`Datum`) types matching Legacy PHP `App\Enum\DatumTypeEnum`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DatumType {
+    #[default]
+    Text,
+    Textarea,
+    Markdown,
+    Country,
+    Date,
+    Rating,
+    Number,
+    Price,
+    Link,
+    List,
+    ChoiceList,
+    Checkbox,
+    Image,
+    File,
+    Sign,
+    Video,
+    BlankLine,
+    Section,
+}
+
+impl DatumType {
+    pub const ALL: [Self; 18] = [
+        Self::Text,
+        Self::Textarea,
+        Self::Markdown,
+        Self::Country,
+        Self::Date,
+        Self::Rating,
+        Self::Number,
+        Self::Price,
+        Self::Link,
+        Self::List,
+        Self::ChoiceList,
+        Self::Checkbox,
+        Self::Image,
+        Self::File,
+        Self::Sign,
+        Self::Video,
+        Self::BlankLine,
+        Self::Section,
+    ];
+
+    pub const ALL_STRS: [&'static str; 18] = [
+        "text",
+        "textarea",
+        "markdown",
+        "country",
+        "date",
+        "rating",
+        "number",
+        "price",
+        "link",
+        "list",
+        "choice-list",
+        "checkbox",
+        "image",
+        "file",
+        "sign",
+        "video",
+        "blank-line",
+        "section",
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Textarea => "textarea",
+            Self::Markdown => "markdown",
+            Self::Country => "country",
+            Self::Date => "date",
+            Self::Rating => "rating",
+            Self::Number => "number",
+            Self::Price => "price",
+            Self::Link => "link",
+            Self::List => "list",
+            Self::ChoiceList => "choice-list",
+            Self::Checkbox => "checkbox",
+            Self::Image => "image",
+            Self::File => "file",
+            Self::Sign => "sign",
+            Self::Video => "video",
+            Self::BlankLine => "blank-line",
+            Self::Section => "section",
+        }
+    }
+
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::Text => "Text",
+            Self::Textarea => "Textarea",
+            Self::Markdown => "Markdown",
+            Self::Country => "Country",
+            Self::Date => "Date",
+            Self::Rating => "Rating",
+            Self::Number => "Number",
+            Self::Price => "Price",
+            Self::Link => "Link",
+            Self::List => "List",
+            Self::ChoiceList => "Choice list",
+            Self::Checkbox => "Checkbox",
+            Self::Image => "Image",
+            Self::File => "File",
+            Self::Sign => "Signature",
+            Self::Video => "Video",
+            Self::BlankLine => "Blank line",
+            Self::Section => "Section",
+        }
+    }
+
+    /// Returns `true` for media/upload types whose `value` must be null (`image`, `sign`, `file`, `video`).
+    pub fn is_media(self) -> bool {
+        matches!(self, Self::Image | Self::Sign | Self::File | Self::Video)
+    }
+
+    /// Returns `true` for layout/structural types (`blank-line`, `section`).
+    pub fn is_structure(self) -> bool {
+        matches!(self, Self::BlankLine | Self::Section)
+    }
+}
+
+impl fmt::Display for DatumType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for DatumType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "text" => Ok(Self::Text),
+            "textarea" => Ok(Self::Textarea),
+            "markdown" => Ok(Self::Markdown),
+            "country" => Ok(Self::Country),
+            "date" => Ok(Self::Date),
+            "rating" => Ok(Self::Rating),
+            "number" => Ok(Self::Number),
+            "price" => Ok(Self::Price),
+            "link" => Ok(Self::Link),
+            "list" => Ok(Self::List),
+            "choice-list" => Ok(Self::ChoiceList),
+            "checkbox" => Ok(Self::Checkbox),
+            "image" => Ok(Self::Image),
+            "file" => Ok(Self::File),
+            "sign" => Ok(Self::Sign),
+            "video" => Ok(Self::Video),
+            "blank-line" => Ok(Self::BlankLine),
+            "section" => Ok(Self::Section),
+            other => Err(format!("Invalid datum type: {other}")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

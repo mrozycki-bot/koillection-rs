@@ -22,6 +22,20 @@ pub enum Route {
     ItemDetail { id: String },
     #[at("/items/:id/edit")]
     ItemEdit { id: String },
+    #[at("/templates")]
+    Templates,
+    #[at("/templates/add")]
+    TemplateAdd,
+    #[at("/templates/:id/edit")]
+    TemplateEdit { id: String },
+    #[at("/choice-lists")]
+    ChoiceLists,
+    #[at("/choice-lists/add")]
+    ChoiceListAdd,
+    #[at("/choice-lists/:id/edit")]
+    ChoiceListEdit { id: String },
+    #[at("/signatures")]
+    Signatures,
     #[not_found]
     #[at("/404")]
     NotFound,

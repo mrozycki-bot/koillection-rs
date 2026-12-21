@@ -16,6 +16,35 @@ pub const ALLOWED_EXTENSIONS: [&str; 24] = [
 ];
 
 pub const IMAGE_MIME_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/avif"];
+pub const VIDEO_MIME_TYPES: [&str; 2] = ["video/mp4", "video/webm"];
+
+/// Saves a raw uploaded file (for `file` or `video` datum uploads), checking disk quota
+/// and extension allowlist (`.bin` fallback). Returns the relative path `uploads/{user_id}/{20-char}.{ext}`.
+pub fn save_raw_file(
+    uploads_dir: &Path,
+    user_id: &str,
+    disk_space_allowed: i64,
+    bytes: &[u8],
+    filename: Option<&str>,
+    content_type: Option<&str>,
+) -> Result<String, ApiError> {
+    check_disk_quota(uploads_dir, user_id, disk_space_allowed, bytes.len() as u64)?;
+
+    let ext = safe_extension(filename, content_type);
+    let stem = generate_random_stem();
+    let file_name = format!("{stem}.{ext}");
+    let relative_path = format!("uploads/{user_id}/{file_name}");
+
+    let user_dir = uploads_dir.join(user_id);
+    fs::create_dir_all(&user_dir)
+        .map_err(|err| ApiError::internal(format!("Failed to create uploads dir: {err}")))?;
+
+    let disk_path = user_dir.join(&file_name);
+    fs::write(&disk_path, bytes)
+        .map_err(|err| ApiError::internal(format!("Failed to write uploaded file: {err}")))?;
+
+    Ok(relative_path)
+}
 
 /// Result of saving an uploaded image (and optional thumbnails).
 #[derive(Debug, Clone)]

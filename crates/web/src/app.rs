@@ -2,6 +2,8 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::auth::{AuthContext, AuthProvider};
+use crate::pages::choice_list_form::ChoiceListFormPage;
+use crate::pages::choice_lists::ChoiceListsPage;
 use crate::pages::collection_detail::CollectionDetailPage;
 use crate::pages::collection_form::CollectionFormPage;
 use crate::pages::collections::CollectionsPage;
@@ -9,6 +11,9 @@ use crate::pages::first_connection::FirstConnectionPage;
 use crate::pages::item_detail::ItemDetailPage;
 use crate::pages::item_form::ItemFormPage;
 use crate::pages::login::LoginPage;
+use crate::pages::signatures::SignaturesPage;
+use crate::pages::template_form::TemplateFormPage;
+use crate::pages::templates::TemplatesPage;
 use crate::router::Route;
 
 #[function_component(HomeRedirect)]
@@ -38,6 +43,13 @@ fn switch(route: Route) -> Html {
         Route::ItemAdd { id } => html! { <ItemFormPage default_collection_id={Some(id)} /> },
         Route::ItemDetail { id } => html! { <ItemDetailPage {id} /> },
         Route::ItemEdit { id } => html! { <ItemFormPage item_id={Some(id)} /> },
+        Route::Templates => html! { <TemplatesPage /> },
+        Route::TemplateAdd => html! { <TemplateFormPage /> },
+        Route::TemplateEdit { id } => html! { <TemplateFormPage id={Some(id)} /> },
+        Route::ChoiceLists => html! { <ChoiceListsPage /> },
+        Route::ChoiceListAdd => html! { <ChoiceListFormPage /> },
+        Route::ChoiceListEdit { id } => html! { <ChoiceListFormPage id={Some(id)} /> },
+        Route::Signatures => html! { <SignaturesPage /> },
         Route::NotFound => html! { <HomeRedirect /> },
     }
 }

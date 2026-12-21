@@ -32,6 +32,52 @@ pub const ITEM_SELECT_COLUMNS: &str = "id, collection_id, owner_id, name, normal
     quantity, description, image, image_small_thumbnail, image_large_thumbnail, seen_counter, \
     visibility, parent_visibility, final_visibility, scraped_from_url, created_at, updated_at";
 
+pub const ITEM_SELECT_COLUMNS_ALIASED: &str = "i.id, i.collection_id, i.owner_id, i.name, \
+    i.normalized_name, i.quantity, i.description, i.image, i.image_small_thumbnail, \
+    i.image_large_thumbnail, i.seen_counter, i.visibility, i.parent_visibility, \
+    i.final_visibility, i.scraped_from_url, i.created_at, i.updated_at";
+
+/// Appends item ordering to a `QueryBuilder` whose `koi_item` table is aliased as `i`.
+/// Supports built-in columns (`name`, `createdAt`, `koi-quantity`) as well as arbitrary
+/// custom `Datum` labels (sorting numerically for numeric/price/rating values and lexicographically otherwise).
+pub fn push_item_order_clause(
+    qb: &mut QueryBuilder<'_, Postgres>,
+    sort: Option<&str>,
+    direction: Option<&str>,
+) {
+    let dir = direction
+        .and_then(|d| SortingDirection::from_str(d).ok())
+        .unwrap_or(SortingDirection::Asc)
+        .as_str();
+
+    match sort.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(ReservedLabel::QUANTITY) => {
+            qb.push(format!(" ORDER BY i.quantity {dir}, i.name ASC"));
+        }
+        Some("createdAt" | "created_at") => {
+            qb.push(format!(" ORDER BY i.created_at {dir}, i.id {dir}"));
+        }
+        Some("name") | None => {
+            qb.push(format!(" ORDER BY LOWER(i.name) {dir}, i.id {dir}"));
+        }
+        Some(custom_label) => {
+            // Sort by matching datum value on the item (numeric when numeric/price/rating, else text)
+            qb.push(
+                " ORDER BY (SELECT CASE \
+                    WHEN d.type IN ('number', 'price', 'rating') AND d.value ~ '^-?[0-9]+(\\.[0-9]+)?$' \
+                    THEN LPAD(FLOOR(d.value::numeric + 1000000000)::text, 20, '0') || '.' || \
+                         RPAD(COALESCE(SPLIT_PART(d.value, '.', 2), '0'), 6, '0') \
+                    ELSE LOWER(COALESCE(d.value, '')) END \
+                  FROM koi_datum d WHERE d.item_id = i.id AND d.label = ",
+            );
+            qb.push_bind(custom_label.to_string());
+            qb.push(format!(
+                " LIMIT 1) {dir} NULLS LAST, LOWER(i.name) ASC, i.id ASC"
+            ));
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ItemListQuery {
     pub name: Option<String>,
@@ -72,7 +118,7 @@ pub async fn list_items(
     count_qb.push_bind(&owner_id);
 
     let mut select_qb: QueryBuilder<'_, Postgres> = QueryBuilder::new(format!(
-        "SELECT {ITEM_SELECT_COLUMNS} FROM koi_item WHERE owner_id = "
+        "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i WHERE i.owner_id = "
     ));
     select_qb.push_bind(&owner_id);
 
@@ -80,7 +126,7 @@ pub async fn list_items(
         let pattern = format!("%{norm}%");
         count_qb.push(" AND normalized_name LIKE ");
         count_qb.push_bind(pattern.clone());
-        select_qb.push(" AND normalized_name LIKE ");
+        select_qb.push(" AND i.normalized_name LIKE ");
         select_qb.push_bind(pattern);
     }
 
@@ -89,26 +135,17 @@ pub async fn list_items(
         if !cid.is_empty() {
             count_qb.push(" AND collection_id = ");
             count_qb.push_bind(cid.clone());
-            select_qb.push(" AND collection_id = ");
+            select_qb.push(" AND i.collection_id = ");
             select_qb.push_bind(cid);
         }
     }
 
-    let dir = query
-        .direction
-        .as_deref()
-        .and_then(|d| SortingDirection::from_str(d).ok())
-        .unwrap_or(SortingDirection::Asc)
-        .as_str();
-
-    let order_by = match query.sort.as_deref() {
-        Some(ReservedLabel::QUANTITY) => format!("quantity {dir}, name ASC"),
-        Some("createdAt" | "created_at") => format!("created_at {dir}, id {dir}"),
-        Some("name") => format!("LOWER(name) {dir}, id {dir}"),
-        _ => format!("name {dir}, id {dir}"),
-    };
-
-    select_qb.push(format!(" ORDER BY {order_by} LIMIT "));
+    push_item_order_clause(
+        &mut select_qb,
+        query.sort.as_deref(),
+        query.direction.as_deref(),
+    );
+    select_qb.push(" LIMIT ");
     select_qb.push_bind(pagination.items_per_page() as i64);
     select_qb.push(" OFFSET ");
     select_qb.push_bind(pagination.offset() as i64);

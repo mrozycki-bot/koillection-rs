@@ -1,10 +1,13 @@
 use gloo_net::http::Request;
 use gloo_storage::{LocalStorage, Storage};
 use koillection_shared::{
-    ApiErrorBody, AuthSessionResponse, AuthStatusResponse, BreadcrumbItem, CollectionCreateRequest,
-    CollectionDto, CollectionUpdateRequest, DisplayConfigurationPatch, DisplayConfigurationSpaDto,
-    FirstConnectionRequest, GuessItemNameResponse, ItemCreateRequest, ItemDto, ItemUpdateRequest,
-    LoginRequest, RootDisplayConfigurationsResponse,
+    ApiErrorBody, AuthSessionResponse, AuthStatusResponse, BreadcrumbItem, ChoiceListCreateRequest,
+    ChoiceListDto, ChoiceListUpdateRequest, CollectionCreateRequest, CollectionDto,
+    CollectionUpdateRequest, DatumCreateRequest, DatumDto, DatumUpdateRequest,
+    DisplayConfigurationPatch, DisplayConfigurationSpaDto, FieldCreateRequest, FieldDto,
+    FieldUpdateRequest, FirstConnectionRequest, GuessItemNameResponse, ItemCreateRequest, ItemDto,
+    ItemUpdateRequest, LoginRequest, RootDisplayConfigurationsResponse, SignatureDto,
+    SuggestedFieldDto, TemplateCreateRequest, TemplateDto, TemplateUpdateRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -266,6 +269,128 @@ pub async fn delete_item(id: &str) -> Result<(), String> {
 
 pub async fn upload_item_image(id: &str, file: &File) -> Result<ItemDto, String> {
     upload_file(&format!("/api/items/{id}/image"), "file", file).await
+}
+
+// --- Data ---
+
+pub async fn fetch_collection_data(collection_id: &str) -> Result<Vec<DatumDto>, String> {
+    get_json(&format!(
+        "/api/collections/{collection_id}/data?itemsPerPage=200"
+    ))
+    .await
+}
+
+pub async fn fetch_item_data(item_id: &str) -> Result<Vec<DatumDto>, String> {
+    get_json(&format!("/api/items/{item_id}/data?itemsPerPage=200")).await
+}
+
+pub async fn create_datum(req: &DatumCreateRequest) -> Result<DatumDto, String> {
+    post_json("/api/data", req).await
+}
+
+pub async fn update_datum(id: &str, req: &DatumUpdateRequest) -> Result<DatumDto, String> {
+    patch_json(&format!("/api/data/{id}"), req).await
+}
+
+pub async fn delete_datum(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/data/{id}")).await
+}
+
+pub async fn upload_datum_image(id: &str, file: &File) -> Result<DatumDto, String> {
+    upload_file(&format!("/api/data/{id}/image"), "fileImage", file).await
+}
+
+pub async fn upload_datum_file(id: &str, file: &File) -> Result<DatumDto, String> {
+    upload_file(&format!("/api/data/{id}/file"), "fileFile", file).await
+}
+
+pub async fn upload_datum_video(id: &str, file: &File) -> Result<DatumDto, String> {
+    upload_file(&format!("/api/data/{id}/video"), "fileVideo", file).await
+}
+
+pub async fn fetch_signatures() -> Result<Vec<SignatureDto>, String> {
+    get_json("/api/signatures").await
+}
+
+pub async fn fetch_collection_common_fields(
+    collection_id: &str,
+) -> Result<Vec<SuggestedFieldDto>, String> {
+    get_json(&format!("/api/collections/{collection_id}/common-fields")).await
+}
+
+pub async fn fetch_collection_fields(
+    collection_id: &str,
+) -> Result<Vec<SuggestedFieldDto>, String> {
+    get_json(&format!(
+        "/api/collections/{collection_id}/collection-fields"
+    ))
+    .await
+}
+
+// --- Templates & Fields ---
+
+pub async fn fetch_templates() -> Result<Vec<TemplateDto>, String> {
+    get_json("/api/templates?itemsPerPage=200").await
+}
+
+pub async fn fetch_template(id: &str) -> Result<TemplateDto, String> {
+    get_json(&format!("/api/templates/{id}")).await
+}
+
+pub async fn create_template(req: &TemplateCreateRequest) -> Result<TemplateDto, String> {
+    post_json("/api/templates", req).await
+}
+
+pub async fn update_template(id: &str, req: &TemplateUpdateRequest) -> Result<TemplateDto, String> {
+    patch_json(&format!("/api/templates/{id}"), req).await
+}
+
+pub async fn delete_template(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/templates/{id}")).await
+}
+
+pub async fn fetch_template_fields(template_id: &str) -> Result<Vec<FieldDto>, String> {
+    get_json(&format!(
+        "/api/templates/{template_id}/fields?itemsPerPage=200"
+    ))
+    .await
+}
+
+pub async fn create_field(req: &FieldCreateRequest) -> Result<FieldDto, String> {
+    post_json("/api/fields", req).await
+}
+
+pub async fn update_field(id: &str, req: &FieldUpdateRequest) -> Result<FieldDto, String> {
+    patch_json(&format!("/api/fields/{id}"), req).await
+}
+
+pub async fn delete_field(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/fields/{id}")).await
+}
+
+// --- Choice Lists ---
+
+pub async fn fetch_choice_lists() -> Result<Vec<ChoiceListDto>, String> {
+    get_json("/api/choice_lists?itemsPerPage=200").await
+}
+
+pub async fn fetch_choice_list(id: &str) -> Result<ChoiceListDto, String> {
+    get_json(&format!("/api/choice_lists/{id}")).await
+}
+
+pub async fn create_choice_list(req: &ChoiceListCreateRequest) -> Result<ChoiceListDto, String> {
+    post_json("/api/choice_lists", req).await
+}
+
+pub async fn update_choice_list(
+    id: &str,
+    req: &ChoiceListUpdateRequest,
+) -> Result<ChoiceListDto, String> {
+    patch_json(&format!("/api/choice_lists/{id}"), req).await
+}
+
+pub async fn delete_choice_list(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/choice_lists/{id}")).await
 }
 
 async fn extract_error_message(resp: gloo_net::http::Response) -> String {
