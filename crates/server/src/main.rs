@@ -6,7 +6,11 @@ use koillection_server::auth::jwt::JwtManager;
 use koillection_server::config::AppConfig;
 use koillection_server::db;
 use koillection_server::routes;
+use koillection_server::services::import_service::{
+    run_draft_cleanup_task, run_import_worker, ImportDraftStore,
+};
 use koillection_server::state::AppState;
+use tokio::sync::mpsc;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -41,10 +45,25 @@ async fn main() -> anyhow::Result<()> {
         &config.jwt_passphrase,
     )?;
 
+    let import_drafts = Arc::new(ImportDraftStore::new());
+    let (import_tx, import_rx) = mpsc::channel(64);
+
+    tokio::spawn(run_import_worker(
+        pool.clone(),
+        config.uploads_dir.clone(),
+        import_rx,
+    ));
+    tokio::spawn(run_draft_cleanup_task(
+        Arc::clone(&import_drafts),
+        config.uploads_dir.clone(),
+    ));
+
     let state = AppState {
         pool,
         jwt: Arc::new(jwt),
         config: Arc::new(config.clone()),
+        import_drafts,
+        import_tx,
     };
 
     let app = routes::build_router(state);

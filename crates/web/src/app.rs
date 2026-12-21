@@ -14,6 +14,7 @@ use crate::pages::collection_form::CollectionFormPage;
 use crate::pages::collections::CollectionsPage;
 use crate::pages::first_connection::FirstConnectionPage;
 use crate::pages::history::HistoryPage;
+use crate::pages::imports::{ImportMappingPage, ImportPreviewPage, ImportUploadPage, ImportsPage};
 use crate::pages::inventories::{InventoriesPage, InventoryDetailPage, InventoryFormPage};
 use crate::pages::item_detail::ItemDetailPage;
 use crate::pages::item_form::ItemFormPage;
@@ -35,6 +36,7 @@ use crate::pages::tag_form::TagFormPage;
 use crate::pages::tags::TagsPage;
 use crate::pages::template_form::TemplateFormPage;
 use crate::pages::templates::TemplatesPage;
+use crate::pages::tools::{PrintableListPage, ToolsPage};
 use crate::pages::wish_form::WishFormPage;
 use crate::pages::wishlist_detail::WishlistDetailPage;
 use crate::pages::wishlist_form::WishlistFormPage;
@@ -66,6 +68,13 @@ fn switch(route: Route) -> Html {
         Route::CollectionDetail { id } => html! { <CollectionDetailPage {id} /> },
         Route::CollectionEdit { id } => html! { <CollectionFormPage id={Some(id)} /> },
         Route::CollectionBatchTagging { id } => html! { <BatchTaggingPage {id} /> },
+        Route::CollectionImport { id } => html! { <ImportUploadPage {id} /> },
+        Route::CollectionImportMapping { id, draft_id } => {
+            html! { <ImportMappingPage {id} {draft_id} /> }
+        }
+        Route::CollectionImportPreview { id, draft_id } => {
+            html! { <ImportPreviewPage {id} {draft_id} /> }
+        }
         Route::ItemAdd { id } => html! { <ItemFormPage default_collection_id={Some(id)} /> },
         Route::ItemDetail { id } => html! { <ItemDetailPage {id} /> },
         Route::ItemEdit { id } => html! { <ItemFormPage item_id={Some(id)} /> },
@@ -105,6 +114,9 @@ fn switch(route: Route) -> Html {
         Route::AdvancedSearch => html! { <AdvancedSearchPage /> },
         Route::AdvancedSearchDetail { id } => html! { <AdvancedSearchPage search_id={Some(id)} /> },
         Route::Statistics => html! { <StatisticsPage /> },
+        Route::Tools => html! { <ToolsPage /> },
+        Route::PrintableList => html! { <PrintableListPage /> },
+        Route::Imports => html! { <ImportsPage /> },
         Route::SharedProfile { username } | Route::SharedCollections { username } => {
             html! { <SharedProfilePage {username} /> }
         }

@@ -383,23 +383,55 @@ export class YewSpaAdapter implements AppAdapter {
     await expect(this.page.getByTestId('statistics-counters')).toBeVisible();
   }
 
-  // --- Stage 9+ placeholders ---
+  // --- Stage 9: Tools, Exports & Async Bulk Imports ---
 
   async openToolsPage(): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/tools');
+    await expect(this.page.getByTestId('tools-page')).toBeVisible();
   }
 
   async importCsvIntoCollection(
-    _collectionId: string,
-    _csvContent: string,
-    _zipBuffer?: Buffer
+    collectionId: string,
+    csvContent: string,
+    zipBuffer?: Buffer
   ): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto(`/collections/${collectionId}/import`);
+    await expect(this.page.getByTestId('import-upload-page')).toBeVisible();
+
+    await this.page.getByTestId('import-csv-input').setInputFiles({
+      name: 'items.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(csvContent, 'utf-8'),
+    });
+
+    if (zipBuffer) {
+      await this.page.getByTestId('import-archive-input').setInputFiles({
+        name: 'images.zip',
+        mimeType: 'application/zip',
+        buffer: zipBuffer,
+      });
+    }
+
+    await this.page.getByTestId('import-upload-submit').click();
+    await expect(this.page).toHaveURL(/\/mapping/);
+    await expect(this.page.getByTestId('import-mapping-form')).toBeVisible();
+
+    await this.page.getByTestId('import-mapping-submit').click();
+    await expect(this.page).toHaveURL(/\/preview/);
+    await expect(this.page.getByTestId('import-preview-form')).toBeVisible();
+
+    await this.page.getByTestId('import-execute-submit').click();
+    await expect(this.page).toHaveURL(/\/imports$/);
+    await expect(this.page.getByTestId('imports-page')).toBeVisible();
+    await expect(this.page.getByTestId('imports-table')).toBeVisible();
   }
 
   async openImportsPage(): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/imports');
+    await expect(this.page.getByTestId('imports-page')).toBeVisible();
   }
+
+  // --- Stage 10+ placeholders ---
 
   async createItemScraper(_opts: {
     name: string;

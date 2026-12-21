@@ -3,6 +3,7 @@ pub mod choice_list;
 pub mod collection;
 pub mod datum;
 pub mod display_configuration;
+pub mod import;
 pub mod inventory;
 pub mod item;
 pub mod loan;

@@ -7,17 +7,19 @@ use koillection_shared::{
     CollectionCreateRequest, CollectionDto, CollectionUpdateRequest, DatumCreateRequest, DatumDto,
     DatumLabelOptionDto, DatumUpdateRequest, DeleteUnusedTagsResponse, DisplayConfigurationPatch,
     DisplayConfigurationSpaDto, FieldCreateRequest, FieldDto, FieldUpdateRequest,
-    FirstConnectionRequest, GuessItemNameResponse, InventoryCheckRequest, InventoryCreateRequest,
-    InventoryDto, ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemUpdateRequest,
-    LoanCreateRequest, LoanDto, LogDto, LoginRequest, PhotoCreateRequest, PhotoDto,
-    PhotoUpdateRequest, RootDisplayConfigurationsResponse, SearchCreateRequest, SearchDto,
-    SearchExecuteRequest, SearchExecuteResponse, SearchResultsDto, SearchUpdateRequest,
-    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedItemDetailDto, SharedProfileDto,
-    SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest, StatisticsDto,
-    SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto,
-    TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest, TemplateCreateRequest,
-    TemplateDto, TemplateUpdateRequest, TransferWishRequest, WishCreateRequest, WishDto,
-    WishUpdateRequest, WishlistCreateRequest, WishlistDto, WishlistUpdateRequest,
+    FirstConnectionRequest, GuessItemNameResponse, ImportDraftDto, ImportExecuteRequest,
+    ImportJobDto, ImportMappingRequest, ImportPreviewDto, InventoryCheckRequest,
+    InventoryCreateRequest, InventoryDto, ItemAutocompleteItem, ItemCreateRequest, ItemDto,
+    ItemUpdateRequest, LoanCreateRequest, LoanDto, LogDto, LoginRequest, PhotoCreateRequest,
+    PhotoDto, PhotoUpdateRequest, PrintableListDto, RootDisplayConfigurationsResponse,
+    SearchCreateRequest, SearchDto, SearchExecuteRequest, SearchExecuteResponse, SearchResultsDto,
+    SearchUpdateRequest, SharedAlbumDetailDto, SharedCollectionDetailDto, SharedItemDetailDto,
+    SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest,
+    StatisticsDto, SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest,
+    TagCategoryDto, TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest,
+    TemplateCreateRequest, TemplateDto, TemplateUpdateRequest, TransferWishRequest,
+    WishCreateRequest, WishDto, WishUpdateRequest, WishlistCreateRequest, WishlistDto,
+    WishlistUpdateRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -917,6 +919,98 @@ pub async fn fetch_statistics() -> Result<StatisticsDto, String> {
 
 pub async fn fetch_shared_statistics(username: &str) -> Result<StatisticsDto, String> {
     get_json(&format!("/api/shared/{username}/statistics")).await
+}
+
+pub async fn logout() {
+    let mut builder = Request::post("/api/auth/logout");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let _ = builder.send().await;
+}
+
+pub async fn fetch_printable_list() -> Result<PrintableListDto, String> {
+    get_json("/api/exports/printable-list").await
+}
+
+pub async fn upload_import_files(
+    collection_id: &str,
+    csv_file: &File,
+    archive_file: Option<&File>,
+) -> Result<ImportDraftDto, String> {
+    let form = FormData::new().map_err(|_| "Failed to create FormData".to_string())?;
+    form.append_with_blob_and_filename("file", csv_file, &csv_file.name())
+        .map_err(|_| "Failed to append CSV file".to_string())?;
+    if let Some(archive) = archive_file {
+        form.append_with_blob_and_filename("archive", archive, &archive.name())
+            .map_err(|_| "Failed to append archive file".to_string())?;
+    }
+
+    let url = format!("/api/collections/{collection_id}/imports/upload");
+    let mut builder = Request::post(&url).header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .body(form)
+        .map_err(|err| format!("Request body error: {err}"))?
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<ImportDraftDto>()
+        .await
+        .map_err(|err| format!("Failed to decode import draft: {err}"))
+}
+
+pub async fn fetch_import_draft(
+    collection_id: &str,
+    draft_id: &str,
+) -> Result<ImportDraftDto, String> {
+    get_json(&format!(
+        "/api/collections/{collection_id}/imports/{draft_id}"
+    ))
+    .await
+}
+
+pub async fn update_import_mapping(
+    collection_id: &str,
+    draft_id: &str,
+    payload: &ImportMappingRequest,
+) -> Result<ImportDraftDto, String> {
+    put_json(
+        &format!("/api/collections/{collection_id}/imports/{draft_id}/mapping"),
+        payload,
+    )
+    .await
+}
+
+pub async fn fetch_import_preview(
+    collection_id: &str,
+    draft_id: &str,
+) -> Result<ImportPreviewDto, String> {
+    get_json(&format!(
+        "/api/collections/{collection_id}/imports/{draft_id}/preview"
+    ))
+    .await
+}
+
+pub async fn execute_import(
+    collection_id: &str,
+    draft_id: &str,
+    payload: &ImportExecuteRequest,
+) -> Result<ImportJobDto, String> {
+    post_json(
+        &format!("/api/collections/{collection_id}/imports/{draft_id}/execute"),
+        payload,
+    )
+    .await
+}
+
+pub async fn fetch_imports() -> Result<Vec<ImportJobDto>, String> {
+    get_json("/api/imports").await
 }
 
 async fn extract_error_message(resp: gloo_net::http::Response) -> String {

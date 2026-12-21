@@ -249,6 +249,12 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                     <span data-testid="add-subcollection-btn">{"Add Subcollection"}</span>
                                 </Link<Route>>
                                 <Link<Route>
+                                    to={Route::CollectionImport { id: col_id.clone() }}
+                                    classes="btn btn-secondary"
+                                >
+                                    <span data-testid="collection-import-btn">{"Import CSV"}</span>
+                                </Link<Route>>
+                                <Link<Route>
                                     to={Route::ItemAdd { id: col_id.clone() }}
                                     classes="btn btn-primary"
                                 >

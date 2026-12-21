@@ -18,6 +18,12 @@ pub enum Route {
     CollectionEdit { id: String },
     #[at("/collections/:id/batch-tagging")]
     CollectionBatchTagging { id: String },
+    #[at("/collections/:id/import")]
+    CollectionImport { id: String },
+    #[at("/collections/:id/import/:draft_id/mapping")]
+    CollectionImportMapping { id: String, draft_id: String },
+    #[at("/collections/:id/import/:draft_id/preview")]
+    CollectionImportPreview { id: String, draft_id: String },
     #[at("/collections/:id/items/add")]
     ItemAdd { id: String },
     #[at("/items/:id")]
@@ -96,6 +102,12 @@ pub enum Route {
     AdvancedSearchDetail { id: String },
     #[at("/statistics")]
     Statistics,
+    #[at("/tools")]
+    Tools,
+    #[at("/tools/printable-list")]
+    PrintableList,
+    #[at("/imports")]
+    Imports,
     #[at("/user/:username")]
     SharedProfile { username: String },
     #[at("/user/:username/collections")]

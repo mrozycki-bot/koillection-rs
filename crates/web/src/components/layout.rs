@@ -33,8 +33,13 @@ pub fn app_layout(props: &LayoutProps) -> Html {
         let auth = auth.clone();
         let navigator = navigator.clone();
         Callback::from(move |_| {
-            auth.dispatch(AuthAction::Logout);
-            navigator.push(&Route::Login);
+            let auth = auth.clone();
+            let navigator = navigator.clone();
+            spawn_local(async move {
+                api::logout().await;
+                auth.dispatch(AuthAction::Logout);
+                navigator.push(&Route::Login);
+            });
         })
     };
 
@@ -103,6 +108,16 @@ pub fn app_layout(props: &LayoutProps) -> Html {
         Some(Route::AdvancedSearch | Route::AdvancedSearchDetail { .. })
     );
     let is_statistics = matches!(current_route, Some(Route::Statistics));
+    let is_tools = matches!(current_route, Some(Route::Tools | Route::PrintableList));
+    let is_imports = matches!(
+        current_route,
+        Some(
+            Route::Imports
+                | Route::CollectionImport { .. }
+                | Route::CollectionImportMapping { .. }
+                | Route::CollectionImportPreview { .. }
+        )
+    );
 
     let search_term = use_state(String::new);
     let autocomplete = use_state(|| Option::<AutocompleteResultDto>::None);
@@ -239,6 +254,16 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                     <li>
                         <Link<Route> to={Route::Statistics} classes={if is_statistics { "active" } else { "" }}>
                             <span data-testid="nav-statistics">{"Statistics"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::Tools} classes={if is_tools { "active" } else { "" }}>
+                            <span data-testid="nav-tools">{"Tools"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::Imports} classes={if is_imports { "active" } else { "" }}>
+                            <span data-testid="nav-imports">{"Imports"}</span>
                         </Link<Route>>
                     </li>
                 </ul>

@@ -14,6 +14,7 @@ pub mod shared;
 pub mod statistics;
 pub mod tag;
 pub mod template;
+pub mod tools;
 pub mod user;
 pub mod wishlist;
 
@@ -33,6 +34,7 @@ pub use shared::*;
 pub use statistics::*;
 pub use tag::*;
 pub use template::*;
+pub use tools::*;
 pub use user::*;
 pub use wishlist::*;
 

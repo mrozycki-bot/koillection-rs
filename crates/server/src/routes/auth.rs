@@ -2,6 +2,7 @@ use axum::extract::State;
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::Utc;
+use http::header::{HeaderValue, SET_COOKIE};
 use http::StatusCode;
 use koillection_shared::{
     AuthSessionResponse, AuthStatusResponse, AuthTokenRequest, AuthTokenResponse,
@@ -12,10 +13,24 @@ use uuid::Uuid;
 
 use crate::api::content_negotiation::MergePatchJson;
 use crate::api::error::ApiError;
-use crate::auth::extractor::{AuthUser, OptionalAuthUser};
+use crate::auth::extractor::{AuthUser, OptionalAuthUser, AUTH_COOKIE_NAME};
 use crate::auth::password::{hash_password, verify_password};
 use crate::models::user::UserRow;
 use crate::state::AppState;
+
+fn auth_cookie_header(token: &str) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{AUTH_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400"
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static(""))
+}
+
+fn clear_auth_cookie_header() -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{AUTH_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static(""))
+}
 
 const USER_SELECT_COLUMNS: &str = "id, username, email, password, avatar, enabled, roles, \
     currency, locale, timezone, date_format, first_day_of_week, disk_space_allowed, visibility, \
@@ -100,8 +115,11 @@ pub async fn spa_login(
         .sign(&user.id, &user.username, user.effective_roles())
         .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))?;
 
+    let cookie = auth_cookie_header(&token);
+
     Ok((
         StatusCode::OK,
+        [(SET_COOKIE, cookie)],
         Json(AuthSessionResponse {
             token,
             user: user.to_summary(),
@@ -227,8 +245,11 @@ pub async fn first_connection(
         .sign(&user.id, &user.username, user.effective_roles())
         .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))?;
 
+    let cookie = auth_cookie_header(&token);
+
     Ok((
         StatusCode::CREATED,
+        [(SET_COOKIE, cookie)],
         Json(AuthSessionResponse {
             token,
             user: user.to_summary(),
@@ -255,13 +276,25 @@ pub async fn refresh(
         )
         .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))?;
 
+    let cookie = auth_cookie_header(&token);
+
     Ok((
         StatusCode::OK,
+        [(SET_COOKIE, cookie)],
         Json(AuthSessionResponse {
             token,
             user: auth.user.to_summary(),
         }),
     ))
+}
+
+/// `POST /api/auth/logout`
+/// Clears the `koi_token` session cookie for SPA logout.
+pub async fn logout() -> impl IntoResponse {
+    (
+        StatusCode::NO_CONTENT,
+        [(SET_COOKIE, clear_auth_cookie_header())],
+    )
 }
 
 /// `GET /api/auth/status`

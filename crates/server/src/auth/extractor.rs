@@ -1,6 +1,6 @@
 use axum::extract::FromRequestParts;
 use chrono::Utc;
-use http::header::AUTHORIZATION;
+use http::header::{AUTHORIZATION, COOKIE};
 use http::request::Parts;
 
 use crate::api::error::ApiError;
@@ -103,11 +103,40 @@ impl FromRequestParts<AppState> for OptionalAuthUser {
     }
 }
 
+pub const AUTH_COOKIE_NAME: &str = "koi_token";
+
 pub fn extract_bearer_token(parts: &Parts) -> Option<&str> {
-    let header_val = parts.headers.get(AUTHORIZATION)?.to_str().ok()?;
-    header_val
-        .strip_prefix("Bearer ")
-        .or_else(|| header_val.strip_prefix("bearer "))
+    if let Some(token) = parts
+        .headers
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| {
+            s.strip_prefix("Bearer ")
+                .or_else(|| s.strip_prefix("bearer "))
+        })
         .map(str::trim)
         .filter(|t| !t.is_empty())
+    {
+        return Some(token);
+    }
+
+    extract_cookie_token(parts)
+}
+
+fn extract_cookie_token(parts: &Parts) -> Option<&str> {
+    for header_val in parts.headers.get_all(COOKIE) {
+        let Ok(cookie_str) = header_val.to_str() else {
+            continue;
+        };
+        for pair in cookie_str.split(';') {
+            let trimmed = pair.trim();
+            if let Some(val) = trimmed.strip_prefix(&format!("{AUTH_COOKIE_NAME}=")) {
+                let token = val.trim();
+                if !token.is_empty() {
+                    return Some(token);
+                }
+            }
+        }
+    }
+    None
 }

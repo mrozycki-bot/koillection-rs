@@ -6,6 +6,8 @@ pub mod collections;
 pub mod data;
 pub mod display_configurations;
 pub mod docs;
+pub mod exports;
+pub mod imports;
 pub mod inventories;
 pub mod items;
 pub mod loans;
@@ -61,6 +63,7 @@ pub fn build_router(state: AppState) -> Router {
             post(auth::authentication_token),
         )
         .route("/api/auth/login", post(auth::spa_login))
+        .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/first-connection", post(auth::first_connection))
         .route("/api/auth/refresh", post(auth::refresh))
         .route("/api/auth/status", get(auth::status))
@@ -397,6 +400,46 @@ pub fn build_router(state: AppState) -> Router {
         )
         // Statistics endpoints
         .route("/api/statistics", get(statistics::get_statistics))
+        // Tools: Exports endpoints (API + legacy direct download paths)
+        .route("/api/exports/csv", get(exports::export_csv))
+        .route("/api/exports/images", get(exports::export_images))
+        .route(
+            "/api/exports/printable-list",
+            get(exports::export_printable_list_json),
+        )
+        .route("/tools/export/csv", get(exports::export_csv))
+        .route("/tools/export/images", get(exports::export_images))
+        .route(
+            "/tools/export/printable-list",
+            get(exports::export_printable_list_html),
+        )
+        // Tools: Async Bulk Imports endpoints
+        .route(
+            "/api/collections/{id}/imports/upload",
+            post(imports::upload_import),
+        )
+        .route(
+            "/api/collections/{id}/imports/{draft_id}",
+            get(imports::get_import_draft),
+        )
+        .route(
+            "/api/collections/{id}/imports/{draft_id}/mapping",
+            axum::routing::put(imports::update_import_mapping),
+        )
+        .route(
+            "/api/collections/{id}/imports/{draft_id}/preview",
+            get(imports::preview_import),
+        )
+        .route(
+            "/api/collections/{id}/imports/{draft_id}/image",
+            get(imports::get_import_draft_image),
+        )
+        .route(
+            "/api/collections/{id}/imports/{draft_id}/execute",
+            post(imports::execute_import),
+        )
+        .route("/api/imports", get(imports::list_imports))
+        .route("/api/imports/{id}", get(imports::get_import))
         // Public / Internal Shared endpoints
         .route("/api/shared/{username}", get(shared::get_shared_profile))
         .route(
