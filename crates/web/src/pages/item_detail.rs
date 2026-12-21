@@ -1,4 +1,4 @@
-use koillection_shared::{extract_id_from_iri, DatumDto, ItemDto};
+use koillection_shared::{extract_id_from_iri, DatumDto, ItemDto, TagDto};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
@@ -18,6 +18,8 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
     let item = use_state(|| None::<ItemDto>);
     let data = use_state(Vec::<DatumDto>::new);
+    let tags = use_state(Vec::<TagDto>::new);
+    let related_items = use_state(Vec::<ItemDto>::new);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let lightbox_open = use_state(|| false);
@@ -26,6 +28,8 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
         let id = props.id.clone();
         let item = item.clone();
         let data = data.clone();
+        let tags = tags.clone();
+        let related_items = related_items.clone();
         let loading = loading.clone();
         let error = error.clone();
 
@@ -40,11 +44,19 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                         if let Ok(datum_list) = api::fetch_item_data(&item_id).await {
                             data.set(datum_list);
                         }
+                        if let Ok(tag_list) = api::fetch_item_tags(&item_id).await {
+                            tags.set(tag_list);
+                        }
+                        if let Ok(rel_list) = api::fetch_item_all_related_items(&item_id).await {
+                            related_items.set(rel_list);
+                        }
                     }
                     Err(err) => {
                         error.set(Some(err));
                         item.set(None);
                         data.set(Vec::new());
+                        tags.set(Vec::new());
+                        related_items.set(Vec::new());
                     }
                 }
                 loading.set(false);
@@ -97,7 +109,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                 if *loading {
                     <div class="empty-state">{"Loading item..."}</div>
                 } else if let Some(ref it) = *item {
-                    { render_item_content(it, &data, &lightbox_open, &on_delete) }
+                    { render_item_content(it, &data, &tags, &related_items, &lightbox_open, &on_delete) }
                 }
             </div>
         </AppLayout>
@@ -107,6 +119,8 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
 fn render_item_content(
     it: &ItemDto,
     data: &[DatumDto],
+    tags: &[TagDto],
+    related_items: &[ItemDto],
     lightbox_open: &UseStateHandle<bool>,
     on_delete: &Callback<MouseEvent>,
 ) -> Html {
@@ -179,11 +193,48 @@ fn render_item_content(
                                 { desc }
                             </p>
                         }
+                        if !tags.is_empty() {
+                            <div style="margin-top: 1rem;" data-testid="item-tags">
+                                <strong>{"Tags:"}</strong>
+                                <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.4rem;">
+                                    { for tags.iter().map(|t| {
+                                        let tid = t.id.clone();
+                                        html! {
+                                            <Link<Route>
+                                                to={Route::TagDetail { id: tid }}
+                                                classes="btn btn-secondary btn-sm"
+                                            >
+                                                { &t.label }
+                                            </Link<Route>>
+                                        }
+                                    }) }
+                                </div>
+                            </div>
+                        }
                     </div>
                 </div>
             </div>
 
             <DatumDisplayList data={data.to_vec()} />
+
+            if !related_items.is_empty() {
+                <div class="card" style="margin-top: 1rem;" data-testid="item-related-items">
+                    <h3 style="margin-bottom: 0.75rem;">{"Related Items"}</h3>
+                    <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+                        { for related_items.iter().map(|rel| {
+                            let rid = rel.id.clone();
+                            html! {
+                                <Link<Route>
+                                    to={Route::ItemDetail { id: rid }}
+                                    classes="btn btn-secondary btn-sm"
+                                >
+                                    { &rel.name }
+                                </Link<Route>>
+                            }
+                        }) }
+                    </div>
+                </div>
+            }
 
             if **lightbox_open {
                 if let Some(ref img) = full_img {

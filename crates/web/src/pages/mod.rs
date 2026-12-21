@@ -1,3 +1,4 @@
+pub mod batch_tagging;
 pub mod choice_list_form;
 pub mod choice_lists;
 pub mod collection_detail;
@@ -8,5 +9,10 @@ pub mod item_detail;
 pub mod item_form;
 pub mod login;
 pub mod signatures;
+pub mod tag_categories;
+pub mod tag_category_form;
+pub mod tag_detail;
+pub mod tag_form;
+pub mod tags;
 pub mod template_form;
 pub mod templates;

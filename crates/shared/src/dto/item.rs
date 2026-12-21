@@ -22,6 +22,12 @@ pub struct ItemDto {
     pub scraped_from_url: Option<String>,
     pub created_at: String,
     pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related_items: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_related_items: Option<Vec<ItemDto>>,
 }
 
 /// Request payload for `POST /api/items`.
@@ -36,6 +42,10 @@ pub struct ItemCreateRequest {
     pub collection: String,
     #[serde(default)]
     pub visibility: Option<String>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub related_items: Option<Vec<String>>,
 }
 
 /// Request payload for `PUT /api/items/{id}` (merge semantics) and `PATCH /api/items/{id}`.
@@ -54,4 +64,8 @@ pub struct ItemUpdateRequest {
     pub visibility: Option<String>,
     #[serde(default)]
     pub delete_image: Option<bool>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub related_items: Option<Vec<String>>,
 }

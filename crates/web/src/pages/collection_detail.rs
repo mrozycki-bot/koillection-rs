@@ -255,6 +255,12 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                     <span data-testid="add-item-btn">{"Add Item"}</span>
                                 </Link<Route>>
                                 <Link<Route>
+                                    to={Route::CollectionBatchTagging { id: col_id.clone() }}
+                                    classes="btn btn-secondary"
+                                >
+                                    <span data-testid="batch-tagging-btn">{"Batch Tagging"}</span>
+                                </Link<Route>>
+                                <Link<Route>
                                     to={Route::CollectionEdit { id: col_id.clone() }}
                                     classes="btn btn-secondary"
                                 >

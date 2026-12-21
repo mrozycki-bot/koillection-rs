@@ -16,12 +16,28 @@ pub enum Route {
     CollectionDetail { id: String },
     #[at("/collections/:id/edit")]
     CollectionEdit { id: String },
+    #[at("/collections/:id/batch-tagging")]
+    CollectionBatchTagging { id: String },
     #[at("/collections/:id/items/add")]
     ItemAdd { id: String },
     #[at("/items/:id")]
     ItemDetail { id: String },
     #[at("/items/:id/edit")]
     ItemEdit { id: String },
+    #[at("/tags")]
+    Tags,
+    #[at("/tags/add")]
+    TagAdd,
+    #[at("/tags/:id")]
+    TagDetail { id: String },
+    #[at("/tags/:id/edit")]
+    TagEdit { id: String },
+    #[at("/tag-categories")]
+    TagCategories,
+    #[at("/tag-categories/add")]
+    TagCategoryAdd,
+    #[at("/tag-categories/:id/edit")]
+    TagCategoryEdit { id: String },
     #[at("/templates")]
     Templates,
     #[at("/templates/add")]

@@ -32,6 +32,14 @@ pub fn choice_list_iri(id: &str) -> String {
     resource_iri("choice_lists", id)
 }
 
+pub fn tag_iri(id: &str) -> String {
+    resource_iri("tags", id)
+}
+
+pub fn tag_category_iri(id: &str) -> String {
+    resource_iri("tag_categories", id)
+}
+
 /// Extracts the trailing UUID/ID segment from an IRI or returns the input as-is if already a bare ID.
 pub fn extract_id_from_iri(iri_or_id: &str) -> &str {
     iri_or_id
@@ -56,6 +64,14 @@ mod tests {
         assert_eq!(
             item_iri("01950000-0000-7000-8000-000000000002"),
             "/api/items/01950000-0000-7000-8000-000000000002"
+        );
+        assert_eq!(
+            tag_iri("01950000-0000-7000-8000-000000000003"),
+            "/api/tags/01950000-0000-7000-8000-000000000003"
+        );
+        assert_eq!(
+            tag_category_iri("01950000-0000-7000-8000-000000000004"),
+            "/api/tag_categories/01950000-0000-7000-8000-000000000004"
         );
     }
 }

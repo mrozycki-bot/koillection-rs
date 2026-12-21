@@ -277,6 +277,58 @@ pub fn save_item_image(
     })
 }
 
+/// Saves an image along with only a `300px` (`_small`) thumbnail (for entities like `Tag`, `Wish`, `Photo`).
+pub fn save_image_with_small_thumbnail(
+    uploads_dir: &Path,
+    user_id: &str,
+    disk_space_allowed: i64,
+    bytes: &[u8],
+    filename: Option<&str>,
+    content_type: Option<&str>,
+    configured_thumb_format: Option<&str>,
+) -> Result<UploadedImagePaths, ApiError> {
+    check_disk_quota(uploads_dir, user_id, disk_space_allowed, bytes.len() as u64)?;
+
+    let orientation = read_exif_orientation(bytes);
+    let decoded = image::load_from_memory(bytes)
+        .map_err(|_| ApiError::unprocessable("Invalid or unsupported image file.", vec![]))?;
+    let oriented = apply_exif_orientation(decoded, orientation);
+
+    let ext = safe_extension(filename, content_type);
+    let stem = generate_random_stem();
+    let file_name = format!("{stem}.{ext}");
+    let relative_path = format!("uploads/{user_id}/{file_name}");
+
+    let user_dir = uploads_dir.join(user_id);
+    fs::create_dir_all(&user_dir)
+        .map_err(|err| ApiError::internal(format!("Failed to create uploads dir: {err}")))?;
+
+    let orig_disk_path = user_dir.join(&file_name);
+    fs::write(&orig_disk_path, bytes)
+        .map_err(|err| ApiError::internal(format!("Failed to write uploaded image: {err}")))?;
+
+    let thumb_ext_raw = configured_thumb_format
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&ext);
+    let (thumb_format, thumb_ext) = resolve_output_format(thumb_ext_raw);
+
+    let small_thumbnail = generate_thumbnail_file(
+        &oriented,
+        bytes.len(),
+        &user_dir,
+        user_id,
+        &format!("{stem}_small.{thumb_ext}"),
+        300,
+        thumb_format,
+    )?;
+
+    Ok(UploadedImagePaths {
+        image: relative_path,
+        small_thumbnail,
+        large_thumbnail: None,
+    })
+}
+
 /// Generates a resized thumbnail if `width > target_width` AND encoded byte size `< original_size`.
 /// Returns `Ok(Some(relative_path))` when generated, or `Ok(None)` when skipped.
 pub fn generate_thumbnail_file(

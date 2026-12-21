@@ -22,6 +22,9 @@ export class YewSpaAdapter implements AppAdapter {
     await this.page.getByTestId('login-identifier').fill(login);
     await this.page.getByTestId('login-password').fill(password);
     await this.page.getByTestId('login-submit').click();
+    await expect(
+      this.page.getByTestId('app-shell').or(this.page.getByTestId('login-error'))
+    ).toBeVisible();
   }
 
   async logout(): Promise<void> {
@@ -160,19 +163,35 @@ export class YewSpaAdapter implements AppAdapter {
     await expect(this.page.getByTestId('signatures-page')).toContainText(itemName);
   }
 
-  // --- Stage 5+ placeholders ---
+  // --- Stage 5: Tags, Tag Categories & Batch Tagging ---
 
-  async createTagCategory(_label: string, _colorHexWithHash?: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async createTagCategory(label: string, colorHexWithHash = '#3366ff'): Promise<void> {
+    await this.page.goto('/tag-categories/add');
+    await expect(this.page.getByTestId('tag-category-form')).toBeVisible();
+    await this.page.getByTestId('tag-category-label-input').fill(label);
+    await this.page.getByTestId('tag-category-color-input').fill(colorHexWithHash);
+    await this.page.getByTestId('tag-category-submit').click();
+    await expect(this.page).toHaveURL(/\/tag-categories$/);
+    await expect(this.page.getByTestId('tag-categories-page')).toBeVisible();
   }
 
   async openTagsPage(): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/tags');
+    await expect(this.page.getByTestId('tags-page')).toBeVisible();
   }
 
-  async batchTagCollection(_collectionId: string, _tagLabel: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async batchTagCollection(collectionId: string, tagLabel: string): Promise<void> {
+    await this.page.goto(`/collections/${collectionId}/batch-tagging`);
+    await expect(this.page.getByTestId('batch-tagging-form')).toBeVisible();
+    const tagInput = this.page.getByTestId('batch-tag-input');
+    await tagInput.fill(tagLabel);
+    await tagInput.press('Enter');
+    await this.page.getByTestId('batch-tag-submit').click();
+    await expect(this.page).toHaveURL(new RegExp(`/collections/${collectionId}$`));
+    await expect(this.page.getByTestId('collection-detail')).toBeVisible();
   }
+
+  // --- Stage 6+ placeholders ---
 
   async createWishlist(
     _name: string,

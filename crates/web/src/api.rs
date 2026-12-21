@@ -1,13 +1,16 @@
 use gloo_net::http::Request;
 use gloo_storage::{LocalStorage, Storage};
 use koillection_shared::{
-    ApiErrorBody, AuthSessionResponse, AuthStatusResponse, BreadcrumbItem, ChoiceListCreateRequest,
-    ChoiceListDto, ChoiceListUpdateRequest, CollectionCreateRequest, CollectionDto,
-    CollectionUpdateRequest, DatumCreateRequest, DatumDto, DatumUpdateRequest,
+    ApiErrorBody, AuthSessionResponse, AuthStatusResponse, BatchTaggingRequest,
+    BatchTaggingResponse, BreadcrumbItem, ChoiceListCreateRequest, ChoiceListDto,
+    ChoiceListUpdateRequest, CollectionCreateRequest, CollectionDto, CollectionUpdateRequest,
+    DatumCreateRequest, DatumDto, DatumUpdateRequest, DeleteUnusedTagsResponse,
     DisplayConfigurationPatch, DisplayConfigurationSpaDto, FieldCreateRequest, FieldDto,
-    FieldUpdateRequest, FirstConnectionRequest, GuessItemNameResponse, ItemCreateRequest, ItemDto,
-    ItemUpdateRequest, LoginRequest, RootDisplayConfigurationsResponse, SignatureDto,
-    SuggestedFieldDto, TemplateCreateRequest, TemplateDto, TemplateUpdateRequest,
+    FieldUpdateRequest, FirstConnectionRequest, GuessItemNameResponse, ItemAutocompleteItem,
+    ItemCreateRequest, ItemDto, ItemUpdateRequest, LoginRequest, RootDisplayConfigurationsResponse,
+    SignatureDto, SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto,
+    TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest, TemplateCreateRequest,
+    TemplateDto, TemplateUpdateRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -391,6 +394,134 @@ pub async fn update_choice_list(
 
 pub async fn delete_choice_list(id: &str) -> Result<(), String> {
     delete_req(&format!("/api/choice_lists/{id}")).await
+}
+
+// --- Tag Categories ---
+
+pub async fn fetch_tag_categories() -> Result<Vec<TagCategoryDto>, String> {
+    get_json("/api/tag_categories?itemsPerPage=200").await
+}
+
+pub async fn fetch_tag_category(id: &str) -> Result<TagCategoryDto, String> {
+    get_json(&format!("/api/tag_categories/{id}")).await
+}
+
+pub async fn create_tag_category(req: &TagCategoryCreateRequest) -> Result<TagCategoryDto, String> {
+    post_json("/api/tag_categories", req).await
+}
+
+pub async fn update_tag_category(
+    id: &str,
+    req: &TagCategoryUpdateRequest,
+) -> Result<TagCategoryDto, String> {
+    patch_json(&format!("/api/tag_categories/{id}"), req).await
+}
+
+pub async fn delete_tag_category(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/tag_categories/{id}")).await
+}
+
+// --- Tags & Batch Tagging ---
+
+pub async fn fetch_tags(label: Option<&str>) -> Result<Vec<TagDto>, String> {
+    let mut url = "/api/tags?itemsPerPage=200".to_string();
+    if let Some(q) = label.map(str::trim).filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&label={q}"));
+    }
+    get_json(&url).await
+}
+
+pub async fn fetch_tag(id: &str) -> Result<TagDto, String> {
+    get_json(&format!("/api/tags/{id}")).await
+}
+
+pub async fn create_tag(req: &TagCreateRequest) -> Result<TagDto, String> {
+    post_json("/api/tags", req).await
+}
+
+pub async fn update_tag(id: &str, req: &TagUpdateRequest) -> Result<TagDto, String> {
+    patch_json(&format!("/api/tags/{id}"), req).await
+}
+
+pub async fn delete_tag(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/tags/{id}")).await
+}
+
+pub async fn upload_tag_image(id: &str, file: &File) -> Result<TagDto, String> {
+    upload_file(&format!("/api/tags/{id}/image"), "file", file).await
+}
+
+pub async fn fetch_tag_items(
+    id: &str,
+    sort: Option<&str>,
+    direction: Option<&str>,
+) -> Result<Vec<ItemDto>, String> {
+    let mut url = format!("/api/tags/{id}/items?itemsPerPage=200");
+    if let Some(s) = sort.filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&sort={s}"));
+    }
+    if let Some(d) = direction.filter(|d| !d.is_empty()) {
+        url.push_str(&format!("&direction={d}"));
+    }
+    get_json(&url).await
+}
+
+pub async fn fetch_tag_display_config(id: &str) -> Result<DisplayConfigurationSpaDto, String> {
+    get_json(&format!("/api/tags/{id}/display-configuration")).await
+}
+
+pub async fn delete_unused_tags() -> Result<DeleteUnusedTagsResponse, String> {
+    let mut builder = Request::delete("/api/tags/unused").header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<DeleteUnusedTagsResponse>()
+        .await
+        .map_err(|err| format!("Failed to decode response: {err}"))
+}
+
+pub async fn autocomplete_tags(q: &str) -> Result<Vec<TagAutocompleteItem>, String> {
+    get_json(&format!("/api/tags/autocomplete?q={q}")).await
+}
+
+pub async fn fetch_item_tags(item_id: &str) -> Result<Vec<TagDto>, String> {
+    get_json(&format!("/api/items/{item_id}/tags?itemsPerPage=200")).await
+}
+
+pub async fn fetch_item_related_items(item_id: &str) -> Result<Vec<ItemDto>, String> {
+    get_json(&format!(
+        "/api/items/{item_id}/related_items?itemsPerPage=200"
+    ))
+    .await
+}
+
+pub async fn fetch_item_all_related_items(item_id: &str) -> Result<Vec<ItemDto>, String> {
+    get_json(&format!(
+        "/api/items/{item_id}/all-related-items?itemsPerPage=200"
+    ))
+    .await
+}
+
+pub async fn autocomplete_items(q: &str) -> Result<Vec<ItemAutocompleteItem>, String> {
+    get_json(&format!("/api/items/autocomplete?q={q}")).await
+}
+
+pub async fn batch_tag_collection(
+    collection_id: &str,
+    req: &BatchTaggingRequest,
+) -> Result<BatchTaggingResponse, String> {
+    post_json(
+        &format!("/api/collections/{collection_id}/batch-tagging"),
+        req,
+    )
+    .await
 }
 
 async fn extract_error_message(resp: gloo_net::http::Response) -> String {

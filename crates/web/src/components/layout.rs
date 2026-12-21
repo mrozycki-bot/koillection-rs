@@ -42,10 +42,19 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                 | Route::CollectionAdd
                 | Route::CollectionDetail { .. }
                 | Route::CollectionEdit { .. }
+                | Route::CollectionBatchTagging { .. }
                 | Route::ItemAdd { .. }
                 | Route::ItemDetail { .. }
                 | Route::ItemEdit { .. }
         )
+    );
+    let is_tags = matches!(
+        current_route,
+        Some(Route::Tags | Route::TagAdd | Route::TagDetail { .. } | Route::TagEdit { .. })
+    );
+    let is_tag_categories = matches!(
+        current_route,
+        Some(Route::TagCategories | Route::TagCategoryAdd | Route::TagCategoryEdit { .. })
     );
     let is_templates = matches!(
         current_route,
@@ -65,6 +74,16 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                     <li>
                         <Link<Route> to={Route::Collections} classes={if is_collections { "active" } else { "" }}>
                             <span data-testid="nav-collections">{"Collections"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::Tags} classes={if is_tags { "active" } else { "" }}>
+                            <span data-testid="nav-tags">{"Tags"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::TagCategories} classes={if is_tag_categories { "active" } else { "" }}>
+                            <span data-testid="nav-tag-categories">{"Tag Categories"}</span>
                         </Link<Route>>
                     </li>
                     <li>

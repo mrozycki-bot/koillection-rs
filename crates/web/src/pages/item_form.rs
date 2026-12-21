@@ -1,8 +1,9 @@
 use koillection_shared::{
-    collection_iri, extract_id_from_iri, CollectionDto, ItemCreateRequest, ItemUpdateRequest,
+    collection_iri, extract_id_from_iri, item_iri, tag_iri, CollectionDto, ItemAutocompleteItem,
+    ItemCreateRequest, ItemUpdateRequest, TagAutocompleteItem, TagCreateRequest,
 };
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
+use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement, KeyboardEvent};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
@@ -10,6 +11,18 @@ use crate::api;
 use crate::components::datum_editor::{sync_entity_data, DatumEditor, DraftDatum};
 use crate::components::layout::AppLayout;
 use crate::router::Route;
+
+#[derive(Clone, PartialEq, Eq)]
+struct SelectedTag {
+    id: Option<String>,
+    label: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct SelectedRelatedItem {
+    id: String,
+    name: String,
+}
 
 #[derive(Properties, PartialEq)]
 pub struct ItemFormProps {
@@ -35,6 +48,12 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
     let all_collections = use_state(Vec::<CollectionDto>::new);
     let drafts = use_state(Vec::<DraftDatum>::new);
     let original_datum_ids = use_state(Vec::<String>::new);
+    let selected_tags = use_state(Vec::<SelectedTag>::new);
+    let tag_query = use_state(String::new);
+    let tag_suggestions = use_state(Vec::<TagAutocompleteItem>::new);
+    let selected_related = use_state(Vec::<SelectedRelatedItem>::new);
+    let related_query = use_state(String::new);
+    let related_suggestions = use_state(Vec::<ItemAutocompleteItem>::new);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
@@ -50,6 +69,8 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
         let all_collections = all_collections.clone();
         let drafts = drafts.clone();
         let original_datum_ids = original_datum_ids.clone();
+        let selected_tags = selected_tags.clone();
+        let selected_related = selected_related.clone();
         let error = error.clone();
 
         use_effect_with((item_id, default_col_id), move |(edit_id, def_col)| {
@@ -74,6 +95,28 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                                     .set(existing_data.iter().map(|d| d.id.clone()).collect());
                                 drafts
                                     .set(existing_data.iter().map(DraftDatum::from_dto).collect());
+                            }
+                            if let Ok(existing_tags) = api::fetch_item_tags(iid).await {
+                                selected_tags.set(
+                                    existing_tags
+                                        .into_iter()
+                                        .map(|t| SelectedTag {
+                                            id: Some(t.id),
+                                            label: t.label,
+                                        })
+                                        .collect(),
+                                );
+                            }
+                            if let Ok(existing_rel) = api::fetch_item_related_items(iid).await {
+                                selected_related.set(
+                                    existing_rel
+                                        .into_iter()
+                                        .map(|r| SelectedRelatedItem {
+                                            id: r.id,
+                                            name: r.name,
+                                        })
+                                        .collect(),
+                                );
                             }
                         }
                         Err(err) => error.set(Some(err)),
@@ -126,6 +169,8 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
         let selected_file = selected_file.clone();
         let drafts = drafts.clone();
         let original_datum_ids = original_datum_ids.clone();
+        let selected_tags = selected_tags.clone();
+        let selected_related = selected_related.clone();
         let submitting = submitting.clone();
         let error = error.clone();
         let navigator = navigator.clone();
@@ -145,11 +190,39 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
             let file_opt = (*selected_file).clone();
             let draft_list = (*drafts).clone();
             let orig_ids = (*original_datum_ids).clone();
+            let tag_list = (*selected_tags).clone();
+            let related_list = (*selected_related).clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
 
             spawn_local(async move {
+                // Ensure any newly typed tags without an ID are created first
+                let mut resolved_tag_iris: Vec<String> = Vec::with_capacity(tag_list.len());
+                for t in tag_list {
+                    if let Some(tid) = t.id {
+                        resolved_tag_iris.push(tag_iri(&tid));
+                    } else {
+                        let req = TagCreateRequest {
+                            label: t.label,
+                            description: None,
+                            category: None,
+                            visibility: Some("public".to_string()),
+                        };
+                        match api::create_tag(&req).await {
+                            Ok(created) => resolved_tag_iris.push(tag_iri(&created.id)),
+                            Err(err) => {
+                                error.set(Some(err));
+                                submitting.set(false);
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                let resolved_related_iris: Vec<String> =
+                    related_list.into_iter().map(|r| item_iri(&r.id)).collect();
+
                 let result = if let Some(iid) = edit_id {
                     let req = ItemUpdateRequest {
                         name: Some(name_val),
@@ -166,6 +239,8 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                         },
                         visibility: Some(vis_val),
                         delete_image: if del_img { Some(true) } else { None },
+                        tags: Some(resolved_tag_iris),
+                        related_items: Some(resolved_related_iris),
                     };
                     api::update_item(&iid, &req).await
                 } else {
@@ -179,6 +254,16 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                         },
                         collection: collection_iri(&col_val),
                         visibility: Some(vis_val),
+                        tags: if resolved_tag_iris.is_empty() {
+                            None
+                        } else {
+                            Some(resolved_tag_iris)
+                        },
+                        related_items: if resolved_related_iris.is_empty() {
+                            None
+                        } else {
+                            Some(resolved_related_iris)
+                        },
                     };
                     api::create_item(&req).await
                 };
@@ -363,6 +448,224 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                             </label>
                         </div>
                     }
+
+                    <div class="form-group">
+                        <label for="item-tags-input">{"Tags"}</label>
+                        <div style="display:flex;gap:0.5rem;">
+                            <input
+                                id="item-tags-input"
+                                type="text"
+                                placeholder="Type tag name to search or create..."
+                                data-testid="item-tags-input"
+                                value={(*tag_query).clone()}
+                                oninput={{
+                                    let tag_query = tag_query.clone();
+                                    let tag_suggestions = tag_suggestions.clone();
+                                    Callback::from(move |e: InputEvent| {
+                                        let input: HtmlInputElement = e.target_unchecked_into();
+                                        let val = input.value();
+                                        tag_query.set(val.clone());
+                                        let tag_suggestions = tag_suggestions.clone();
+                                        if val.trim().is_empty() {
+                                            tag_suggestions.set(Vec::new());
+                                        } else {
+                                            spawn_local(async move {
+                                                if let Ok(found) = api::autocomplete_tags(val.trim()).await {
+                                                    tag_suggestions.set(found);
+                                                }
+                                            });
+                                        }
+                                    })
+                                }}
+                                onkeydown={{
+                                    let tag_query = tag_query.clone();
+                                    let selected_tags = selected_tags.clone();
+                                    let tag_suggestions = tag_suggestions.clone();
+                                    Callback::from(move |e: KeyboardEvent| {
+                                        if e.key() == "Enter" {
+                                            e.prevent_default();
+                                            let trimmed = tag_query.trim().to_string();
+                                            if !trimmed.is_empty() {
+                                                let mut next = (*selected_tags).clone();
+                                                if !next.iter().any(|t| t.label.eq_ignore_ascii_case(&trimmed)) {
+                                                    next.push(SelectedTag { id: None, label: trimmed });
+                                                    selected_tags.set(next);
+                                                }
+                                            }
+                                            tag_query.set(String::new());
+                                            tag_suggestions.set(Vec::new());
+                                        }
+                                    })
+                                }}
+                            />
+                            <button
+                                type="button"
+                                class="btn btn-secondary"
+                                data-testid="item-tags-add-btn"
+                                onclick={{
+                                    let tag_query = tag_query.clone();
+                                    let selected_tags = selected_tags.clone();
+                                    let tag_suggestions = tag_suggestions.clone();
+                                    Callback::from(move |_| {
+                                        let trimmed = tag_query.trim().to_string();
+                                        if !trimmed.is_empty() {
+                                            let mut next = (*selected_tags).clone();
+                                            if !next.iter().any(|t| t.label.eq_ignore_ascii_case(&trimmed)) {
+                                                next.push(SelectedTag { id: None, label: trimmed });
+                                                selected_tags.set(next);
+                                            }
+                                        }
+                                        tag_query.set(String::new());
+                                        tag_suggestions.set(Vec::new());
+                                    })
+                                }}
+                            >
+                                {"Add"}
+                            </button>
+                        </div>
+                        if !tag_suggestions.is_empty() {
+                            <div style="display:flex;flex-wrap:wrap;gap:0.25rem;margin-top:0.35rem;" data-testid="item-tag-suggestions">
+                                { for tag_suggestions.iter().map(|s| {
+                                    let sid = s.id.clone();
+                                    let slabel = s.label.clone();
+                                    let selected_tags = selected_tags.clone();
+                                    let tag_query = tag_query.clone();
+                                    let tag_suggestions = tag_suggestions.clone();
+                                    html! {
+                                        <button
+                                            type="button"
+                                            class="btn btn-secondary btn-sm"
+                                            onclick={Callback::from(move |_| {
+                                                let mut next = (*selected_tags).clone();
+                                                if !next.iter().any(|t| t.id.as_deref() == Some(&sid) || t.label.eq_ignore_ascii_case(&slabel)) {
+                                                    next.push(SelectedTag { id: Some(sid.clone()), label: slabel.clone() });
+                                                    selected_tags.set(next);
+                                                }
+                                                tag_query.set(String::new());
+                                                tag_suggestions.set(Vec::new());
+                                            })}
+                                        >
+                                            { &s.label }
+                                        </button>
+                                    }
+                                }) }
+                            </div>
+                        }
+                        if !selected_tags.is_empty() {
+                            <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.5rem;" data-testid="item-selected-tags">
+                                { for selected_tags.iter().enumerate().map(|(idx, t)| {
+                                    let selected_tags = selected_tags.clone();
+                                    html! {
+                                        <span class="badge" style="display:inline-flex;align-items:center;gap:0.3rem;">
+                                            { &t.label }
+                                            <button
+                                                type="button"
+                                                style="background:none;border:none;cursor:pointer;font-weight:bold;padding:0;"
+                                                onclick={Callback::from(move |_| {
+                                                    let mut next = (*selected_tags).clone();
+                                                    if idx < next.len() {
+                                                        next.remove(idx);
+                                                        selected_tags.set(next);
+                                                    }
+                                                })}
+                                            >
+                                                {"×"}
+                                            </button>
+                                        </span>
+                                    }
+                                }) }
+                            </div>
+                        }
+                    </div>
+
+                    <div class="form-group">
+                        <label for="item-related-input">{"Related Items"}</label>
+                        <input
+                            id="item-related-input"
+                            type="text"
+                            placeholder="Search items to link..."
+                            data-testid="item-related-input"
+                            value={(*related_query).clone()}
+                            oninput={{
+                                let related_query = related_query.clone();
+                                let related_suggestions = related_suggestions.clone();
+                                let self_id = props.item_id.clone();
+                                Callback::from(move |e: InputEvent| {
+                                    let input: HtmlInputElement = e.target_unchecked_into();
+                                    let val = input.value();
+                                    related_query.set(val.clone());
+                                    let related_suggestions = related_suggestions.clone();
+                                    let self_id = self_id.clone();
+                                    if val.trim().is_empty() {
+                                        related_suggestions.set(Vec::new());
+                                    } else {
+                                        spawn_local(async move {
+                                            if let Ok(found) = api::autocomplete_items(val.trim()).await {
+                                                let filtered: Vec<_> = found
+                                                    .into_iter()
+                                                    .filter(|i| self_id.as_deref() != Some(i.id.as_str()))
+                                                    .collect();
+                                                related_suggestions.set(filtered);
+                                            }
+                                        });
+                                    }
+                                })
+                            }}
+                        />
+                        if !related_suggestions.is_empty() {
+                            <div style="display:flex;flex-wrap:wrap;gap:0.25rem;margin-top:0.35rem;" data-testid="item-related-suggestions">
+                                { for related_suggestions.iter().map(|s| {
+                                    let sid = s.id.clone();
+                                    let sname = s.name.clone();
+                                    let selected_related = selected_related.clone();
+                                    let related_query = related_query.clone();
+                                    let related_suggestions = related_suggestions.clone();
+                                    html! {
+                                        <button
+                                            type="button"
+                                            class="btn btn-secondary btn-sm"
+                                            onclick={Callback::from(move |_| {
+                                                let mut next = (*selected_related).clone();
+                                                if !next.iter().any(|r| r.id == sid) {
+                                                    next.push(SelectedRelatedItem { id: sid.clone(), name: sname.clone() });
+                                                    selected_related.set(next);
+                                                }
+                                                related_query.set(String::new());
+                                                related_suggestions.set(Vec::new());
+                                            })}
+                                        >
+                                            { &s.name }
+                                        </button>
+                                    }
+                                }) }
+                            </div>
+                        }
+                        if !selected_related.is_empty() {
+                            <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.5rem;" data-testid="item-selected-related">
+                                { for selected_related.iter().enumerate().map(|(idx, r)| {
+                                    let selected_related = selected_related.clone();
+                                    html! {
+                                        <span class="badge" style="display:inline-flex;align-items:center;gap:0.3rem;">
+                                            { &r.name }
+                                            <button
+                                                type="button"
+                                                style="background:none;border:none;cursor:pointer;font-weight:bold;padding:0;"
+                                                onclick={Callback::from(move |_| {
+                                                    let mut next = (*selected_related).clone();
+                                                    if idx < next.len() {
+                                                        next.remove(idx);
+                                                        selected_related.set(next);
+                                                    }
+                                                })}
+                                            >
+                                                {"×"}
+                                            </button>
+                                        </span>
+                                    }
+                                }) }
+                            </div>
+                        }
+                    </div>
 
                     <DatumEditor
                         drafts={(*drafts).clone()}

@@ -5,6 +5,8 @@ pub mod data;
 pub mod display_configurations;
 pub mod docs;
 pub mod items;
+pub mod tag_categories;
+pub mod tags;
 pub mod templates;
 pub mod users;
 
@@ -90,11 +92,16 @@ pub fn build_router(state: AppState) -> Router {
             "/api/collections/{id}/breadcrumbs",
             get(collections::get_collection_breadcrumbs),
         )
+        .route(
+            "/api/collections/{id}/batch-tagging",
+            post(tags::batch_tag_collection),
+        )
         // Items endpoints
         .route(
             "/api/items",
             get(items::list_items).post(items::create_item),
         )
+        .route("/api/items/autocomplete", get(items::autocomplete_items))
         .route(
             "/api/items/{id}",
             get(items::get_item)
@@ -107,6 +114,55 @@ pub fn build_router(state: AppState) -> Router {
             get(items::get_item_collection),
         )
         .route("/api/items/{id}/image", post(items::upload_item_image))
+        .route("/api/items/{id}/tags", get(items::list_item_tags))
+        .route(
+            "/api/items/{id}/related_items",
+            get(items::list_item_related_items),
+        )
+        .route(
+            "/api/items/{id}/all-related-items",
+            get(items::list_item_all_related_items),
+        )
+        // Tag Categories endpoints
+        .route(
+            "/api/tag_categories",
+            get(tag_categories::list_tag_categories).post(tag_categories::create_tag_category),
+        )
+        .route(
+            "/api/tag_categories/{id}",
+            get(tag_categories::get_tag_category)
+                .put(tag_categories::update_tag_category)
+                .patch(tag_categories::update_tag_category)
+                .delete(tag_categories::delete_tag_category),
+        )
+        .route(
+            "/api/tag_categories/{id}/tags",
+            get(tag_categories::list_tag_category_tags),
+        )
+        // Tags endpoints
+        .route("/api/tags", get(tags::list_tags).post(tags::create_tag))
+        .route(
+            "/api/tags/unused",
+            axum::routing::delete(tags::delete_unused_tags),
+        )
+        .route("/api/tags/autocomplete", get(tags::autocomplete_tags))
+        .route(
+            "/api/tags/{id}",
+            get(tags::get_tag)
+                .put(tags::update_tag)
+                .patch(tags::update_tag)
+                .delete(tags::delete_tag),
+        )
+        .route("/api/tags/{id}/image", post(tags::upload_tag_image))
+        .route("/api/tags/{id}/items", get(tags::list_tag_items))
+        .route(
+            "/api/tags/{id}/category",
+            get(tags::get_tag_category_for_tag),
+        )
+        .route(
+            "/api/tags/{id}/display-configuration",
+            get(tags::get_tag_display_configuration),
+        )
         // Data endpoints
         .route("/api/data", get(data::list_data).post(data::create_datum))
         .route(

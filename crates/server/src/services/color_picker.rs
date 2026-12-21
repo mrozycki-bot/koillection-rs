@@ -21,6 +21,21 @@ impl ColorPicker {
             Err("Color must be a 6-character hex code.".to_string())
         }
     }
+
+    /// Validates and normalizes a user-supplied color for `koi_tag_category.color` (`VARCHAR(7)`).
+    /// Accepts both 6-char hex without `#` (e.g. `E3F2FD`) and 7-char hex with leading `#`
+    /// (e.g. `#ff5500`), preserving the leading `#` when supplied by the UI color picker.
+    pub fn normalize_tag_category_color(input: &str) -> Result<String, String> {
+        let trimmed = input.trim();
+        if let Some(hex) = trimmed.strip_prefix('#') {
+            if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Ok(format!("#{}", hex.to_ascii_lowercase()));
+            }
+        } else if trimmed.len() == 6 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Ok(trimmed.to_ascii_uppercase());
+        }
+        Err("Color must be a 6-character hex code with optional leading '#'.".to_string())
+    }
 }
 
 #[cfg(test)]
@@ -49,5 +64,25 @@ mod tests {
         );
         assert!(ColorPicker::normalize_six_char_hex("12345").is_err());
         assert!(ColorPicker::normalize_six_char_hex("ZZZZZZ").is_err());
+    }
+
+    #[test]
+    fn normalizes_tag_category_colors_both_formats() {
+        assert_eq!(
+            ColorPicker::normalize_tag_category_color("#ff5500").unwrap(),
+            "#ff5500"
+        );
+        assert_eq!(
+            ColorPicker::normalize_tag_category_color("#AABBCC").unwrap(),
+            "#aabbcc"
+        );
+        assert_eq!(
+            ColorPicker::normalize_tag_category_color("e3f2fd").unwrap(),
+            "E3F2FD"
+        );
+        assert!(ColorPicker::normalize_tag_category_color("").is_err());
+        assert!(ColorPicker::normalize_tag_category_color("#12345").is_err());
+        assert!(ColorPicker::normalize_tag_category_color("#1234567").is_err());
+        assert!(ColorPicker::normalize_tag_category_color("#GGGGGG").is_err());
     }
 }

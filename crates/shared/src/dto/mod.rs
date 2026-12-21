@@ -5,6 +5,7 @@ pub mod datum;
 pub mod display_configuration;
 pub mod hydra;
 pub mod item;
+pub mod tag;
 pub mod template;
 pub mod user;
 
@@ -15,6 +16,7 @@ pub use datum::*;
 pub use display_configuration::*;
 pub use hydra::*;
 pub use item::*;
+pub use tag::*;
 pub use template::*;
 pub use user::*;
 

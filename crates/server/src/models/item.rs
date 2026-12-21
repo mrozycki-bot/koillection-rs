@@ -75,6 +75,9 @@ impl ItemRow {
             scraped_from_url: self.scraped_from_url.clone(),
             created_at: format_utc_datetime(self.created_at),
             updated_at: self.updated_at.map(format_utc_datetime),
+            tags: None,
+            related_items: None,
+            all_related_items: None,
         }
     }
 }
