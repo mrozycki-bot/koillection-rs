@@ -1,8 +1,14 @@
 use gloo_net::http::Request;
 use gloo_storage::{LocalStorage, Storage};
 use koillection_shared::{
-    ApiErrorBody, AuthSessionResponse, AuthStatusResponse, FirstConnectionRequest, LoginRequest,
+    ApiErrorBody, AuthSessionResponse, AuthStatusResponse, BreadcrumbItem, CollectionCreateRequest,
+    CollectionDto, CollectionUpdateRequest, DisplayConfigurationPatch, DisplayConfigurationSpaDto,
+    FirstConnectionRequest, GuessItemNameResponse, ItemCreateRequest, ItemDto, ItemUpdateRequest,
+    LoginRequest, RootDisplayConfigurationsResponse,
 };
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use web_sys::{File, FormData};
 
 const TOKEN_STORAGE_KEY: &str = "koillection_jwt_token";
 
@@ -20,68 +26,246 @@ pub fn clear_stored_token() {
     LocalStorage::delete(TOKEN_STORAGE_KEY);
 }
 
-pub async fn fetch_auth_status() -> Result<AuthStatusResponse, String> {
-    let mut builder = Request::get("/api/auth/status").header("Accept", "application/json");
-    if let Some(token) = get_stored_token() {
-        builder = builder.header("Authorization", &format!("Bearer {token}"));
-    }
+fn auth_header() -> Option<String> {
+    get_stored_token().map(|t| format!("Bearer {t}"))
+}
 
+async fn get_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
+    let mut builder = Request::get(url).header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
     let resp = builder
         .send()
         .await
         .map_err(|err| format!("Network error: {err}"))?;
-
     if !resp.ok() {
         return Err(extract_error_message(resp).await);
     }
-
-    resp.json::<AuthStatusResponse>()
+    resp.json::<T>()
         .await
-        .map_err(|err| format!("Failed to decode auth status: {err}"))
+        .map_err(|err| format!("Failed to decode response: {err}"))
+}
+
+async fn post_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
+    let mut builder = Request::post(url).header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .json(body)
+        .map_err(|err| format!("Serialization error: {err}"))?
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<T>()
+        .await
+        .map_err(|err| format!("Failed to decode response: {err}"))
+}
+
+async fn patch_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
+    let mut builder = Request::patch(url)
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/merge-patch+json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let serialized =
+        serde_json::to_string(body).map_err(|err| format!("Serialization error: {err}"))?;
+    let resp = builder
+        .body(serialized)
+        .map_err(|err| format!("Request build error: {err}"))?
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<T>()
+        .await
+        .map_err(|err| format!("Failed to decode response: {err}"))
+}
+
+async fn delete_req(url: &str) -> Result<(), String> {
+    let mut builder = Request::delete(url).header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    Ok(())
+}
+
+async fn upload_file<T: DeserializeOwned>(
+    url: &str,
+    field_name: &str,
+    file: &File,
+) -> Result<T, String> {
+    let form_data = FormData::new().map_err(|_| "Failed to create FormData".to_string())?;
+    form_data
+        .append_with_blob_and_filename(field_name, file, &file.name())
+        .map_err(|_| "Failed to append file to FormData".to_string())?;
+
+    let mut builder = Request::post(url).header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .body(form_data)
+        .map_err(|err| format!("Request build error: {err}"))?
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<T>()
+        .await
+        .map_err(|err| format!("Failed to decode response: {err}"))
+}
+
+// --- Auth ---
+
+pub async fn fetch_auth_status() -> Result<AuthStatusResponse, String> {
+    get_json("/api/auth/status").await
 }
 
 pub async fn submit_first_connection(
     req: &FirstConnectionRequest,
 ) -> Result<AuthSessionResponse, String> {
-    let resp = Request::post("/api/auth/first-connection")
-        .header("Accept", "application/json")
-        .json(req)
-        .map_err(|err| format!("Serialization error: {err}"))?
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-
-    let session = resp
-        .json::<AuthSessionResponse>()
-        .await
-        .map_err(|err| format!("Failed to decode response: {err}"))?;
+    let session: AuthSessionResponse = post_json("/api/auth/first-connection", req).await?;
     set_stored_token(&session.token);
     Ok(session)
 }
 
 pub async fn submit_login(req: &LoginRequest) -> Result<AuthSessionResponse, String> {
-    let resp = Request::post("/api/auth/login")
-        .header("Accept", "application/json")
-        .json(req)
-        .map_err(|err| format!("Serialization error: {err}"))?
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-
-    let session = resp
-        .json::<AuthSessionResponse>()
-        .await
-        .map_err(|err| format!("Failed to decode response: {err}"))?;
+    let session: AuthSessionResponse = post_json("/api/auth/login", req).await?;
     set_stored_token(&session.token);
     Ok(session)
+}
+
+// --- Display Configurations ---
+
+pub async fn fetch_root_display_configs() -> Result<RootDisplayConfigurationsResponse, String> {
+    get_json("/api/me/display-configurations").await
+}
+
+pub async fn update_display_config(
+    id: &str,
+    patch: &DisplayConfigurationPatch,
+) -> Result<DisplayConfigurationSpaDto, String> {
+    patch_json(&format!("/api/display-configurations/{id}"), patch).await
+}
+
+// --- Collections ---
+
+pub async fn fetch_root_collections(
+    sort: Option<&str>,
+    direction: Option<&str>,
+) -> Result<Vec<CollectionDto>, String> {
+    let mut url = "/api/collections?parent=null&itemsPerPage=200".to_string();
+    if let Some(s) = sort.filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&sort={s}"));
+    }
+    if let Some(d) = direction.filter(|d| !d.is_empty()) {
+        url.push_str(&format!("&direction={d}"));
+    }
+    get_json(&url).await
+}
+
+pub async fn fetch_all_collections() -> Result<Vec<CollectionDto>, String> {
+    get_json("/api/collections?itemsPerPage=500").await
+}
+
+pub async fn fetch_collection(id: &str) -> Result<CollectionDto, String> {
+    get_json(&format!("/api/collections/{id}")).await
+}
+
+pub async fn fetch_collection_children(
+    id: &str,
+    sort: Option<&str>,
+    direction: Option<&str>,
+) -> Result<Vec<CollectionDto>, String> {
+    let mut url = format!("/api/collections/{id}/children?itemsPerPage=200");
+    if let Some(s) = sort.filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&sort={s}"));
+    }
+    if let Some(d) = direction.filter(|d| !d.is_empty()) {
+        url.push_str(&format!("&direction={d}"));
+    }
+    get_json(&url).await
+}
+
+pub async fn fetch_collection_items(
+    id: &str,
+    sort: Option<&str>,
+    direction: Option<&str>,
+) -> Result<Vec<ItemDto>, String> {
+    let mut url = format!("/api/collections/{id}/items?itemsPerPage=200");
+    if let Some(s) = sort.filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&sort={s}"));
+    }
+    if let Some(d) = direction.filter(|d| !d.is_empty()) {
+        url.push_str(&format!("&direction={d}"));
+    }
+    get_json(&url).await
+}
+
+pub async fn fetch_collection_breadcrumbs(id: &str) -> Result<Vec<BreadcrumbItem>, String> {
+    get_json(&format!("/api/collections/{id}/breadcrumbs")).await
+}
+
+pub async fn fetch_guess_item_name(collection_id: &str) -> Result<GuessItemNameResponse, String> {
+    get_json(&format!("/api/collections/{collection_id}/guess-item-name")).await
+}
+
+pub async fn create_collection(req: &CollectionCreateRequest) -> Result<CollectionDto, String> {
+    post_json("/api/collections", req).await
+}
+
+pub async fn update_collection(
+    id: &str,
+    req: &CollectionUpdateRequest,
+) -> Result<CollectionDto, String> {
+    patch_json(&format!("/api/collections/{id}"), req).await
+}
+
+pub async fn delete_collection(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/collections/{id}")).await
+}
+
+pub async fn upload_collection_image(id: &str, file: &File) -> Result<CollectionDto, String> {
+    upload_file(&format!("/api/collections/{id}/image"), "file", file).await
+}
+
+// --- Items ---
+
+pub async fn fetch_item(id: &str) -> Result<ItemDto, String> {
+    get_json(&format!("/api/items/{id}")).await
+}
+
+pub async fn create_item(req: &ItemCreateRequest) -> Result<ItemDto, String> {
+    post_json("/api/items", req).await
+}
+
+pub async fn update_item(id: &str, req: &ItemUpdateRequest) -> Result<ItemDto, String> {
+    patch_json(&format!("/api/items/{id}"), req).await
+}
+
+pub async fn delete_item(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/items/{id}")).await
+}
+
+pub async fn upload_item_image(id: &str, file: &File) -> Result<ItemDto, String> {
+    upload_file(&format!("/api/items/{id}/image"), "file", file).await
 }
 
 async fn extract_error_message(resp: gloo_net::http::Response) -> String {

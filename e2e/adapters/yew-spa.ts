@@ -42,38 +42,86 @@ export class YewSpaAdapter implements AppAdapter {
     await expect(this.page.getByTestId('app-shell')).toBeVisible();
   }
 
-  // --- Stage 3+ placeholders ---
+  // --- Collections & Items (Stage 3) ---
 
-  async createCollection(_opts: {
+  async createCollection(opts: {
     title: string;
     parentId?: string;
     visibility?: 'public' | 'internal' | 'private';
     displayMode?: 'grid' | 'list';
   }): Promise<string> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/collections/add');
+    await expect(this.page.getByTestId('collection-form')).toBeVisible();
+    await this.page.getByTestId('collection-title-input').fill(opts.title);
+
+    if (opts.parentId) {
+      const parentSelect = this.page.getByTestId('collection-parent-select');
+      await expect(parentSelect.locator(`option[value="${opts.parentId}"]`)).toBeAttached();
+      await parentSelect.selectOption(opts.parentId);
+    }
+    if (opts.visibility) {
+      await this.page.getByTestId('collection-visibility-select').selectOption(opts.visibility);
+    }
+    if (opts.displayMode) {
+      await this.page.getByTestId('collection-display-mode-select').selectOption(opts.displayMode);
+    }
+
+    await this.page.getByTestId('collection-submit').click();
+    await expect(this.page).toHaveURL(/\/collections\/[0-9a-f-]{36}/);
+    const match = this.page.url().match(/\/collections\/([0-9a-f-]{36})/);
+    if (!match) {
+      throw new Error(`Could not extract collection ID from URL: ${this.page.url()}`);
+    }
+    return match[1];
   }
 
-  async openCollection(_id: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async openCollection(id: string): Promise<void> {
+    await this.page.goto(`/collections/${id}`);
+    await expect(this.page.getByTestId('collection-detail')).toBeVisible();
+    await expect(this.page.getByTestId('collection-title')).toBeVisible();
   }
 
-  async createItem(_opts: {
+  async createItem(opts: {
     collectionId: string;
     name: string;
     quantity?: number;
     description?: string;
     visibility?: 'public' | 'internal' | 'private';
   }): Promise<string> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto(`/collections/${opts.collectionId}/items/add`);
+    await expect(this.page.getByTestId('item-form')).toBeVisible();
+    await this.page.getByTestId('item-name-input').fill(opts.name);
+
+    if (opts.quantity !== undefined) {
+      await this.page.getByTestId('item-quantity-input').fill(String(opts.quantity));
+    }
+    if (opts.description !== undefined) {
+      await this.page.getByTestId('item-description-input').fill(opts.description);
+    }
+    if (opts.visibility) {
+      await this.page.getByTestId('item-visibility-select').selectOption(opts.visibility);
+    }
+
+    await this.page.getByTestId('item-submit').click();
+    await expect(this.page).toHaveURL(/\/items\/[0-9a-f-]{36}/);
+    const match = this.page.url().match(/\/items\/([0-9a-f-]{36})/);
+    if (!match) {
+      throw new Error(`Could not extract item ID from URL: ${this.page.url()}`);
+    }
+    return match[1];
   }
 
-  async openItem(_id: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async openItem(id: string): Promise<void> {
+    await this.page.goto(`/items/${id}`);
+    await expect(this.page.getByTestId('item-detail')).toBeVisible();
+    await expect(this.page.getByTestId('item-name')).toBeVisible();
   }
 
-  async expectCollectionItemVisible(_name: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async expectCollectionItemVisible(name: string): Promise<void> {
+    await expect(this.page.getByTestId('collection-detail')).toContainText(name);
   }
+
+  // --- Stage 4+ placeholders ---
 
   async createChoiceList(_name: string, _choices: string[]): Promise<void> {
     throw new Error('Not implemented in Stage 2');

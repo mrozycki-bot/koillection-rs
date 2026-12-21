@@ -12,6 +12,14 @@ pub fn collection_iri(id: &str) -> String {
     resource_iri("collections", id)
 }
 
+pub fn item_iri(id: &str) -> String {
+    resource_iri("items", id)
+}
+
+pub fn template_iri(id: &str) -> String {
+    resource_iri("templates", id)
+}
+
 /// Extracts the trailing UUID/ID segment from an IRI or returns the input as-is if already a bare ID.
 pub fn extract_id_from_iri(iri_or_id: &str) -> &str {
     iri_or_id
@@ -33,5 +41,9 @@ mod tests {
         assert_eq!(extract_id_from_iri(&iri), id);
         assert_eq!(extract_id_from_iri(id), id);
         assert_eq!(extract_id_from_iri("/api/collections/abc/"), "abc");
+        assert_eq!(
+            item_iri("01950000-0000-7000-8000-000000000002"),
+            "/api/items/01950000-0000-7000-8000-000000000002"
+        );
     }
 }

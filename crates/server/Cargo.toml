@@ -7,11 +7,13 @@ license.workspace = true
 [dependencies]
 anyhow = "1"
 argon2 = "0.5"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 bcrypt = "0.17"
 chrono.workspace = true
 http = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 jsonwebtoken = "9"
+kamadak-exif = "0.5"
 koillection-shared = { path = "../shared" }
 pkcs8 = { version = "0.10", features = ["encryption", "pem", "pkcs5"] }
 rand = "0.8"

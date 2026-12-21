@@ -1,0 +1,57 @@
+use serde::{Deserialize, Serialize};
+
+use crate::dto::deserialize_nullable;
+
+/// Item API resource matching Legacy API Platform `item:read` (`skip_null_values: false`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemDto {
+    pub id: String,
+    pub name: String,
+    pub quantity: i32,
+    pub description: Option<String>,
+    pub collection: String,
+    pub owner: String,
+    pub image: Option<String>,
+    pub image_small_thumbnail: Option<String>,
+    pub image_large_thumbnail: Option<String>,
+    pub seen_counter: i32,
+    pub visibility: String,
+    pub parent_visibility: Option<String>,
+    pub final_visibility: String,
+    pub scraped_from_url: Option<String>,
+    pub created_at: String,
+    pub updated_at: Option<String>,
+}
+
+/// Request payload for `POST /api/items`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemCreateRequest {
+    pub name: String,
+    #[serde(default)]
+    pub quantity: Option<i32>,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub collection: String,
+    #[serde(default)]
+    pub visibility: Option<String>,
+}
+
+/// Request payload for `PUT /api/items/{id}` (merge semantics) and `PATCH /api/items/{id}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemUpdateRequest {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub quantity: Option<i32>,
+    #[serde(default, deserialize_with = "deserialize_nullable")]
+    pub description: Option<Option<String>>,
+    #[serde(default)]
+    pub collection: Option<String>,
+    #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default)]
+    pub delete_image: Option<bool>,
+}

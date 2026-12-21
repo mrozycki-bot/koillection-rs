@@ -1,5 +1,8 @@
 pub mod auth;
+pub mod collections;
+pub mod display_configurations;
 pub mod docs;
+pub mod items;
 pub mod users;
 
 use axum::extract::Request;
@@ -48,6 +51,70 @@ pub fn build_router(state: AppState) -> Router {
         // Users endpoints
         .route("/api/users", get(users::list_users))
         .route("/api/users/{id}", get(users::get_user))
+        // Collections endpoints
+        .route(
+            "/api/collections",
+            get(collections::list_collections).post(collections::create_collection),
+        )
+        .route(
+            "/api/collections/{id}",
+            get(collections::get_collection)
+                .put(collections::update_collection)
+                .patch(collections::update_collection)
+                .delete(collections::delete_collection),
+        )
+        .route(
+            "/api/collections/{id}/children",
+            get(collections::list_collection_children),
+        )
+        .route(
+            "/api/collections/{id}/parent",
+            get(collections::get_collection_parent),
+        )
+        .route(
+            "/api/collections/{id}/items",
+            get(collections::list_collection_items),
+        )
+        .route(
+            "/api/collections/{id}/image",
+            post(collections::upload_collection_image),
+        )
+        .route(
+            "/api/collections/{id}/guess-item-name",
+            get(collections::guess_item_name),
+        )
+        .route(
+            "/api/collections/{id}/breadcrumbs",
+            get(collections::get_collection_breadcrumbs),
+        )
+        // Items endpoints
+        .route(
+            "/api/items",
+            get(items::list_items).post(items::create_item),
+        )
+        .route(
+            "/api/items/{id}",
+            get(items::get_item)
+                .put(items::update_item)
+                .patch(items::update_item)
+                .delete(items::delete_item),
+        )
+        .route(
+            "/api/items/{id}/collection",
+            get(items::get_item_collection),
+        )
+        .route("/api/items/{id}/image", post(items::upload_item_image))
+        // SPA DisplayConfiguration endpoints
+        .route(
+            "/api/me/display-configurations",
+            get(display_configurations::get_root_display_configurations),
+        )
+        .route(
+            "/api/display-configurations/{id}",
+            get(display_configurations::get_display_configuration)
+                .put(display_configurations::update_display_configuration)
+                .patch(display_configurations::update_display_configuration),
+        )
         // Protected catch-all for any /api/* route not yet implemented (enforces 401 when unauthenticated)
         .route("/api/{*rest}", axum::routing::any(protected_api_fallback));
 

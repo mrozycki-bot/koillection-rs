@@ -1,0 +1,399 @@
+use std::fs;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+use image::imageops::FilterType;
+use image::{DynamicImage, ImageFormat};
+use rand::distributions::Alphanumeric;
+use rand::Rng;
+
+use crate::api::error::ApiError;
+
+/// Exact extension allowlist matching Legacy PHP `ImageHandler::ALLOWED_EXTENSIONS`.
+pub const ALLOWED_EXTENSIONS: [&str; 24] = [
+    "png", "jpg", "jpeg", "gif", "webp", "avif", "mp4", "webm", "mp3", "ogg", "wav", "flac", "pdf",
+    "txt", "csv", "odt", "ods", "docx", "xlsx", "pptx", "zip", "7z", "tar", "gz",
+];
+
+pub const IMAGE_MIME_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/avif"];
+
+/// Result of saving an uploaded image (and optional thumbnails).
+#[derive(Debug, Clone)]
+pub struct UploadedImagePaths {
+    pub image: String,
+    pub small_thumbnail: Option<String>,
+    pub large_thumbnail: Option<String>,
+}
+
+/// Generates a 20-character random alphanumeric filename stem (matching `RandomStringGenerator::generate(20)`).
+pub fn generate_random_stem() -> String {
+    rand::thread_rng()
+        .sample_iter(&Alphanumeric)
+        .take(20)
+        .map(char::from)
+        .collect()
+}
+
+/// Returns a safe lowercase extension from the allowlist, falling back to `"bin"`.
+pub fn safe_extension(filename: Option<&str>, content_type: Option<&str>) -> String {
+    if let Some(ct) = content_type {
+        let mapped = match ct.to_ascii_lowercase().as_str() {
+            "image/png" => Some("png"),
+            "image/jpeg" | "image/jpg" => Some("jpg"),
+            "image/webp" => Some("webp"),
+            "image/gif" => Some("gif"),
+            "image/avif" => Some("avif"),
+            _ => None,
+        };
+        if let Some(ext) = mapped {
+            return ext.to_string();
+        }
+    }
+
+    if let Some(name) = filename {
+        if let Some(ext) = Path::new(name).extension().and_then(|e| e.to_str()) {
+            let lower = ext.to_ascii_lowercase();
+            if ALLOWED_EXTENSIONS.contains(&lower.as_str()) {
+                return lower;
+            }
+        }
+    }
+
+    "bin".to_string()
+}
+
+/// Resolves a relative DB upload path (e.g. `uploads/{user_id}/{file}`) to a filesystem path under `uploads_dir`.
+pub fn resolve_upload_disk_path(uploads_dir: &Path, relative_path: &str) -> PathBuf {
+    let stripped = relative_path
+        .trim_start_matches('/')
+        .strip_prefix("uploads/")
+        .unwrap_or(relative_path.trim_start_matches('/'));
+    uploads_dir.join(stripped)
+}
+
+/// Unlinks an uploaded file from disk if it exists.
+pub fn unlink_upload(uploads_dir: &Path, relative_path: Option<&str>) {
+    if let Some(rel) = relative_path {
+        if rel.is_empty() {
+            return;
+        }
+        let disk_path = resolve_upload_disk_path(uploads_dir, rel);
+        let _ = fs::remove_file(disk_path);
+    }
+}
+
+/// Calculates total bytes currently used inside a user's upload directory.
+pub fn user_used_disk_space(uploads_dir: &Path, user_id: &str) -> u64 {
+    let dir = uploads_dir.join(user_id);
+    dir_size(&dir)
+}
+
+fn dir_size(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            total = total.saturating_add(dir_size(&p));
+        } else if let Ok(meta) = entry.metadata() {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
+}
+
+/// Checks whether the user has enough remaining disk quota for `incoming_bytes`.
+pub fn check_disk_quota(
+    uploads_dir: &Path,
+    user_id: &str,
+    disk_space_allowed: i64,
+    incoming_bytes: u64,
+) -> Result<(), ApiError> {
+    if disk_space_allowed <= 0 {
+        return Err(ApiError::unprocessable(
+            "Not enough disk space available.",
+            vec![],
+        ));
+    }
+    let used = user_used_disk_space(uploads_dir, user_id);
+    if used.saturating_add(incoming_bytes) > disk_space_allowed as u64 {
+        return Err(ApiError::unprocessable(
+            "Not enough disk space available.",
+            vec![],
+        ));
+    }
+    Ok(())
+}
+
+/// Reads EXIF orientation tag (1..=8) from raw image bytes.
+pub fn read_exif_orientation(bytes: &[u8]) -> u32 {
+    let mut cursor = Cursor::new(bytes);
+    let Ok(exif) = exif::Reader::new().read_from_container(&mut cursor) else {
+        return 1;
+    };
+    exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+        .and_then(|f| f.value.get_uint(0))
+        .unwrap_or(1)
+}
+
+/// Applies EXIF orientation rotation to a decoded image.
+pub fn apply_exif_orientation(img: DynamicImage, orientation: u32) -> DynamicImage {
+    match orientation {
+        3 => img.rotate180(),
+        6 => img.rotate90(),
+        8 => img.rotate270(),
+        _ => img,
+    }
+}
+
+/// Saves a collection cover image: validates image, checks disk quota, crops to `200x200`,
+/// and stores at `uploads/{user_id}/{20-char}.{ext}` (no leading slash).
+pub fn save_collection_image(
+    uploads_dir: &Path,
+    user_id: &str,
+    disk_space_allowed: i64,
+    bytes: &[u8],
+    filename: Option<&str>,
+    content_type: Option<&str>,
+) -> Result<String, ApiError> {
+    check_disk_quota(uploads_dir, user_id, disk_space_allowed, bytes.len() as u64)?;
+
+    let orientation = read_exif_orientation(bytes);
+    let decoded = image::load_from_memory(bytes)
+        .map_err(|_| ApiError::unprocessable("Invalid or unsupported image file.", vec![]))?;
+    let oriented = apply_exif_orientation(decoded, orientation);
+
+    let cropped = oriented.resize_to_fill(200, 200, FilterType::Lanczos3);
+
+    let ext = safe_extension(filename, content_type);
+    let (format, final_ext) = resolve_output_format(&ext);
+    let stem = generate_random_stem();
+    let file_name = format!("{stem}.{final_ext}");
+    let relative_path = format!("uploads/{user_id}/{file_name}");
+
+    let user_dir = uploads_dir.join(user_id);
+    fs::create_dir_all(&user_dir)
+        .map_err(|err| ApiError::internal(format!("Failed to create uploads dir: {err}")))?;
+
+    let disk_path = user_dir.join(&file_name);
+    let encoded = encode_image(&cropped, format)?;
+    fs::write(&disk_path, &encoded)
+        .map_err(|err| ApiError::internal(format!("Failed to write uploaded image: {err}")))?;
+
+    Ok(relative_path)
+}
+
+/// Saves an item image along with `300px` (`_small`) and `600px` (`_large`) thumbnails
+/// matching Legacy PHP `ImageHandler` + `ThumbnailGenerator` parity.
+pub fn save_item_image(
+    uploads_dir: &Path,
+    user_id: &str,
+    disk_space_allowed: i64,
+    bytes: &[u8],
+    filename: Option<&str>,
+    content_type: Option<&str>,
+    configured_thumb_format: Option<&str>,
+) -> Result<UploadedImagePaths, ApiError> {
+    check_disk_quota(uploads_dir, user_id, disk_space_allowed, bytes.len() as u64)?;
+
+    let orientation = read_exif_orientation(bytes);
+    let decoded = image::load_from_memory(bytes)
+        .map_err(|_| ApiError::unprocessable("Invalid or unsupported image file.", vec![]))?;
+    let oriented = apply_exif_orientation(decoded, orientation);
+
+    let ext = safe_extension(filename, content_type);
+    let stem = generate_random_stem();
+    let file_name = format!("{stem}.{ext}");
+    let relative_path = format!("uploads/{user_id}/{file_name}");
+
+    let user_dir = uploads_dir.join(user_id);
+    fs::create_dir_all(&user_dir)
+        .map_err(|err| ApiError::internal(format!("Failed to create uploads dir: {err}")))?;
+
+    let orig_disk_path = user_dir.join(&file_name);
+    fs::write(&orig_disk_path, bytes)
+        .map_err(|err| ApiError::internal(format!("Failed to write uploaded image: {err}")))?;
+
+    let thumb_ext_raw = configured_thumb_format
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&ext);
+    let (thumb_format, thumb_ext) = resolve_output_format(thumb_ext_raw);
+
+    let small_thumbnail = generate_thumbnail_file(
+        &oriented,
+        bytes.len(),
+        &user_dir,
+        user_id,
+        &format!("{stem}_small.{thumb_ext}"),
+        300,
+        thumb_format,
+    )?;
+
+    let large_thumbnail = generate_thumbnail_file(
+        &oriented,
+        bytes.len(),
+        &user_dir,
+        user_id,
+        &format!("{stem}_large.{thumb_ext}"),
+        600,
+        thumb_format,
+    )?;
+
+    Ok(UploadedImagePaths {
+        image: relative_path,
+        small_thumbnail,
+        large_thumbnail,
+    })
+}
+
+/// Generates a resized thumbnail if `width > target_width` AND encoded byte size `< original_size`.
+/// Returns `Ok(Some(relative_path))` when generated, or `Ok(None)` when skipped.
+pub fn generate_thumbnail_file(
+    img: &DynamicImage,
+    original_size: usize,
+    user_dir: &Path,
+    user_id: &str,
+    file_name: &str,
+    target_width: u32,
+    format: ImageFormat,
+) -> Result<Option<String>, ApiError> {
+    let width = img.width();
+    let height = img.height();
+
+    if width <= target_width || width == 0 || height == 0 {
+        return Ok(None);
+    }
+
+    let target_height = ((height as f64) * (target_width as f64 / width as f64))
+        .floor()
+        .max(1.0) as u32;
+
+    let resized = img.resize_exact(target_width, target_height, FilterType::Triangle);
+    let encoded = encode_image(&resized, format)?;
+
+    if encoded.len() >= original_size {
+        return Ok(None);
+    }
+
+    let disk_path = user_dir.join(file_name);
+    fs::write(&disk_path, &encoded)
+        .map_err(|err| ApiError::internal(format!("Failed to write thumbnail: {err}")))?;
+
+    Ok(Some(format!("uploads/{user_id}/{file_name}")))
+}
+
+fn resolve_output_format(ext: &str) -> (ImageFormat, &'static str) {
+    match ext.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => (ImageFormat::Jpeg, "jpeg"),
+        "webp" => (ImageFormat::WebP, "webp"),
+        "png" => (ImageFormat::Png, "png"),
+        // Fallback when AVIF or unknown format is requested without native encoder
+        _ => (ImageFormat::WebP, "webp"),
+    }
+}
+
+fn encode_image(img: &DynamicImage, format: ImageFormat) -> Result<Vec<u8>, ApiError> {
+    let mut buf = Cursor::new(Vec::new());
+    let write_res = match format {
+        ImageFormat::Jpeg => img.to_rgb8().write_to(&mut buf, ImageFormat::Jpeg),
+        _ => img.write_to(&mut buf, format),
+    };
+    write_res.map_err(|err| ApiError::internal(format!("Failed to encode image: {err}")))?;
+    Ok(buf.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageBuffer, Rgb};
+    use tempfile::tempdir;
+
+    fn make_noisy_png(width: u32, height: u32) -> Vec<u8> {
+        let img = ImageBuffer::from_fn(width, height, |x, y| {
+            Rgb([
+                ((x * 7 + y * 3) & 0xff) as u8,
+                ((x * 11 + y * 13) & 0xff) as u8,
+                ((x * 17 + y * 5) & 0xff) as u8,
+            ])
+        });
+        let dyn_img = DynamicImage::ImageRgb8(img);
+        encode_image(&dyn_img, ImageFormat::Png).unwrap()
+    }
+
+    #[test]
+    fn safe_extension_enforces_allowlist_and_bin_fallback() {
+        assert_eq!(safe_extension(Some("photo.PNG"), None), "png");
+        assert_eq!(safe_extension(Some("evil.php"), None), "bin");
+        assert_eq!(safe_extension(Some("unknown"), Some("image/jpeg")), "jpg");
+    }
+
+    #[test]
+    fn generates_300px_thumbnail_and_skips_600px_for_400x400_png() {
+        let dir = tempdir().unwrap();
+        let png = make_noisy_png(400, 400);
+        let user_id = "01950000-0000-7000-8000-000000000001";
+
+        let paths = save_item_image(
+            dir.path(),
+            user_id,
+            10_000_000,
+            &png,
+            Some("item.png"),
+            Some("image/png"),
+            None,
+        )
+        .unwrap();
+
+        assert!(paths.image.starts_with(&format!("uploads/{user_id}/")));
+        assert!(!paths.image.starts_with('/'));
+        assert!(paths.small_thumbnail.is_some());
+        assert!(paths.large_thumbnail.is_none());
+
+        // Verify files exist and unlink works
+        let small = paths.small_thumbnail.as_deref().unwrap();
+        assert!(resolve_upload_disk_path(dir.path(), &paths.image).exists());
+        assert!(resolve_upload_disk_path(dir.path(), small).exists());
+
+        unlink_upload(dir.path(), Some(&paths.image));
+        unlink_upload(dir.path(), Some(small));
+        assert!(!resolve_upload_disk_path(dir.path(), &paths.image).exists());
+        assert!(!resolve_upload_disk_path(dir.path(), small).exists());
+    }
+
+    #[test]
+    fn crops_collection_cover_to_200x200_and_enforces_quota() {
+        let dir = tempdir().unwrap();
+        let png = make_noisy_png(400, 300);
+        let user_id = "01950000-0000-7000-8000-000000000002";
+
+        // Quota too small
+        assert!(save_collection_image(
+            dir.path(),
+            user_id,
+            10,
+            &png,
+            Some("cover.png"),
+            Some("image/png")
+        )
+        .is_err());
+
+        // Quota sufficient
+        let rel = save_collection_image(
+            dir.path(),
+            user_id,
+            10_000_000,
+            &png,
+            Some("cover.png"),
+            Some("image/png"),
+        )
+        .unwrap();
+        assert!(rel.starts_with(&format!("uploads/{user_id}/")));
+
+        let saved_bytes = fs::read(resolve_upload_disk_path(dir.path(), &rel)).unwrap();
+        let saved_img = image::load_from_memory(&saved_bytes).unwrap();
+        assert_eq!(saved_img.width(), 200);
+        assert_eq!(saved_img.height(), 200);
+    }
+}

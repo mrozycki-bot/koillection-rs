@@ -11,6 +11,15 @@ koillection-shared = { path = "../shared" }
 serde.workspace = true
 serde_json.workspace = true
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["HtmlInputElement"] }
+web-sys = { version = "0.3", features = [
+    "File",
+    "FileList",
+    "FormData",
+    "HtmlInputElement",
+    "HtmlSelectElement",
+    "HtmlTextAreaElement",
+    "Location",
+    "Window",
+] }
 yew = { version = "0.21", features = ["csr"] }
 yew-router = "0.18"

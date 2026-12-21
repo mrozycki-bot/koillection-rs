@@ -1,0 +1,470 @@
+use koillection_shared::{
+    BreadcrumbItem, CollectionDto, CollectionUpdateRequest, DisplayConfigurationPatch, ItemDto,
+    ReservedLabel,
+};
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{HtmlInputElement, HtmlSelectElement};
+use yew::prelude::*;
+use yew_router::prelude::*;
+
+use crate::api;
+use crate::components::layout::AppLayout;
+use crate::pages::collections::{render_collections_grid, render_collections_list};
+use crate::router::Route;
+
+#[derive(Properties, PartialEq)]
+pub struct CollectionDetailProps {
+    pub id: String,
+}
+
+#[function_component(CollectionDetailPage)]
+pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let collection = use_state(|| None::<CollectionDto>);
+    let children = use_state(Vec::<CollectionDto>::new);
+    let items = use_state(Vec::<ItemDto>::new);
+    let breadcrumbs = use_state(Vec::<BreadcrumbItem>::new);
+    let loading = use_state(|| true);
+    let error = use_state(|| None::<String>);
+    let show_config = use_state(|| false);
+    let reload_trigger = use_state(|| 0u32);
+
+    // Inline DisplayConfiguration form state
+    let children_mode = use_state(|| "grid".to_string());
+    let children_label = use_state(String::new);
+    let items_mode = use_state(|| "grid".to_string());
+    let items_sort = use_state(String::new);
+    let items_dir = use_state(|| "ASC".to_string());
+    let items_label = use_state(String::new);
+
+    {
+        let id = props.id.clone();
+        let collection = collection.clone();
+        let children = children.clone();
+        let items = items.clone();
+        let breadcrumbs = breadcrumbs.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+        let children_mode = children_mode.clone();
+        let children_label = children_label.clone();
+        let items_mode = items_mode.clone();
+        let items_sort = items_sort.clone();
+        let items_dir = items_dir.clone();
+        let items_label = items_label.clone();
+
+        use_effect_with((id, *reload_trigger), move |(col_id, _)| {
+            let col_id = col_id.clone();
+            loading.set(true);
+            spawn_local(async move {
+                match api::fetch_collection(&col_id).await {
+                    Ok(col) => {
+                        let c_sort = col.children_display_configuration.sorting_property.clone();
+                        let c_dir = col.children_display_configuration.sorting_direction.clone();
+                        let i_sort = col.items_display_configuration.sorting_property.clone();
+                        let i_dir = col.items_display_configuration.sorting_direction.clone();
+
+                        children_mode.set(col.children_display_configuration.display_mode.clone());
+                        children_label.set(
+                            col.children_display_configuration
+                                .label
+                                .clone()
+                                .unwrap_or_default(),
+                        );
+                        items_mode.set(col.items_display_configuration.display_mode.clone());
+                        items_sort.set(i_sort.clone().unwrap_or_default());
+                        items_dir.set(i_dir.clone());
+                        items_label.set(
+                            col.items_display_configuration
+                                .label
+                                .clone()
+                                .unwrap_or_default(),
+                        );
+
+                        collection.set(Some(col));
+                        error.set(None);
+
+                        if let Ok(crumbs) = api::fetch_collection_breadcrumbs(&col_id).await {
+                            breadcrumbs.set(crumbs);
+                        }
+                        if let Ok(kids) =
+                            api::fetch_collection_children(&col_id, c_sort.as_deref(), Some(&c_dir))
+                                .await
+                        {
+                            children.set(kids);
+                        }
+                        if let Ok(item_list) =
+                            api::fetch_collection_items(&col_id, i_sort.as_deref(), Some(&i_dir))
+                                .await
+                        {
+                            items.set(item_list);
+                        }
+                    }
+                    Err(err) => {
+                        error.set(Some(err));
+                        collection.set(None);
+                    }
+                }
+                loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    let on_delete = {
+        let id = props.id.clone();
+        let navigator = navigator.clone();
+        let error = error.clone();
+        Callback::from(move |_| {
+            let id = id.clone();
+            let navigator = navigator.clone();
+            let error = error.clone();
+            spawn_local(async move {
+                match api::delete_collection(&id).await {
+                    Ok(()) => navigator.push(&Route::Collections),
+                    Err(err) => error.set(Some(err)),
+                }
+            });
+        })
+    };
+
+    let on_save_config = {
+        let id = props.id.clone();
+        let children_mode = children_mode.clone();
+        let children_label = children_label.clone();
+        let items_mode = items_mode.clone();
+        let items_sort = items_sort.clone();
+        let items_dir = items_dir.clone();
+        let items_label = items_label.clone();
+        let show_config = show_config.clone();
+        let reload_trigger = reload_trigger.clone();
+        let error = error.clone();
+
+        Callback::from(move |e: SubmitEvent| {
+            e.prevent_default();
+            let id = id.clone();
+            let req = CollectionUpdateRequest {
+                children_display_configuration: Some(DisplayConfigurationPatch {
+                    display_mode: Some((*children_mode).clone()),
+                    label: Some(if children_label.trim().is_empty() {
+                        None
+                    } else {
+                        Some(children_label.trim().to_string())
+                    }),
+                    ..Default::default()
+                }),
+                items_display_configuration: Some(DisplayConfigurationPatch {
+                    display_mode: Some((*items_mode).clone()),
+                    sorting_property: Some(if items_sort.is_empty() {
+                        None
+                    } else {
+                        Some((*items_sort).clone())
+                    }),
+                    sorting_direction: Some((*items_dir).clone()),
+                    label: Some(if items_label.trim().is_empty() {
+                        None
+                    } else {
+                        Some(items_label.trim().to_string())
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let show_config = show_config.clone();
+            let reload_trigger = reload_trigger.clone();
+            let error = error.clone();
+            spawn_local(async move {
+                match api::update_collection(&id, &req).await {
+                    Ok(_) => {
+                        show_config.set(false);
+                        reload_trigger.set(*reload_trigger + 1);
+                    }
+                    Err(err) => error.set(Some(err)),
+                }
+            });
+        })
+    };
+
+    let page_title = collection
+        .as_ref()
+        .map(|c| c.title.clone())
+        .unwrap_or_else(|| "Collection".to_string());
+
+    let col_id = props.id.clone();
+
+    html! {
+        <AppLayout title={page_title}>
+            <div data-testid="collection-detail">
+                <nav class="breadcrumbs" data-testid="collection-breadcrumbs">
+                    <Link<Route> to={Route::Collections}>{"Collections"}</Link<Route>>
+                    { for breadcrumbs.iter().map(|b| {
+                        let bid = b.id.clone();
+                        html! {
+                            <>
+                                <span>{"/"}</span>
+                                <Link<Route> to={Route::CollectionDetail { id: bid }}>
+                                    { &b.title }
+                                </Link<Route>>
+                            </>
+                        }
+                    }) }
+                </nav>
+
+                if let Some(ref err) = *error {
+                    <div class="alert-error">{ err }</div>
+                }
+
+                if *loading {
+                    <div class="empty-state">{"Loading collection..."}</div>
+                } else if let Some(ref col) = *collection {
+                    <>
+                        <div class="page-header">
+                            <div>
+                                <h2 data-testid="collection-title">{ &col.title }</h2>
+                                <span class={format!("badge badge-{}", col.final_visibility)}>
+                                    { &col.final_visibility }
+                                </span>
+                            </div>
+                            <div class="page-actions">
+                                <button
+                                    type="button"
+                                    class="btn btn-secondary"
+                                    data-testid="collection-display-config-btn"
+                                    onclick={{
+                                        let show_config = show_config.clone();
+                                        Callback::from(move |_| show_config.set(!*show_config))
+                                    }}
+                                >
+                                    {"Display Settings"}
+                                </button>
+                                <Link<Route>
+                                    to={Route::CollectionAdd}
+                                    classes="btn btn-secondary"
+                                >
+                                    <span data-testid="add-subcollection-btn">{"Add Subcollection"}</span>
+                                </Link<Route>>
+                                <Link<Route>
+                                    to={Route::ItemAdd { id: col_id.clone() }}
+                                    classes="btn btn-primary"
+                                >
+                                    <span data-testid="add-item-btn">{"Add Item"}</span>
+                                </Link<Route>>
+                                <Link<Route>
+                                    to={Route::CollectionEdit { id: col_id.clone() }}
+                                    classes="btn btn-secondary"
+                                >
+                                    <span data-testid="edit-collection-btn">{"Edit"}</span>
+                                </Link<Route>>
+                                <button
+                                    type="button"
+                                    class="btn btn-danger"
+                                    data-testid="delete-collection-btn"
+                                    onclick={on_delete}
+                                >
+                                    {"Delete"}
+                                </button>
+                            </div>
+                        </div>
+
+                        if *show_config {
+                            <form class="config-panel" onsubmit={on_save_config} data-testid="collection-display-config-form">
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label>{"Children Mode"}</label>
+                                        <select
+                                            value={(*children_mode).clone()}
+                                            onchange={{
+                                                let children_mode = children_mode.clone();
+                                                Callback::from(move |e: Event| {
+                                                    let sel: HtmlSelectElement = e.target_unchecked_into();
+                                                    children_mode.set(sel.value());
+                                                })
+                                            }}
+                                        >
+                                            <option value="grid" selected={*children_mode == "grid"}>{"Grid"}</option>
+                                            <option value="list" selected={*children_mode == "list"}>{"List"}</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label>{"Children Heading"}</label>
+                                        <input
+                                            type="text"
+                                            value={(*children_label).clone()}
+                                            oninput={{
+                                                let children_label = children_label.clone();
+                                                Callback::from(move |e: InputEvent| {
+                                                    let input: HtmlInputElement = e.target_unchecked_into();
+                                                    children_label.set(input.value());
+                                                })
+                                            }}
+                                        />
+                                    </div>
+                                    <div class="form-group">
+                                        <label>{"Items Mode"}</label>
+                                        <select
+                                            value={(*items_mode).clone()}
+                                            onchange={{
+                                                let items_mode = items_mode.clone();
+                                                Callback::from(move |e: Event| {
+                                                    let sel: HtmlSelectElement = e.target_unchecked_into();
+                                                    items_mode.set(sel.value());
+                                                })
+                                            }}
+                                        >
+                                            <option value="grid" selected={*items_mode == "grid"}>{"Grid"}</option>
+                                            <option value="list" selected={*items_mode == "list"}>{"List"}</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label>{"Items Heading"}</label>
+                                        <input
+                                            type="text"
+                                            value={(*items_label).clone()}
+                                            oninput={{
+                                                let items_label = items_label.clone();
+                                                Callback::from(move |e: InputEvent| {
+                                                    let input: HtmlInputElement = e.target_unchecked_into();
+                                                    items_label.set(input.value());
+                                                })
+                                            }}
+                                        />
+                                    </div>
+                                    <div class="form-group">
+                                        <label>{"Sort Items By"}</label>
+                                        <select
+                                            value={(*items_sort).clone()}
+                                            onchange={{
+                                                let items_sort = items_sort.clone();
+                                                Callback::from(move |e: Event| {
+                                                    let sel: HtmlSelectElement = e.target_unchecked_into();
+                                                    items_sort.set(sel.value());
+                                                })
+                                            }}
+                                        >
+                                            <option value="" selected={items_sort.is_empty()}>{"Name"}</option>
+                                            <option value={ReservedLabel::QUANTITY} selected={*items_sort == ReservedLabel::QUANTITY}>{"Quantity"}</option>
+                                            <option value="createdAt" selected={*items_sort == "createdAt"}>{"Created date"}</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label>{"Sort Direction"}</label>
+                                        <select
+                                            value={(*items_dir).clone()}
+                                            onchange={{
+                                                let items_dir = items_dir.clone();
+                                                Callback::from(move |e: Event| {
+                                                    let sel: HtmlSelectElement = e.target_unchecked_into();
+                                                    items_dir.set(sel.value());
+                                                })
+                                            }}
+                                        >
+                                            <option value="ASC" selected={*items_dir == "ASC"}>{"Ascending"}</option>
+                                            <option value="DESC" selected={*items_dir == "DESC"}>{"Descending"}</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <button type="submit" class="btn btn-primary btn-sm">{"Save Display Settings"}</button>
+                            </form>
+                        }
+
+                        if !children.is_empty() {
+                            <div class="section-header">
+                                <h3>
+                                    { col.children_display_configuration.label.as_deref().filter(|s| !s.is_empty()).unwrap_or("Subcollections") }
+                                </h3>
+                            </div>
+                            if col.children_display_configuration.display_mode == "list" {
+                                { render_collections_list(&children) }
+                            } else {
+                                { render_collections_grid(&children) }
+                            }
+                        }
+
+                        <div class="section-header">
+                            <h3>
+                                { col.items_display_configuration.label.as_deref().filter(|s| !s.is_empty()).unwrap_or("Items") }
+                            </h3>
+                        </div>
+                        if items.is_empty() {
+                            <div class="empty-state" data-testid="collection-items-empty">
+                                {"No items in this collection yet."}
+                            </div>
+                        } else if col.items_display_configuration.display_mode == "list" {
+                            { render_items_list(&items) }
+                        } else {
+                            { render_items_grid(&items) }
+                        }
+                    </>
+                }
+            </div>
+        </AppLayout>
+    }
+}
+
+fn render_items_grid(items: &[ItemDto]) -> Html {
+    html! {
+        <div class="entity-grid" data-testid="items-grid">
+            { for items.iter().map(|item| {
+                let id = item.id.clone();
+                let thumb = item.image_small_thumbnail.as_deref().or(item.image.as_deref());
+                let initial = item.name.chars().next().unwrap_or('?').to_uppercase().to_string();
+                let badge_class = format!("badge badge-{}", item.final_visibility);
+                html! {
+                    <Link<Route>
+                        to={Route::ItemDetail { id: id.clone() }}
+                        classes="entity-card"
+                    >
+                        <div class="entity-card-cover" style="background-color: #eef2f6;">
+                            if let Some(img) = thumb {
+                                <img src={format!("/{img}")} alt={item.name.clone()} />
+                            } else {
+                                <span>{ initial }</span>
+                            }
+                        </div>
+                        <div class="entity-card-body" data-testid={format!("item-card-{id}")}>
+                            <div class="entity-card-title">{ &item.name }</div>
+                            <div class="entity-card-meta">
+                                <span class={badge_class}>{ &item.final_visibility }</span>
+                                if item.quantity > 1 {
+                                    <span>{ format!("×{}", item.quantity) }</span>
+                                }
+                            </div>
+                        </div>
+                    </Link<Route>>
+                }
+            }) }
+        </div>
+    }
+}
+
+fn render_items_list(items: &[ItemDto]) -> Html {
+    html! {
+        <table class="entity-table" data-testid="items-list">
+            <thead>
+                <tr>
+                    <th>{"Name"}</th>
+                    <th>{"Quantity"}</th>
+                    <th>{"Visibility"}</th>
+                </tr>
+            </thead>
+            <tbody>
+                { for items.iter().map(|item| {
+                    let id = item.id.clone();
+                    let badge_class = format!("badge badge-{}", item.final_visibility);
+                    html! {
+                        <tr data-testid={format!("item-row-{id}")}>
+                            <td>
+                                <Link<Route> to={Route::ItemDetail { id }}>
+                                    { &item.name }
+                                </Link<Route>>
+                            </td>
+                            <td>{ item.quantity }</td>
+                            <td>
+                                <span class={badge_class}>{ &item.final_visibility }</span>
+                            </td>
+                        </tr>
+                    }
+                }) }
+            </tbody>
+        </table>
+    }
+}

@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 serde.workspace = true
+unicode-general-category = "1"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -10,6 +10,18 @@ pub enum Route {
     Login,
     #[at("/collections")]
     Collections,
+    #[at("/collections/add")]
+    CollectionAdd,
+    #[at("/collections/:id")]
+    CollectionDetail { id: String },
+    #[at("/collections/:id/edit")]
+    CollectionEdit { id: String },
+    #[at("/collections/:id/items/add")]
+    ItemAdd { id: String },
+    #[at("/items/:id")]
+    ItemDetail { id: String },
+    #[at("/items/:id/edit")]
+    ItemEdit { id: String },
     #[not_found]
     #[at("/404")]
     NotFound,
