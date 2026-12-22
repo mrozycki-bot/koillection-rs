@@ -139,6 +139,7 @@ async fn run_serve() -> anyhow::Result<()> {
     }
 
     tracing::info!(
+        listen_addr = %config.listen_addr,
         port = config.port,
         uploads_dir = %config.uploads_dir.display(),
         static_dir = %config.static_dir.display(),
@@ -206,7 +207,7 @@ async fn run_serve() -> anyhow::Result<()> {
 
     let app = routes::build_router(state);
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
+    let addr = SocketAddr::new(config.listen_addr, config.port);
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("Failed to bind to {addr}"))?;

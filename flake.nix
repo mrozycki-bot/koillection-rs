@@ -1,0 +1,188 @@
+{
+  description = "koillection-rs — Rust + Yew (WASM) drop-in replacement for Koillection";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    crane.url = "github:ipetkov/crane";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      crane,
+      rust-overlay,
+    }:
+    let
+      supportedSystems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "aarch64-darwin"
+      ];
+
+      forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
+
+      mkPkgs =
+        system:
+        import nixpkgs {
+          inherit system;
+          overlays = [ (import rust-overlay) ];
+        };
+
+      mkPackages =
+        system:
+        let
+          pkgs = mkPkgs system;
+          lib = pkgs.lib;
+
+          rustToolchain = pkgs.rust-bin.stable.latest.default.override {
+            extensions = [
+              "rustfmt"
+              "clippy"
+            ];
+            targets = [ "wasm32-unknown-unknown" ];
+          };
+
+          craneLib = (crane.mkLib pkgs).overrideToolchain (_: rustToolchain);
+
+          # Include Cargo files, SQL migrations, and Yew HTML/CSS/Trunk files
+          src = lib.cleanSourceWith {
+            src = ./.;
+            filter =
+              path: type:
+              let
+                relPath = lib.removePrefix (toString ./. + "/") (toString path);
+              in
+              (craneLib.filterCargoSources path type)
+              || (lib.hasPrefix "migrations" relPath)
+              || (lib.hasSuffix ".html" relPath)
+              || (lib.hasSuffix ".css" relPath)
+              || (lib.hasSuffix "Trunk.toml" relPath);
+          };
+
+          commonArgs = {
+            inherit src;
+            strictDeps = true;
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+              pkgs.libiconv
+            ];
+          };
+
+          # Backend (native) dependencies & binary
+          serverCargoArtifacts = craneLib.buildDepsOnly (
+            commonArgs
+            // {
+              pname = "koillection-server-deps";
+              cargoExtraArgs = "-p koillection-server";
+            }
+          );
+
+          koillection-server = craneLib.buildPackage (
+            commonArgs
+            // {
+              pname = "koillection-server";
+              cargoArtifacts = serverCargoArtifacts;
+              cargoExtraArgs = "-p koillection-server";
+              doCheck = true;
+            }
+          );
+
+          # Frontend (Yew WASM) dependencies & Trunk bundle
+          wasmArgs = commonArgs // {
+            pname = "koillection-web";
+            CARGO_BUILD_TARGET = "wasm32-unknown-unknown";
+            cargoExtraArgs = "-p koillection-web";
+            doCheck = false;
+          };
+
+          wasmCargoArtifacts = craneLib.buildDepsOnly (
+            wasmArgs
+            // {
+              pname = "koillection-web-deps";
+            }
+          );
+
+          koillection-web = craneLib.buildTrunkPackage (
+            wasmArgs
+            // {
+              cargoArtifacts = wasmCargoArtifacts;
+              trunkIndexPath = "crates/web/index.html";
+              wasm-bindgen-cli = pkgs.wasm-bindgen-cli;
+            }
+          );
+
+          # Combined drop-in package containing binary + static WASM dist/
+          koillection-rs = pkgs.stdenvNoCC.mkDerivation {
+            pname = "koillection-rs";
+            version = "0.1.0";
+            dontUnpack = true;
+            installPhase = ''
+              runHook preInstall
+              mkdir -p $out/bin $out/share/koillection-rs
+              ln -s ${koillection-server}/bin/koillection-server $out/bin/koillection-rs
+              ln -s ${koillection-server}/bin/koillection-server $out/bin/koillection-server
+              cp -r ${koillection-web} $out/share/koillection-rs/dist
+              runHook postInstall
+            '';
+            meta = with lib; {
+              description = "Rust + Yew drop-in replacement for Koillection";
+              license = licenses.mit;
+              mainProgram = "koillection-rs";
+              platforms = platforms.unix;
+            };
+          };
+        in
+        {
+          inherit
+            koillection-server
+            koillection-web
+            koillection-rs
+            ;
+          default = koillection-rs;
+        };
+    in
+    {
+      packages = forAllSystems mkPackages;
+
+      overlays.default = final: _prev: {
+        koillection-rs = self.packages.${final.stdenv.hostPlatform.system}.default;
+      };
+
+      nixosModules = {
+        koillection-rs = import ./nix/module.nix self;
+        default = self.nixosModules.koillection-rs;
+      };
+
+      devShells = forAllSystems (
+        system:
+        let
+          pkgs = mkPkgs system;
+          rustToolchain = pkgs.rust-bin.stable.latest.default.override {
+            extensions = [
+              "rustfmt"
+              "clippy"
+              "rust-src"
+            ];
+            targets = [ "wasm32-unknown-unknown" ];
+          };
+        in
+        {
+          default = pkgs.mkShell {
+            packages = [
+              rustToolchain
+              pkgs.trunk
+              pkgs.wasm-bindgen-cli
+              pkgs.just
+              pkgs.pkg-config
+              pkgs.postgresql
+            ];
+          };
+        }
+      );
+    };
+}

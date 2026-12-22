@@ -20,6 +20,7 @@ pub struct AppConfig {
     pub app_secret: String,
     pub cors_allow_origin: Option<String>,
     pub upload_max_filesize: usize,
+    pub listen_addr: std::net::IpAddr,
     pub port: u16,
     pub uploads_dir: PathBuf,
     pub static_dir: PathBuf,
@@ -51,6 +52,11 @@ impl AppConfig {
         let upload_max_filesize =
             parse_upload_max_filesize(env::var("UPLOAD_MAX_FILESIZE").ok().as_deref());
 
+        let listen_addr = env::var("LISTEN_ADDR")
+            .ok()
+            .and_then(|v| v.trim().parse::<std::net::IpAddr>().ok())
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+
         let port = parse_port(
             env::var("FRANKENPHP_SERVER_NAME").ok().as_deref(),
             env::var("PORT").ok().as_deref(),
@@ -78,6 +84,7 @@ impl AppConfig {
             app_secret,
             cors_allow_origin,
             upload_max_filesize,
+            listen_addr,
             port,
             uploads_dir,
             static_dir,

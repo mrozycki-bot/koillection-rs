@@ -9,6 +9,7 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 - `crates/web/` — Yew WASM SPA built with Trunk.
 - `migrations/` — Idempotent PostgreSQL schema baseline (`koi_*` tables + default configuration).
 - `docker/` — Production container entrypoint script with optional `PUID`/`PGID` support.
+- `nix/` — NixOS service module (`nix/module.nix`) exposed via `flake.nix`.
 - `e2e/` — Dual-target Playwright + API E2E test suite (`TARGET=legacy-php` or `TARGET=rust-yew`) and drop-in/migration verification scripts.
 
 ## Production Drop-In Deployment (Docker)
@@ -25,6 +26,7 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 | `JWT_PUBLIC_KEY` | `%kernel.project_dir%/config/jwt/public.pem` | Supports legacy `%kernel.project_dir%` placeholder. |
 | `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` | `localhost` / `5432` / `koillection` / `postgres` / `password` | Standard Koillection PostgreSQL connection vars (or `DATABASE_URL`). |
 | `DB_DRIVER` / `DB_VERSION` | *(ignored)* | Gracefully tolerated for drop-in `docker-compose.yml` compatibility. |
+| `LISTEN_ADDR` | `0.0.0.0` | IP address to bind the HTTP listener on (e.g. `127.0.0.1` behind a reverse proxy). |
 | `FRANKENPHP_SERVER_NAME` | `:80` | Parsed for `:PORT` (defaults to `:80`). **HTTP-only in Rust**: TLS/HTTPS termination is handled by an external reverse proxy (Caddy, Nginx, Traefik, etc.). |
 | `CORS_ALLOW_ORIGIN` | *(allow any)* | Regex pattern for allowed CORS origins (matches Legacy PHP). |
 | `UPLOAD_MAX_FILESIZE` | `100M` | Max HTTP upload body size (e.g. `20M`, `100M`, `1G`). |
@@ -66,6 +68,54 @@ docker run --rm --network <your-network> koillection-rs \
   migrate-from-mysql \
   "mysql://user:password@mysql-host:3306/koillection" \
   "postgresql://postgres:password@postgres-host:5432/koillection"
+```
+
+## NixOS Deployment (Flake + Module)
+
+Add `koillection-rs` to your NixOS flake inputs and import `inputs.koillection-rs.nixosModules.default`:
+
+```nix
+{
+  inputs.koillection-rs.url = "github:your-org/koillection-rs";
+
+  outputs = { nixpkgs, koillection-rs, ... }: {
+    nixosConfigurations.my-server = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux"; # or "aarch64-linux"
+      modules = [
+        koillection-rs.nixosModules.default
+        {
+          services.koillection-rs = {
+            enable = true;
+            listenAddress = "127.0.0.1";
+            port = 8091;
+
+            # Option A: single environment file (sops-nix / agenix)
+            environmentFile = "/run/secrets/koillection-rs.env";
+
+            # Option B: individual secret files (loaded via systemd LoadCredential)
+            # appSecretFile = "/run/secrets/koillection-app-secret";
+            # jwtPassphraseFile = "/run/secrets/koillection-jwt-passphrase";
+            # database.passwordFile = "/run/secrets/koillection-db-password";
+
+            # Local auto-provisioned PostgreSQL (or set database.host/port/name/user/passwordFile)
+            database.createLocally = true;
+
+            # Optional built-in nginx reverse proxy (80/443 with ACME + client_max_body_size)
+            nginx = {
+              enable = true;
+              hostName = "collections.example.com";
+              enableACME = true;
+              forceSSL = true;
+            };
+
+            # Optional: bundle Chromium in PATH for JS-rendered HTML scraping
+            enableChromium = false;
+          };
+        }
+      ];
+    };
+  };
+}
 ```
 
 ## Development & Verification Recipes (`just`)
