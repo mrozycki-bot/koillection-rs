@@ -1,6 +1,6 @@
 use koillection_shared::{
     collection_iri, extract_id_from_iri, template_iri, CollectionCreateRequest, CollectionDto,
-    CollectionUpdateRequest, DisplayConfigurationPatch, TemplateDto,
+    CollectionUpdateRequest, DisplayConfigurationPatch, ScrapeResultDto, TemplateDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement};
@@ -10,6 +10,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::datum_editor::{sync_entity_data, DatumEditor, DraftDatum};
 use crate::components::layout::AppLayout;
+use crate::components::scrape_panel::ScrapePanel;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -221,8 +222,45 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
         "Add Collection"
     };
 
+    let on_scraped = {
+        let title = title.clone();
+        let drafts = drafts.clone();
+        Callback::from(move |res: ScrapeResultDto| {
+            if let Some(scraped_name) = res.name.filter(|s| !s.trim().is_empty()) {
+                title.set(scraped_name);
+            }
+            if !res.data.is_empty() {
+                let mut next = (*drafts).clone();
+                for d in res.data {
+                    let val = if d.datum_type == "list" {
+                        d.value
+                            .as_deref()
+                            .and_then(|v| serde_json::from_str::<Vec<String>>(v).ok())
+                            .map(|arr| arr.join(", "))
+                            .unwrap_or_else(|| d.value.unwrap_or_default())
+                    } else {
+                        d.value.unwrap_or_default()
+                    };
+                    if let Some(existing) = next
+                        .iter_mut()
+                        .find(|row| row.label.eq_ignore_ascii_case(&d.label))
+                    {
+                        existing.value = val;
+                    } else {
+                        let mut draft = DraftDatum::new_empty(&d.datum_type);
+                        draft.label = d.label;
+                        draft.value = val;
+                        next.push(draft);
+                    }
+                }
+                drafts.set(next);
+            }
+        })
+    };
+
     html! {
         <AppLayout title={heading}>
+            <ScrapePanel scraper_type="collection" {on_scraped} />
             <div class="card">
                 <h2>{ heading }</h2>
                 if let Some(ref err) = *error {

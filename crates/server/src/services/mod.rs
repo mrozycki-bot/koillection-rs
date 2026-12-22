@@ -7,6 +7,8 @@ pub mod import_archive;
 pub mod import_service;
 pub mod item_name_guesser;
 pub mod logging;
+pub mod scraper_engine;
+pub mod ssrf;
 pub mod statistics;
 pub mod upload;
 pub mod visibility;

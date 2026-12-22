@@ -1,4 +1,6 @@
-use koillection_shared::{extract_id_from_iri, wishlist_iri, WishCreateRequest, WishUpdateRequest};
+use koillection_shared::{
+    extract_id_from_iri, wishlist_iri, ScrapeResultDto, WishCreateRequest, WishUpdateRequest,
+};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
@@ -6,6 +8,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::components::scrape_panel::ScrapePanel;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -189,8 +192,26 @@ pub fn wish_form_page(props: &WishFormProps) -> Html {
         }
     };
 
+    let on_scraped = {
+        let name = name.clone();
+        let price = price.clone();
+        let url = url.clone();
+        Callback::from(move |res: ScrapeResultDto| {
+            if let Some(scraped_name) = res.name.filter(|s| !s.trim().is_empty()) {
+                name.set(scraped_name);
+            }
+            if let Some(scraped_price) = res.price.filter(|s| !s.trim().is_empty()) {
+                price.set(scraped_price);
+            }
+            if let Some(scraped_url) = res.scraped_url.filter(|s| !s.trim().is_empty()) {
+                url.set(scraped_url);
+            }
+        })
+    };
+
     html! {
         <AppLayout title={page_title}>
+            <ScrapePanel scraper_type="wish" {on_scraped} />
             <div class="form-container">
                 <h2>{ page_title }</h2>
 

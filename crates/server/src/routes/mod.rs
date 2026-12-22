@@ -13,6 +13,7 @@ pub mod items;
 pub mod loans;
 pub mod logs;
 pub mod photos;
+pub mod scrapers;
 pub mod search;
 pub mod shared;
 pub mod statistics;
@@ -440,6 +441,20 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/imports", get(imports::list_imports))
         .route("/api/imports/{id}", get(imports::get_import))
+        // Scrapers endpoints
+        .route(
+            "/api/scrapers",
+            get(scrapers::list_scrapers).post(scrapers::create_scraper),
+        )
+        .route("/api/scrapers/import", post(scrapers::import_scraper))
+        .route(
+            "/api/scrapers/{id}",
+            get(scrapers::get_scraper)
+                .put(scrapers::update_scraper)
+                .delete(scrapers::delete_scraper),
+        )
+        .route("/api/scrapers/{id}/export", get(scrapers::export_scraper))
+        .route("/api/scrapers/{id}/scrape", post(scrapers::execute_scraper))
         // Public / Internal Shared endpoints
         .route("/api/shared/{username}", get(shared::get_shared_profile))
         .route(

@@ -12,6 +12,7 @@ use koillection_shared::{
     InventoryCreateRequest, InventoryDto, ItemAutocompleteItem, ItemCreateRequest, ItemDto,
     ItemUpdateRequest, LoanCreateRequest, LoanDto, LogDto, LoginRequest, PhotoCreateRequest,
     PhotoDto, PhotoUpdateRequest, PrintableListDto, RootDisplayConfigurationsResponse,
+    ScrapeRequest, ScrapeResultDto, ScraperCreateRequest, ScraperDto, ScraperUpdateRequest,
     SearchCreateRequest, SearchDto, SearchExecuteRequest, SearchExecuteResponse, SearchResultsDto,
     SearchUpdateRequest, SharedAlbumDetailDto, SharedCollectionDetailDto, SharedItemDetailDto,
     SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest,
@@ -1011,6 +1012,121 @@ pub async fn execute_import(
 
 pub async fn fetch_imports() -> Result<Vec<ImportJobDto>, String> {
     get_json("/api/imports").await
+}
+
+// --- Scrapers (Stage 10) ---
+
+pub async fn fetch_scrapers(scraper_type: Option<&str>) -> Result<Vec<ScraperDto>, String> {
+    let url = match scraper_type {
+        Some(t) if !t.is_empty() => format!("/api/scrapers?type={t}"),
+        _ => "/api/scrapers".to_string(),
+    };
+    get_json(&url).await
+}
+
+pub async fn fetch_scraper(id: &str) -> Result<ScraperDto, String> {
+    get_json(&format!("/api/scrapers/{id}")).await
+}
+
+pub async fn create_scraper(payload: &ScraperCreateRequest) -> Result<ScraperDto, String> {
+    post_json("/api/scrapers", payload).await
+}
+
+pub async fn update_scraper(
+    id: &str,
+    payload: &ScraperUpdateRequest,
+) -> Result<ScraperDto, String> {
+    put_json(&format!("/api/scrapers/{id}"), payload).await
+}
+
+pub async fn delete_scraper(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/scrapers/{id}")).await
+}
+
+pub async fn import_scraper_file(scraper_type: &str, file: &File) -> Result<ScraperDto, String> {
+    let form = FormData::new().map_err(|_| "Failed to create FormData".to_string())?;
+    form.append_with_str("type", scraper_type)
+        .map_err(|_| "Failed to append scraper type".to_string())?;
+    form.append_with_blob_and_filename("file", file, &file.name())
+        .map_err(|_| "Failed to append scraper file".to_string())?;
+
+    let mut builder = Request::post("/api/scrapers/import").header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .body(form)
+        .map_err(|err| format!("Failed to attach form body: {err}"))?
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<ScraperDto>()
+        .await
+        .map_err(|err| format!("Failed to decode imported scraper: {err}"))
+}
+
+pub async fn export_scraper_json(id: &str) -> Result<String, String> {
+    let mut builder =
+        Request::get(&format!("/api/scrapers/{id}/export")).header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.text()
+        .await
+        .map_err(|err| format!("Failed to read exported scraper: {err}"))
+}
+
+pub async fn scrape_url(
+    scraper_id: &str,
+    payload: &ScrapeRequest,
+) -> Result<ScrapeResultDto, String> {
+    post_json(&format!("/api/scrapers/{scraper_id}/scrape"), payload).await
+}
+
+pub async fn scrape_file(
+    scraper_id: &str,
+    file: &File,
+    scrap_name: bool,
+    scrap_image: bool,
+    scrap_price: bool,
+) -> Result<ScrapeResultDto, String> {
+    let form = FormData::new().map_err(|_| "Failed to create FormData".to_string())?;
+    form.append_with_blob_and_filename("file", file, &file.name())
+        .map_err(|_| "Failed to append file".to_string())?;
+    form.append_with_str("scrapName", if scrap_name { "true" } else { "false" })
+        .map_err(|_| "Failed to append scrapName".to_string())?;
+    form.append_with_str("scrapImage", if scrap_image { "true" } else { "false" })
+        .map_err(|_| "Failed to append scrapImage".to_string())?;
+    form.append_with_str("scrapPrice", if scrap_price { "true" } else { "false" })
+        .map_err(|_| "Failed to append scrapPrice".to_string())?;
+
+    let mut builder = Request::post(&format!("/api/scrapers/{scraper_id}/scrape"))
+        .header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .body(form)
+        .map_err(|err| format!("Failed to attach form body: {err}"))?
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<ScrapeResultDto>()
+        .await
+        .map_err(|err| format!("Failed to decode scrape result: {err}"))
 }
 
 async fn extract_error_message(resp: gloo_net::http::Response) -> String {

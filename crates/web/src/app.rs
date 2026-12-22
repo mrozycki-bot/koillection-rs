@@ -21,6 +21,7 @@ use crate::pages::item_form::ItemFormPage;
 use crate::pages::loans::{LoanFormPage, LoansPage};
 use crate::pages::login::LoginPage;
 use crate::pages::photo_form::PhotoFormPage;
+use crate::pages::scrapers::{ScraperFormPage, ScrapersPage};
 use crate::pages::search::{SearchPage, SharedSearchPage};
 use crate::pages::shared::{
     SharedAlbumDetailPage, SharedAlbumsPage, SharedCollectionDetailPage, SharedCollectionItemsPage,
@@ -117,6 +118,9 @@ fn switch(route: Route) -> Html {
         Route::Tools => html! { <ToolsPage /> },
         Route::PrintableList => html! { <PrintableListPage /> },
         Route::Imports => html! { <ImportsPage /> },
+        Route::Scrapers => html! { <ScrapersPage /> },
+        Route::ScraperAdd => html! { <ScraperFormPage /> },
+        Route::ScraperEdit { id } => html! { <ScraperFormPage id={Some(id)} /> },
         Route::SharedProfile { username } | Route::SharedCollections { username } => {
             html! { <SharedProfilePage {username} /> }
         }

@@ -431,33 +431,77 @@ export class YewSpaAdapter implements AppAdapter {
     await expect(this.page.getByTestId('imports-page')).toBeVisible();
   }
 
-  // --- Stage 10+ placeholders ---
+  // --- Stage 10: Custom Web & JSON Scraping Engine ---
 
-  async createItemScraper(_opts: {
+  async createItemScraper(opts: {
     name: string;
     contentType: 'html' | 'json';
     namePath: string;
   }): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/scrapers/add');
+    await expect(this.page.getByTestId('scraper-form')).toBeVisible();
+    await this.page.getByTestId('scraper-name-input').fill(opts.name);
+    await this.page.getByTestId('scraper-type-select').selectOption('item');
+    await this.page.getByTestId('scraper-content-type-select').selectOption(opts.contentType);
+    await this.page.getByTestId('scraper-name-path-input').fill(opts.namePath);
+    await this.page.getByTestId('scraper-submit').click();
+    await expect(this.page).toHaveURL(/\/scrapers$/);
+    await expect(this.page.getByTestId('scrapers-page')).toBeVisible();
+    await expect(this.page.getByTestId('scrapers-table')).toContainText(opts.name);
   }
 
   async scrapeItemFromFile(
-    _collectionId: string,
-    _scraperName: string,
-    _filename: string,
-    _mimeType: string,
-    _content: Buffer
+    collectionId: string,
+    scraperName: string,
+    filename: string,
+    mimeType: string,
+    content: Buffer
   ): Promise<string> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto(`/collections/${collectionId}/items/add`);
+    await expect(this.page.getByTestId('item-form')).toBeVisible();
+    await expect(this.page.getByTestId('scrape-toggle-btn')).toBeVisible();
+    await this.page.getByTestId('scrape-toggle-btn').click();
+    await expect(this.page.getByTestId('scrape-panel')).toBeVisible();
+
+    const select = this.page.getByTestId('scrape-scraper-select');
+    await select.selectOption({ label: scraperName });
+
+    await this.page.getByTestId('scrape-mode-file').click();
+    await this.page.getByTestId('scrape-file-input').setInputFiles({
+      name: filename,
+      mimeType,
+      buffer: content,
+    });
+
+    await this.page.getByTestId('scrape-submit-btn').click();
+    await expect(this.page.getByTestId('scrape-success')).toBeVisible();
+    await expect(this.page.getByTestId('item-name-input')).not.toHaveValue('');
+    return this.page.getByTestId('item-name-input').inputValue();
   }
 
   async attemptScrapeItemFromUrl(
-    _collectionId: string,
-    _scraperName: string,
-    _url: string
+    collectionId: string,
+    scraperName: string,
+    url: string
   ): Promise<string> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto(`/collections/${collectionId}/items/add`);
+    await expect(this.page.getByTestId('item-form')).toBeVisible();
+    await expect(this.page.getByTestId('scrape-toggle-btn')).toBeVisible();
+    await this.page.getByTestId('scrape-toggle-btn').click();
+    await expect(this.page.getByTestId('scrape-panel')).toBeVisible();
+
+    const select = this.page.getByTestId('scrape-scraper-select');
+    await select.selectOption({ label: scraperName });
+
+    await this.page.getByTestId('scrape-url-input').fill(url);
+    await this.page.getByTestId('scrape-submit-btn').click();
+
+    const errBanner = this.page.getByTestId('scrape-error');
+    await expect(errBanner).toBeVisible();
+    return (await errBanner.textContent()) ?? '';
   }
+
+  // --- Stage 11+ placeholders ---
 
   async updateSettings(_opts: {
     visibility?: 'public' | 'internal' | 'private';

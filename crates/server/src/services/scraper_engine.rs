@@ -1,0 +1,1143 @@
+use std::collections::HashSet;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::LazyLock;
+
+use base64::Engine as _;
+use ego_tree::NodeRef;
+use koillection_shared::{ScrapeResultDto, ScrapedDatumDto, ScraperHeaderDto};
+use regex::Regex;
+use scraper::{Html, Node};
+use sxd_document::dom::{Document, Element};
+use sxd_document::Package;
+use sxd_xpath::{Context, Factory, Value as XPathValue};
+use url::Url;
+
+use crate::services::ssrf::{ssrf_safe_get, FetchedResource};
+
+static TEMPLATE_PLACEHOLDER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"#(.*?)#").expect("valid template placeholder regex"));
+
+static SCRIPT_TAG_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*>.*?</script>").expect("valid script regex"));
+
+static TEMPLATE_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)<template\b[^>]*>.*?</template>").expect("valid template regex")
+});
+
+static NOSCRIPT_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)<noscript\b[^>]*>.*?</noscript>").expect("valid noscript regex")
+});
+
+static PRICE_STRIP_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[^0-9.,]").expect("valid price strip regex"));
+
+static PRICE_DECIMAL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.*)[.,](\d{1,2})$").expect("valid price decimal regex"));
+
+static WISH_PRICE_STRIP_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[^0-9.,-]+").expect("valid wish price strip regex"));
+
+/// Abstraction over HTTP fetching so unit tests can inject a deterministic mock transport.
+pub trait ScrapeTransport: Send + Sync {
+    fn fetch<'a>(
+        &'a self,
+        url: &'a str,
+        headers: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = Result<FetchedResource, String>> + Send + 'a>>;
+}
+
+/// Production HTTP transport using the SSRF-guarded `reqwest` client.
+#[derive(Debug, Default, Clone)]
+pub struct LiveScrapeTransport;
+
+impl LiveScrapeTransport {
+    /// Detects whether a local headless Chromium binary is available in `PATH`
+    /// (matching Legacy PHP `ScrapingBrowser::BINARY_NAMES`).
+    pub fn find_chromium_binary() -> Option<std::path::PathBuf> {
+        let names = ["chromium", "chromium-browser", "google-chrome", "chrome"];
+        let path_var = std::env::var_os("PATH")?;
+        for name in names {
+            for dir in std::env::split_paths(&path_var) {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    }
+}
+
+impl ScrapeTransport for LiveScrapeTransport {
+    fn fetch<'a>(
+        &'a self,
+        url: &'a str,
+        headers: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = Result<FetchedResource, String>> + Send + 'a>> {
+        Box::pin(async move { ssrf_safe_get(url, headers).await })
+    }
+}
+
+/// Definition of a scraper passed into the pure execution engine.
+#[derive(Debug, Clone)]
+pub struct ScraperDefinition {
+    pub scraper_type: String,
+    pub content_type: String,
+    pub name_path: Option<String>,
+    pub image_path: Option<String>,
+    pub price_path: Option<String>,
+    pub headers: Vec<ScraperHeaderDto>,
+    pub data_paths: Vec<ScraperPathSpec>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScraperPathSpec {
+    pub id: String,
+    pub name: String,
+    pub path_type: String,
+    pub path: String,
+    pub position: i32,
+}
+
+#[derive(Debug, Clone)]
+pub enum ScrapeSource {
+    Url(String),
+    File(Vec<u8>),
+}
+
+#[derive(Debug, Clone)]
+pub struct ScrapeExecutionOptions {
+    pub source: ScrapeSource,
+    pub scrap_name: bool,
+    pub scrap_image: bool,
+    pub scrap_price: bool,
+    pub data_path_ids: Option<HashSet<String>>,
+    pub download_image: bool,
+}
+
+/// Executes a scraper definition against either a remote URL (via `transport`) or uploaded file bytes.
+pub async fn execute_scrape<T: ScrapeTransport>(
+    def: &ScraperDefinition,
+    opts: &ScrapeExecutionOptions,
+    transport: &T,
+) -> Result<ScrapeResultDto, String> {
+    let (raw_content, scraped_url) = match &opts.source {
+        ScrapeSource::File(bytes) => {
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            (text, None)
+        }
+        ScrapeSource::Url(url) => {
+            let mut headers: Vec<(String, String)> = Vec::new();
+            if def.content_type == "json" {
+                headers.push(("Accept".to_string(), "application/json".to_string()));
+            }
+            for h in &def.headers {
+                if !h.header.trim().is_empty() {
+                    headers.push((h.header.clone(), h.value.clone()));
+                }
+            }
+            let fetched = transport.fetch(url, &headers).await?;
+            if fetched.status >= 400 {
+                let prefix = if def.content_type == "json" {
+                    "API error"
+                } else {
+                    "Scraping error"
+                };
+                return Err(format!("{prefix}: {}", fetched.status));
+            }
+            let text = String::from_utf8_lossy(&fetched.body).into_owned();
+            (text, Some(fetched.final_url))
+        }
+    };
+
+    let mut result = match def.content_type.as_str() {
+        "html" => scrape_html(def, opts, &raw_content, scraped_url.as_deref())?,
+        "json" => scrape_json(def, opts, &raw_content, scraped_url.as_deref())?,
+        other => return Err(format!("Unsupported scraper content type: {other}")),
+    };
+
+    result.scraped_url = scraped_url;
+
+    if opts.download_image {
+        if let Some(ref img_url) = result.image {
+            if let Ok(fetched) = transport.fetch(img_url, &[]).await {
+                if fetched.status < 400 && !fetched.body.is_empty() {
+                    let mime = fetched
+                        .content_type
+                        .as_deref()
+                        .and_then(|ct| ct.split(';').next())
+                        .map(str::trim)
+                        .filter(|ct| ct.starts_with("image/"))
+                        .unwrap_or("image/jpeg");
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&fetched.body);
+                    result.image_data_url = Some(format!("data:{mime};base64,{b64}"));
+                }
+            }
+        }
+    }
+
+    Ok(result)
+}
+
+fn scrape_html(
+    def: &ScraperDefinition,
+    opts: &ScrapeExecutionOptions,
+    raw_html: &str,
+    scraped_url: Option<&str>,
+) -> Result<ScrapeResultDto, String> {
+    let cleaned = strip_non_visible_html(raw_html);
+    let package = html_to_sxd_package(&cleaned);
+    let doc = package.as_document();
+
+    let name = if opts.scrap_name {
+        def.name_path
+            .as_deref()
+            .and_then(|tpl| extract_xpath_template(tpl, "text", &doc, scraped_url))
+    } else {
+        None
+    };
+
+    let image = if opts.scrap_image {
+        def.image_path
+            .as_deref()
+            .and_then(|tpl| extract_xpath_template(tpl, "text", &doc, scraped_url))
+            .and_then(|v| guess_host(Some(&v), scraped_url))
+    } else {
+        None
+    };
+
+    let price = if opts.scrap_price && def.scraper_type == "wish" {
+        def.price_path
+            .as_deref()
+            .and_then(|tpl| extract_xpath_template(tpl, "text", &doc, scraped_url))
+            .map(|p| WISH_PRICE_STRIP_RE.replace_all(&p, "").into_owned())
+            .filter(|p| !p.is_empty())
+    } else {
+        None
+    };
+
+    let mut data = Vec::new();
+    for path in &def.data_paths {
+        if let Some(ref allowed) = opts.data_path_ids {
+            if !allowed.contains(&path.id) {
+                continue;
+            }
+        }
+        let extracted = extract_xpath_template(&path.path, &path.path_type, &doc, scraped_url);
+        let (value, image_url) = if path.path_type == "image" {
+            (None, extracted)
+        } else {
+            (extracted, None)
+        };
+        data.push(ScrapedDatumDto {
+            label: path.name.clone(),
+            datum_type: path.path_type.clone(),
+            value,
+            image_url,
+            position: path.position,
+        });
+    }
+
+    Ok(ScrapeResultDto {
+        name,
+        image,
+        image_data_url: None,
+        price,
+        scraped_url: None,
+        data,
+    })
+}
+
+fn scrape_json(
+    def: &ScraperDefinition,
+    opts: &ScrapeExecutionOptions,
+    raw_json: &str,
+    scraped_url: Option<&str>,
+) -> Result<ScrapeResultDto, String> {
+    let json_val: serde_json::Value =
+        serde_json::from_str(raw_json).map_err(|err| format!("Invalid JSON response: {err}"))?;
+    let jmes_var = jmespath::Variable::try_from(json_val)
+        .map_err(|err| format!("Invalid JSON response: {err}"))?;
+
+    let name = if opts.scrap_name {
+        def.name_path
+            .as_deref()
+            .and_then(|tpl| extract_jmespath_template(tpl, "text", &jmes_var, scraped_url))
+    } else {
+        None
+    };
+
+    let image = if opts.scrap_image {
+        def.image_path
+            .as_deref()
+            .and_then(|tpl| extract_jmespath_template(tpl, "text", &jmes_var, scraped_url))
+            .and_then(|v| guess_host(Some(&v), scraped_url))
+    } else {
+        None
+    };
+
+    let price = if opts.scrap_price && def.scraper_type == "wish" {
+        def.price_path
+            .as_deref()
+            .and_then(|tpl| extract_jmespath_template(tpl, "text", &jmes_var, scraped_url))
+            .map(|p| WISH_PRICE_STRIP_RE.replace_all(&p, "").into_owned())
+            .filter(|p| !p.is_empty())
+    } else {
+        None
+    };
+
+    let mut data = Vec::new();
+    for path in &def.data_paths {
+        if let Some(ref allowed) = opts.data_path_ids {
+            if !allowed.contains(&path.id) {
+                continue;
+            }
+        }
+        let extracted =
+            extract_jmespath_template(&path.path, &path.path_type, &jmes_var, scraped_url);
+        let (value, image_url) = if path.path_type == "image" {
+            (None, extracted)
+        } else {
+            (extracted, None)
+        };
+        data.push(ScrapedDatumDto {
+            label: path.name.clone(),
+            datum_type: path.path_type.clone(),
+            value,
+            image_url,
+            position: path.position,
+        });
+    }
+
+    Ok(ScrapeResultDto {
+        name,
+        image,
+        image_data_url: None,
+        price,
+        scraped_url: None,
+        data,
+    })
+}
+
+/// Strips `<script>`, `<template>`, and `<noscript>` blocks before HTML parsing.
+pub fn strip_non_visible_html(html: &str) -> String {
+    let s1 = SCRIPT_TAG_RE.replace_all(html, "");
+    let s2 = TEMPLATE_TAG_RE.replace_all(&s1, "");
+    NOSCRIPT_TAG_RE.replace_all(&s2, "").into_owned()
+}
+
+/// Parses an HTML5 document with `scraper` (`html5ever`) and converts it into an
+/// `sxd_document::Package` suitable for full XPath 1.0 evaluation via `sxd-xpath`.
+pub fn html_to_sxd_package(html: &str) -> Package {
+    let parsed = Html::parse_document(html);
+    let package = Package::new();
+    let doc = package.as_document();
+
+    let root_node = parsed.tree.root();
+    let mut attached_root = false;
+    for child in root_node.children() {
+        if let Node::Element(el) = child.value() {
+            if is_skipped_tag(el.name()) {
+                continue;
+            }
+            let sxd_el = build_sxd_element(&doc, child);
+            doc.root().append_child(sxd_el);
+            attached_root = true;
+            break;
+        }
+    }
+
+    if !attached_root {
+        let fallback = doc.create_element("html");
+        doc.root().append_child(fallback);
+    }
+
+    package
+}
+
+fn is_skipped_tag(tag_name: &str) -> bool {
+    tag_name.eq_ignore_ascii_case("script")
+        || tag_name.eq_ignore_ascii_case("template")
+        || tag_name.eq_ignore_ascii_case("noscript")
+}
+
+fn sanitize_xml_name(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for (idx, ch) in raw.chars().enumerate() {
+        let valid = if idx == 0 {
+            ch.is_ascii_alphabetic() || ch == '_'
+        } else {
+            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')
+        };
+        if valid {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() {
+        "_".to_string()
+    } else {
+        out
+    }
+}
+
+fn build_sxd_element<'d>(doc: &Document<'d>, node: NodeRef<'_, Node>) -> Element<'d> {
+    let el_name = match node.value() {
+        Node::Element(el) => sanitize_xml_name(el.name()),
+        _ => "div".to_string(),
+    };
+    let sxd_el = doc.create_element(el_name.as_str());
+
+    if let Node::Element(el) = node.value() {
+        let mut seen_attrs = HashSet::new();
+        for (attr_name, attr_val) in el.attrs() {
+            // Skip XML namespace declarations so plain unprefixed XPath expressions like `//h1` always match.
+            if attr_name.eq_ignore_ascii_case("xmlns") || attr_name.starts_with("xmlns:") {
+                continue;
+            }
+            let safe_attr = sanitize_xml_name(attr_name);
+            if seen_attrs.insert(safe_attr.clone()) {
+                sxd_el.set_attribute_value(safe_attr.as_str(), attr_val);
+            }
+        }
+    }
+
+    for child in node.children() {
+        match child.value() {
+            Node::Element(el) => {
+                if !is_skipped_tag(el.name()) {
+                    let child_el = build_sxd_element(doc, child);
+                    sxd_el.append_child(child_el);
+                }
+            }
+            Node::Text(text) => {
+                let txt = doc.create_text(text.text.as_ref());
+                sxd_el.append_child(txt);
+            }
+            _ => {}
+        }
+    }
+
+    sxd_el
+}
+
+/// Evaluates an XPath `#...#` template string against an `sxd_document::Document`.
+pub fn extract_xpath_template(
+    template: &str,
+    datum_type: &str,
+    doc: &Document<'_>,
+    scraped_url: Option<&str>,
+) -> Option<String> {
+    if template.is_empty() {
+        return None;
+    }
+
+    let expressions: Vec<&str> = TEMPLATE_PLACEHOLDER_RE
+        .captures_iter(template)
+        .filter_map(|cap| cap.get(1).map(|m| m.as_str()))
+        .collect();
+
+    if expressions.is_empty() {
+        return format_values(&[template.to_string()], datum_type, scraped_url);
+    }
+
+    let factory = Factory::new();
+    let context = Context::new();
+    let mut values: Vec<String> = Vec::new();
+
+    for expr in expressions {
+        let placeholder = format!("#{expr}#");
+        let results = evaluate_single_xpath(&factory, &context, doc, expr);
+
+        for (idx, result) in results.into_iter().enumerate() {
+            if idx < values.len() {
+                values[idx] = values[idx].replace(&placeholder, &result);
+            } else {
+                values.push(template.replace(&placeholder, &result));
+            }
+        }
+
+        for val in &mut values {
+            *val = val.replace(&placeholder, "");
+        }
+    }
+
+    format_values(&values, datum_type, scraped_url)
+}
+
+fn evaluate_single_xpath(
+    factory: &Factory,
+    context: &Context<'_>,
+    doc: &Document<'_>,
+    expr: &str,
+) -> Vec<String> {
+    let Ok(Some(xpath)) = factory.build(expr.trim()) else {
+        return Vec::new();
+    };
+    let Ok(value) = xpath.evaluate(context, doc.root()) else {
+        return Vec::new();
+    };
+
+    match value {
+        XPathValue::Nodeset(ns) => ns
+            .document_order()
+            .into_iter()
+            .map(|n| n.string_value().trim().to_string())
+            .collect(),
+        XPathValue::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                Vec::new()
+            } else {
+                vec![trimmed.to_string()]
+            }
+        }
+        XPathValue::Number(n) => {
+            if n.is_nan() {
+                Vec::new()
+            } else if n.fract() == 0.0 {
+                vec![format!("{}", n as i64)]
+            } else {
+                vec![n.to_string()]
+            }
+        }
+        XPathValue::Boolean(b) => vec![if b { "true" } else { "false" }.to_string()],
+    }
+}
+
+/// Evaluates a JMESPath `#...#` template string against a parsed JSON value.
+pub fn extract_jmespath_template(
+    template: &str,
+    datum_type: &str,
+    json_var: &jmespath::Variable,
+    scraped_url: Option<&str>,
+) -> Option<String> {
+    if template.is_empty() {
+        return None;
+    }
+
+    let expressions: Vec<&str> = TEMPLATE_PLACEHOLDER_RE
+        .captures_iter(template)
+        .filter_map(|cap| cap.get(1).map(|m| m.as_str()))
+        .collect();
+
+    if expressions.is_empty() {
+        return format_values(&[template.to_string()], datum_type, scraped_url);
+    }
+
+    let mut values: Vec<String> = Vec::new();
+
+    for expr in expressions {
+        let placeholder = format!("#{expr}#");
+        let results = evaluate_single_jmespath(expr, json_var);
+
+        for (idx, result) in results.into_iter().enumerate() {
+            if idx < values.len() {
+                values[idx] = values[idx].replace(&placeholder, &result);
+            } else {
+                values.push(template.replace(&placeholder, &result));
+            }
+        }
+
+        for val in &mut values {
+            *val = val.replace(&placeholder, "");
+        }
+    }
+
+    format_values(&values, datum_type, scraped_url)
+}
+
+fn evaluate_single_jmespath(expr: &str, json_var: &jmespath::Variable) -> Vec<String> {
+    let Ok(compiled) = jmespath::compile(expr.trim()) else {
+        return Vec::new();
+    };
+    let Ok(found) = compiled.search(json_var) else {
+        return Vec::new();
+    };
+
+    match found.as_ref() {
+        jmespath::Variable::Null => Vec::new(),
+        jmespath::Variable::Array(items) => items
+            .iter()
+            .filter_map(|v| jmespath_var_to_string(v))
+            .collect(),
+        other => jmespath_var_to_string(other).into_iter().collect(),
+    }
+}
+
+fn jmespath_var_to_string(var: &jmespath::Variable) -> Option<String> {
+    match var {
+        jmespath::Variable::Null => None,
+        jmespath::Variable::String(s) => Some(s.clone()),
+        jmespath::Variable::Bool(b) => Some(if *b { "true" } else { "false" }.to_string()),
+        jmespath::Variable::Number(n) => Some(n.to_string()),
+        other => serde_json::to_string(other).ok(),
+    }
+}
+
+/// Resolves relative URLs against the scraped source URL (matching `ContentScraper::guessHost`).
+pub fn guess_host(raw_url: Option<&str>, scraped_url: Option<&str>) -> Option<String> {
+    let candidate = raw_url?.trim();
+    if candidate.is_empty() {
+        return None;
+    }
+
+    if let Ok(abs) = Url::parse(candidate) {
+        if abs.host_str().is_some() {
+            return Some(abs.to_string());
+        }
+    }
+
+    let base_str = scraped_url?.trim();
+    if base_str.is_empty() {
+        return None;
+    }
+
+    let base = Url::parse(base_str).ok()?;
+    base.join(candidate).ok().map(|u| u.to_string())
+}
+
+/// Post-processes extracted values according to the target `DatumType` (matching `ContentScraper::formatValues`).
+pub fn format_values(
+    values: &[String],
+    datum_type: &str,
+    scraped_url: Option<&str>,
+) -> Option<String> {
+    if values.is_empty() {
+        return None;
+    }
+
+    match datum_type {
+        "text" => {
+            let unique = dedup_preserve_order(values);
+            if unique.is_empty() {
+                None
+            } else {
+                Some(unique.join(", "))
+            }
+        }
+        "list" => {
+            let unique = dedup_preserve_order(values);
+            if unique.is_empty() {
+                None
+            } else {
+                serde_json::to_string(&unique).ok()
+            }
+        }
+        "textarea" => values.first().cloned(),
+        "country" => values.first().and_then(|v| match_country_code(v)),
+        "price" => values.first().and_then(|v| normalize_price(v)),
+        "image" | "link" => values
+            .first()
+            .and_then(|v| guess_host(Some(v.as_str()), scraped_url)),
+        _ => None,
+    }
+}
+
+fn dedup_preserve_order(values: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for v in values {
+        if seen.insert(v.clone()) {
+            out.push(v.clone());
+        }
+    }
+    out
+}
+
+/// Normalizes scraped price strings (e.g. `"$1,234.50"` -> `"1234.50"`, `"19,99 €"` -> `"19.99"`).
+pub fn normalize_price(raw: &str) -> Option<String> {
+    let stripped = PRICE_STRIP_RE.replace_all(raw, "");
+    if stripped.is_empty() {
+        return None;
+    }
+    let normalized = if let Some(caps) = PRICE_DECIMAL_RE.captures(&stripped) {
+        let int_part = caps[1].replace(['.', ','], "");
+        let dec_part = &caps[2];
+        format!("{int_part}.{dec_part}")
+    } else {
+        stripped.replace(['.', ','], "")
+    };
+
+    if normalized.parse::<f64>().is_ok() {
+        Some(normalized)
+    } else {
+        None
+    }
+}
+
+/// Matches an ISO 3166-1 alpha-2 code, alpha-3 code, or English country name (case-insensitive)
+/// and returns the canonical uppercase alpha-2 code.
+pub fn match_country_code(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.len() == 2 {
+        if let Some((a2, _, _)) = COUNTRIES.iter().find(|(a2, _, _)| *a2 == upper) {
+            return Some((*a2).to_string());
+        }
+    }
+    if upper.len() == 3 {
+        if let Some((a2, _, _)) = COUNTRIES.iter().find(|(_, a3, _)| *a3 == upper) {
+            return Some((*a2).to_string());
+        }
+    }
+
+    let lower = trimmed.to_lowercase();
+    if let Some((a2, _, _)) = COUNTRIES
+        .iter()
+        .find(|(_, _, name)| name.to_lowercase() == lower)
+    {
+        return Some((*a2).to_string());
+    }
+
+    // Common aliases used on websites
+    match lower.as_str() {
+        "usa" | "u.s.a." | "united states of america" | "us" => Some("US".to_string()),
+        "uk" | "great britain" | "england" => Some("GB".to_string()),
+        "south korea" | "korea, republic of" => Some("KR".to_string()),
+        "north korea" => Some("KP".to_string()),
+        "russia" | "russian federation" => Some("RU".to_string()),
+        "czech republic" => Some("CZ".to_string()),
+        "taiwan" => Some("TW".to_string()),
+        "vietnam" => Some("VN".to_string()),
+        _ => None,
+    }
+}
+
+/// ISO 3166-1 country table: `(alpha2, alpha3, english_name)`.
+const COUNTRIES: &[(&str, &str, &str)] = &[
+    ("AF", "AFG", "Afghanistan"),
+    ("AX", "ALA", "Åland Islands"),
+    ("AL", "ALB", "Albania"),
+    ("DZ", "DZA", "Algeria"),
+    ("AS", "ASM", "American Samoa"),
+    ("AD", "AND", "Andorra"),
+    ("AO", "AGO", "Angola"),
+    ("AI", "AIA", "Anguilla"),
+    ("AQ", "ATA", "Antarctica"),
+    ("AG", "ATG", "Antigua and Barbuda"),
+    ("AR", "ARG", "Argentina"),
+    ("AM", "ARM", "Armenia"),
+    ("AW", "ABW", "Aruba"),
+    ("AU", "AUS", "Australia"),
+    ("AT", "AUT", "Austria"),
+    ("AZ", "AZE", "Azerbaijan"),
+    ("BS", "BHS", "Bahamas"),
+    ("BH", "BHR", "Bahrain"),
+    ("BD", "BGD", "Bangladesh"),
+    ("BB", "BRB", "Barbados"),
+    ("BY", "BLR", "Belarus"),
+    ("BE", "BEL", "Belgium"),
+    ("BZ", "BLZ", "Belize"),
+    ("BJ", "BEN", "Benin"),
+    ("BM", "BMU", "Bermuda"),
+    ("BT", "BTN", "Bhutan"),
+    ("BO", "BOL", "Bolivia"),
+    ("BA", "BIH", "Bosnia and Herzegovina"),
+    ("BW", "BWA", "Botswana"),
+    ("BR", "BRA", "Brazil"),
+    ("BN", "BRN", "Brunei"),
+    ("BG", "BGR", "Bulgaria"),
+    ("BF", "BFA", "Burkina Faso"),
+    ("BI", "BDI", "Burundi"),
+    ("CV", "CPV", "Cape Verde"),
+    ("KH", "KHM", "Cambodia"),
+    ("CM", "CMR", "Cameroon"),
+    ("CA", "CAN", "Canada"),
+    ("CF", "CAF", "Central African Republic"),
+    ("TD", "TCD", "Chad"),
+    ("CL", "CHL", "Chile"),
+    ("CN", "CHN", "China"),
+    ("CO", "COL", "Colombia"),
+    ("KM", "COM", "Comoros"),
+    ("CG", "COG", "Congo"),
+    ("CD", "COD", "Democratic Republic of the Congo"),
+    ("CR", "CRI", "Costa Rica"),
+    ("CI", "CIV", "Côte d'Ivoire"),
+    ("HR", "HRV", "Croatia"),
+    ("CU", "CUB", "Cuba"),
+    ("CY", "CYP", "Cyprus"),
+    ("CZ", "CZE", "Czechia"),
+    ("DK", "DNK", "Denmark"),
+    ("DJ", "DJI", "Djibouti"),
+    ("DM", "DMA", "Dominica"),
+    ("DO", "DOM", "Dominican Republic"),
+    ("EC", "ECU", "Ecuador"),
+    ("EG", "EGY", "Egypt"),
+    ("SV", "SLV", "El Salvador"),
+    ("GQ", "GNQ", "Equatorial Guinea"),
+    ("ER", "ERI", "Eritrea"),
+    ("EE", "EST", "Estonia"),
+    ("SZ", "SWZ", "Eswatini"),
+    ("ET", "ETH", "Ethiopia"),
+    ("FJ", "FJI", "Fiji"),
+    ("FI", "FIN", "Finland"),
+    ("FR", "FRA", "France"),
+    ("GA", "GAB", "Gabon"),
+    ("GM", "GMB", "Gambia"),
+    ("GE", "GEO", "Georgia"),
+    ("DE", "DEU", "Germany"),
+    ("GH", "GHA", "Ghana"),
+    ("GR", "GRC", "Greece"),
+    ("GD", "GRD", "Grenada"),
+    ("GT", "GTM", "Guatemala"),
+    ("GN", "GIN", "Guinea"),
+    ("GW", "GNB", "Guinea-Bissau"),
+    ("GY", "GUY", "Guyana"),
+    ("HT", "HTI", "Haiti"),
+    ("HN", "HND", "Honduras"),
+    ("HK", "HKG", "Hong Kong"),
+    ("HU", "HUN", "Hungary"),
+    ("IS", "ISL", "Iceland"),
+    ("IN", "IND", "India"),
+    ("ID", "IDN", "Indonesia"),
+    ("IR", "IRN", "Iran"),
+    ("IQ", "IRQ", "Iraq"),
+    ("IE", "IRL", "Ireland"),
+    ("IL", "ISR", "Israel"),
+    ("IT", "ITA", "Italy"),
+    ("JM", "JAM", "Jamaica"),
+    ("JP", "JPN", "Japan"),
+    ("JO", "JOR", "Jordan"),
+    ("KZ", "KAZ", "Kazakhstan"),
+    ("KE", "KEN", "Kenya"),
+    ("KI", "KIR", "Kiribati"),
+    ("KP", "PRK", "North Korea"),
+    ("KR", "KOR", "South Korea"),
+    ("KW", "KWT", "Kuwait"),
+    ("KG", "KGZ", "Kyrgyzstan"),
+    ("LA", "LAO", "Laos"),
+    ("LV", "LVA", "Latvia"),
+    ("LB", "LBN", "Lebanon"),
+    ("LS", "LSO", "Lesotho"),
+    ("LR", "LBR", "Liberia"),
+    ("LY", "LBY", "Libya"),
+    ("LI", "LIE", "Liechtenstein"),
+    ("LT", "LTU", "Lithuania"),
+    ("LU", "LUX", "Luxembourg"),
+    ("MO", "MAC", "Macao"),
+    ("MG", "MDG", "Madagascar"),
+    ("MW", "MWI", "Malawi"),
+    ("MY", "MYS", "Malaysia"),
+    ("MV", "MDV", "Maldives"),
+    ("ML", "MLI", "Mali"),
+    ("MT", "MLT", "Malta"),
+    ("MH", "MHL", "Marshall Islands"),
+    ("MR", "MRT", "Mauritania"),
+    ("MU", "MUS", "Mauritius"),
+    ("MX", "MEX", "Mexico"),
+    ("FM", "FSM", "Micronesia"),
+    ("MD", "MDA", "Moldova"),
+    ("MC", "MCO", "Monaco"),
+    ("MN", "MNG", "Mongolia"),
+    ("ME", "MNE", "Montenegro"),
+    ("MA", "MAR", "Morocco"),
+    ("MZ", "MOZ", "Mozambique"),
+    ("MM", "MMR", "Myanmar"),
+    ("NA", "NAM", "Namibia"),
+    ("NR", "NRU", "Nauru"),
+    ("NP", "NPL", "Nepal"),
+    ("NL", "NLD", "Netherlands"),
+    ("NZ", "NZL", "New Zealand"),
+    ("NI", "NIC", "Nicaragua"),
+    ("NE", "NER", "Niger"),
+    ("NG", "NGA", "Nigeria"),
+    ("MK", "MKD", "North Macedonia"),
+    ("NO", "NOR", "Norway"),
+    ("OM", "OMN", "Oman"),
+    ("PK", "PAK", "Pakistan"),
+    ("PW", "PLW", "Palau"),
+    ("PS", "PSE", "Palestine"),
+    ("PA", "PAN", "Panama"),
+    ("PG", "PNG", "Papua New Guinea"),
+    ("PY", "PRY", "Paraguay"),
+    ("PE", "PER", "Peru"),
+    ("PH", "PHL", "Philippines"),
+    ("PL", "POL", "Poland"),
+    ("PT", "PRT", "Portugal"),
+    ("PR", "PRI", "Puerto Rico"),
+    ("QA", "QAT", "Qatar"),
+    ("RO", "ROU", "Romania"),
+    ("RU", "RUS", "Russia"),
+    ("RW", "RWA", "Rwanda"),
+    ("KN", "KNA", "Saint Kitts and Nevis"),
+    ("LC", "LCA", "Saint Lucia"),
+    ("VC", "VCT", "Saint Vincent and the Grenadines"),
+    ("WS", "WSM", "Samoa"),
+    ("SM", "SMR", "San Marino"),
+    ("ST", "STP", "Sao Tome and Principe"),
+    ("SA", "SAU", "Saudi Arabia"),
+    ("SN", "SEN", "Senegal"),
+    ("RS", "SRB", "Serbia"),
+    ("SC", "SYC", "Seychelles"),
+    ("SL", "SLE", "Sierra Leone"),
+    ("SG", "SGP", "Singapore"),
+    ("SK", "SVK", "Slovakia"),
+    ("SI", "SVN", "Slovenia"),
+    ("SB", "SLB", "Solomon Islands"),
+    ("SO", "SOM", "Somalia"),
+    ("ZA", "ZAF", "South Africa"),
+    ("SS", "SSD", "South Sudan"),
+    ("ES", "ESP", "Spain"),
+    ("LK", "LKA", "Sri Lanka"),
+    ("SD", "SDN", "Sudan"),
+    ("SR", "SUR", "Suriname"),
+    ("SE", "SWE", "Sweden"),
+    ("CH", "CHE", "Switzerland"),
+    ("SY", "SYR", "Syria"),
+    ("TW", "TWN", "Taiwan"),
+    ("TJ", "TJK", "Tajikistan"),
+    ("TZ", "TZA", "Tanzania"),
+    ("TH", "THA", "Thailand"),
+    ("TL", "TLS", "Timor-Leste"),
+    ("TG", "TGO", "Togo"),
+    ("TO", "TON", "Tonga"),
+    ("TT", "TTO", "Trinidad and Tobago"),
+    ("TN", "TUN", "Tunisia"),
+    ("TR", "TUR", "Turkey"),
+    ("TM", "TKM", "Turkmenistan"),
+    ("TV", "TUV", "Tuvalu"),
+    ("UG", "UGA", "Uganda"),
+    ("UA", "UKR", "Ukraine"),
+    ("AE", "ARE", "United Arab Emirates"),
+    ("GB", "GBR", "United Kingdom"),
+    ("US", "USA", "United States"),
+    ("UY", "URY", "Uruguay"),
+    ("UZ", "UZB", "Uzbekistan"),
+    ("VU", "VUT", "Vanuatu"),
+    ("VA", "VAT", "Vatican City"),
+    ("VE", "VEN", "Venezuela"),
+    ("VN", "VNM", "Vietnam"),
+    ("YE", "YEM", "Yemen"),
+    ("ZM", "ZMB", "Zambia"),
+    ("ZW", "ZWE", "Zimbabwe"),
+];
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    struct MockTransport {
+        responses: HashMap<String, FetchedResource>,
+    }
+
+    impl ScrapeTransport for MockTransport {
+        fn fetch<'a>(
+            &'a self,
+            url: &'a str,
+            _headers: &'a [(String, String)],
+        ) -> Pin<Box<dyn Future<Output = Result<FetchedResource, String>> + Send + 'a>> {
+            let res = self
+                .responses
+                .get(url)
+                .cloned()
+                .ok_or_else(|| format!("Mock URL not found: {url}"));
+            Box::pin(async move { res })
+        }
+    }
+
+    #[test]
+    fn html_xpath_strips_scripts_templates_and_extracts_attributes() {
+        let html = r#"
+            <!DOCTYPE html>
+            <html>
+                <head>
+                    <meta name="author" content="Frank Herbert">
+                    <script><h1>Injected Script Heading</h1></script>
+                    <template><h1>Injected Template Heading</h1></template>
+                    <noscript><h1>Injected Noscript Heading</h1></noscript>
+                </head>
+                <body>
+                    <h1>Dune</h1>
+                    <div class="rating">9</div>
+                    <img id="cover" src="/images/dune.jpg" />
+                    <ul class="genres">
+                        <li>Sci-Fi</li>
+                        <li>Classic</li>
+                        <li>Sci-Fi</li>
+                    </ul>
+                </body>
+            </html>
+        "#;
+
+        let cleaned = strip_non_visible_html(html);
+        let pkg = html_to_sxd_package(&cleaned);
+        let doc = pkg.as_document();
+
+        assert_eq!(
+            extract_xpath_template("#//h1#", "text", &doc, None).as_deref(),
+            Some("Dune")
+        );
+        assert_eq!(
+            extract_xpath_template("#//meta[@name='author']/@content#", "text", &doc, None)
+                .as_deref(),
+            Some("Frank Herbert")
+        );
+        assert_eq!(
+            extract_xpath_template(
+                "Title: #//h1# by #//meta[@name='author']/@content#",
+                "text",
+                &doc,
+                None
+            )
+            .as_deref(),
+            Some("Title: Dune by Frank Herbert")
+        );
+        assert_eq!(
+            extract_xpath_template("#//div[@class='rating']#", "text", &doc, None).as_deref(),
+            Some("9")
+        );
+        assert_eq!(
+            extract_xpath_template("#//ul[@class='genres']/li#", "list", &doc, None).as_deref(),
+            Some(r#"["Sci-Fi","Classic"]"#)
+        );
+        assert_eq!(
+            extract_xpath_template(
+                "#//img[@id='cover']/@src#",
+                "image",
+                &doc,
+                Some("https://books.example.com/item/123")
+            )
+            .as_deref(),
+            Some("https://books.example.com/images/dune.jpg")
+        );
+    }
+
+    #[test]
+    fn jmespath_extracts_nested_fields_and_arrays() {
+        let json: serde_json::Value = serde_json::json!({
+            "book": {
+                "title": "Neuromancer",
+                "author": "William Gibson",
+                "tags": ["Cyberpunk", "Sci-Fi"],
+                "price": "19,99 €",
+                "country": "USA"
+            }
+        });
+        let var = jmespath::Variable::try_from(json).unwrap();
+
+        assert_eq!(
+            extract_jmespath_template("#book.title#", "text", &var, None).as_deref(),
+            Some("Neuromancer")
+        );
+        assert_eq!(
+            extract_jmespath_template("#book.title# - #book.author#", "text", &var, None)
+                .as_deref(),
+            Some("Neuromancer - William Gibson")
+        );
+        assert_eq!(
+            extract_jmespath_template("#book.tags#", "list", &var, None).as_deref(),
+            Some(r#"["Cyberpunk","Sci-Fi"]"#)
+        );
+        assert_eq!(
+            extract_jmespath_template("#book.price#", "price", &var, None).as_deref(),
+            Some("19.99")
+        );
+        assert_eq!(
+            extract_jmespath_template("#book.country#", "country", &var, None).as_deref(),
+            Some("US")
+        );
+    }
+
+    #[test]
+    fn country_matching_supports_alpha2_alpha3_and_names() {
+        assert_eq!(match_country_code("fr").as_deref(), Some("FR"));
+        assert_eq!(match_country_code("JPN").as_deref(), Some("JP"));
+        assert_eq!(match_country_code("Germany").as_deref(), Some("DE"));
+        assert_eq!(match_country_code("united kingdom").as_deref(), Some("GB"));
+        assert_eq!(match_country_code("Unknownland"), None);
+    }
+
+    #[test]
+    fn price_normalization_handles_european_and_us_formats() {
+        assert_eq!(normalize_price("$1,234.50").as_deref(), Some("1234.50"));
+        assert_eq!(normalize_price("19,99 €").as_deref(), Some("19.99"));
+        assert_eq!(normalize_price("42").as_deref(), Some("42"));
+        assert_eq!(normalize_price("free"), None);
+    }
+
+    #[tokio::test]
+    async fn injectable_transport_scrapes_live_html_country_and_image() {
+        let mut responses = HashMap::new();
+        responses.insert(
+            "https://example.org/books/42".to_string(),
+            FetchedResource {
+                final_url: "https://example.org/books/42".to_string(),
+                status: 200,
+                content_type: Some("text/html; charset=utf-8".to_string()),
+                body: br#"<html><body><h1>Le Petit Prince</h1><img class="cover" src="/covers/42.png"/><span class="origin">France</span><a class="ref" href="/info/42">More</a></body></html>"#.to_vec(),
+            },
+        );
+        responses.insert(
+            "https://example.org/covers/42.png".to_string(),
+            FetchedResource {
+                final_url: "https://example.org/covers/42.png".to_string(),
+                status: 200,
+                content_type: Some("image/png".to_string()),
+                body: vec![137, 80, 78, 71],
+            },
+        );
+        let transport = MockTransport { responses };
+
+        let def = ScraperDefinition {
+            scraper_type: "item".to_string(),
+            content_type: "html".to_string(),
+            name_path: Some("#//h1#".to_string()),
+            image_path: Some("#//img[@class='cover']/@src#".to_string()),
+            price_path: None,
+            headers: vec![],
+            data_paths: vec![
+                ScraperPathSpec {
+                    id: "p1".to_string(),
+                    name: "Country".to_string(),
+                    path_type: "country".to_string(),
+                    path: "#//span[@class='origin']#".to_string(),
+                    position: 0,
+                },
+                ScraperPathSpec {
+                    id: "p2".to_string(),
+                    name: "Reference".to_string(),
+                    path_type: "link".to_string(),
+                    path: "#//a[@class='ref']/@href#".to_string(),
+                    position: 1,
+                },
+            ],
+        };
+
+        let opts = ScrapeExecutionOptions {
+            source: ScrapeSource::Url("https://example.org/books/42".to_string()),
+            scrap_name: true,
+            scrap_image: true,
+            scrap_price: false,
+            data_path_ids: None,
+            download_image: true,
+        };
+
+        let result = execute_scrape(&def, &opts, &transport).await.unwrap();
+        assert_eq!(result.name.as_deref(), Some("Le Petit Prince"));
+        assert_eq!(
+            result.image.as_deref(),
+            Some("https://example.org/covers/42.png")
+        );
+        assert!(result
+            .image_data_url
+            .as_deref()
+            .is_some_and(|s| s.starts_with("data:image/png;base64,")));
+        assert_eq!(result.data.len(), 2);
+        assert_eq!(result.data[0].label, "Country");
+        assert_eq!(result.data[0].value.as_deref(), Some("FR"));
+        assert_eq!(result.data[1].label, "Reference");
+        assert_eq!(
+            result.data[1].value.as_deref(),
+            Some("https://example.org/info/42")
+        );
+    }
+}

@@ -108,6 +108,12 @@ pub enum Route {
     PrintableList,
     #[at("/imports")]
     Imports,
+    #[at("/scrapers")]
+    Scrapers,
+    #[at("/scrapers/add")]
+    ScraperAdd,
+    #[at("/scrapers/:id/edit")]
+    ScraperEdit { id: String },
     #[at("/user/:username")]
     SharedProfile { username: String },
     #[at("/user/:username/collections")]

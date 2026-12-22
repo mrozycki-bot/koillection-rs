@@ -293,6 +293,15 @@ impl DatumType {
     pub const AVAILABLE_FOR_SEARCH: [&'static str; 5] =
         ["text", "list", "choice-list", "textarea", "markdown"];
 
+    /// Datum types available for collection/wish scraping (`DatumTypeEnum::AVAILABLE_FOR_SCRAPING`).
+    pub const AVAILABLE_FOR_SCRAPING: [&'static str; 5] =
+        ["text", "textarea", "list", "link", "country"];
+
+    /// Datum types available for item scraping (`DatumTypeEnum::AVAILABLE_FOR_ITEM_SCRAPING`).
+    pub const AVAILABLE_FOR_ITEM_SCRAPING: [&'static str; 7] = [
+        "text", "textarea", "list", "country", "link", "image", "price",
+    ];
+
     /// Returns `true` for media/upload types whose `value` must be null (`image`, `sign`, `file`, `video`).
     pub fn is_media(self) -> bool {
         matches!(self, Self::Image | Self::Sign | Self::File | Self::Video)
@@ -556,6 +565,92 @@ impl FromStr for DatumType {
             "blank-line" => Ok(Self::BlankLine),
             "section" => Ok(Self::Section),
             other => Err(format!("Invalid datum type: {other}")),
+        }
+    }
+}
+
+/// Entity target type for a scraper (`App\Enum\ScraperTypeEnum`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScraperType {
+    #[default]
+    Item,
+    Collection,
+    Wish,
+}
+
+impl ScraperType {
+    pub const ALL: [&'static str; 3] = ["item", "collection", "wish"];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Item => "item",
+            Self::Collection => "collection",
+            Self::Wish => "wish",
+        }
+    }
+
+    pub fn allowed_datum_types(self) -> &'static [&'static str] {
+        match self {
+            Self::Item => &DatumType::AVAILABLE_FOR_ITEM_SCRAPING,
+            Self::Collection | Self::Wish => &DatumType::AVAILABLE_FOR_SCRAPING,
+        }
+    }
+}
+
+impl fmt::Display for ScraperType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ScraperType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "item" => Ok(Self::Item),
+            "collection" => Ok(Self::Collection),
+            "wish" => Ok(Self::Wish),
+            other => Err(format!("Invalid scraper type: {other}")),
+        }
+    }
+}
+
+/// Source format for a scraper (`App\Enum\ScraperContentTypeEnum`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScraperContentType {
+    #[default]
+    Html,
+    Json,
+}
+
+impl ScraperContentType {
+    pub const ALL: [&'static str; 2] = ["html", "json"];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Html => "html",
+            Self::Json => "json",
+        }
+    }
+}
+
+impl fmt::Display for ScraperContentType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ScraperContentType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "html" => Ok(Self::Html),
+            "json" => Ok(Self::Json),
+            other => Err(format!("Invalid scraper content type: {other}")),
         }
     }
 }

@@ -118,6 +118,10 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                 | Route::CollectionImportPreview { .. }
         )
     );
+    let is_scrapers = matches!(
+        current_route,
+        Some(Route::Scrapers | Route::ScraperAdd | Route::ScraperEdit { .. })
+    );
 
     let search_term = use_state(String::new);
     let autocomplete = use_state(|| Option::<AutocompleteResultDto>::None);
@@ -264,6 +268,11 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                     <li>
                         <Link<Route> to={Route::Imports} classes={if is_imports { "active" } else { "" }}>
                             <span data-testid="nav-imports">{"Imports"}</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::Scrapers} classes={if is_scrapers { "active" } else { "" }}>
+                            <span data-testid="nav-scrapers">{"Scrapers"}</span>
                         </Link<Route>>
                     </li>
                 </ul>
