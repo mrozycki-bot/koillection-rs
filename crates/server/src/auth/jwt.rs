@@ -15,7 +15,8 @@ const DEFAULT_TTL_SECONDS: i64 = 86_400; // 24 hours
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JwtClaims {
-    pub sub: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
     pub username: String,
     pub roles: Vec<String>,
     pub iat: i64,
@@ -120,7 +121,7 @@ impl JwtManager {
     pub fn sign(&self, user_id: &str, username: &str, roles: Vec<String>) -> Result<String> {
         let now = Utc::now().timestamp();
         let claims = JwtClaims {
-            sub: user_id.to_string(),
+            sub: Some(user_id.to_string()),
             username: username.to_string(),
             roles,
             iat: now,
@@ -188,12 +189,85 @@ mod tests {
         assert_eq!(token.split('.').count(), 3);
 
         let claims = manager2.verify(&token).expect("verify jwt");
-        assert_eq!(claims.sub, "01950000-0000-7000-8000-000000000001");
+        assert_eq!(
+            claims.sub.as_deref(),
+            Some("01950000-0000-7000-8000-000000000001")
+        );
         assert_eq!(claims.username, "alice");
         assert!(claims.roles.contains(&"ROLE_ADMIN".to_string()));
 
         // 5. Tampered token must fail
         let tampered = format!("{token}x");
         assert!(manager2.verify(&tampered).is_err());
+    }
+
+    #[test]
+    fn decrypts_openssl_legacy_php_3des_pkcs8_private_key() {
+        let mut rng = OsRng;
+        let key = RsaPrivateKey::new(&mut rng, 2048).expect("generate rsa key");
+        let pkcs8_der = key.to_pkcs8_der().expect("to pkcs8 der");
+        let pki = pkcs8::PrivateKeyInfo::try_from(pkcs8_der.as_bytes()).expect("parse pki");
+
+        // Encrypt using PBES2 + PBKDF2-HMAC-SHA1 + DES-EDE3-CBC (OID 1.2.840.113549.3.7),
+        // matching OpenSSL / Legacy PHP lexik/jwt-authentication-bundle key generation.
+        let salt = [0x11u8; 8];
+        let iv = [0x22u8; 8];
+        let pbe_params = pkcs5::pbes2::Parameters {
+            kdf: pkcs5::pbes2::Kdf::Pbkdf2(pkcs5::pbes2::Pbkdf2Params {
+                salt: &salt,
+                iteration_count: 2048,
+                key_length: None,
+                prf: pkcs5::pbes2::Pbkdf2Prf::HmacWithSha1,
+            }),
+            encryption: pkcs5::pbes2::EncryptionScheme::DesEde3Cbc { iv: &iv },
+        };
+        let encrypted_doc = pki
+            .encrypt_with_params(pbe_params, "legacy-php-passphrase")
+            .expect("encrypt with 3des");
+        let encrypted_pem = encrypted_doc
+            .to_pem("ENCRYPTED PRIVATE KEY", LineEnding::LF)
+            .expect("encode pem");
+
+        let dir = TempDir::new().expect("tempdir");
+        let priv_path = dir.path().join("private.pem");
+        let pub_path = dir.path().join("public.pem");
+        fs::write(&priv_path, encrypted_pem.as_bytes()).expect("write 3des private.pem");
+
+        let manager = JwtManager::load_or_generate(&priv_path, &pub_path, "legacy-php-passphrase")
+            .expect("load 3des-encrypted legacy PHP private key");
+        let token = manager
+            .sign("user-1", "dropin_admin", vec!["ROLE_ADMIN".to_string()])
+            .expect("sign");
+        let claims = manager.verify(&token).expect("verify");
+        assert_eq!(claims.username, "dropin_admin");
+    }
+
+    #[test]
+    fn verifies_legacy_php_jwt_without_sub_claim() {
+        let mut rng = OsRng;
+        let key = RsaPrivateKey::new(&mut rng, 2048).expect("generate rsa key");
+        let manager = JwtManager::from_private_key(&key).expect("jwt manager");
+
+        // Legacy PHP lexik/jwt-authentication-bundle emits { iat, exp, roles, username } without `sub`
+        let now = Utc::now().timestamp();
+        let legacy_payload = serde_json::json!({
+            "iat": now,
+            "exp": now + 3600,
+            "roles": ["ROLE_ADMIN", "ROLE_USER"],
+            "username": "dropin_admin"
+        });
+        let token = jsonwebtoken::encode(
+            &Header::new(Algorithm::RS256),
+            &legacy_payload,
+            &manager.encoding_key,
+        )
+        .expect("sign legacy php jwt");
+
+        let claims = manager
+            .verify(&token)
+            .expect("verify legacy php jwt without sub");
+        assert_eq!(claims.sub, None);
+        assert_eq!(claims.username, "dropin_admin");
+        assert!(claims.roles.contains(&"ROLE_ADMIN".to_string()));
     }
 }

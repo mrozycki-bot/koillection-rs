@@ -2,10 +2,57 @@ use axum::extract::FromRequestParts;
 use chrono::Utc;
 use http::header::{AUTHORIZATION, COOKIE};
 use http::request::Parts;
+use sqlx::PgPool;
 
 use crate::api::error::ApiError;
+use crate::auth::jwt::JwtClaims;
 use crate::models::user::UserRow;
 use crate::state::AppState;
+
+const USER_SELECT_COLS: &str = "id, username, email, password, avatar, enabled, roles, currency, \
+    locale, timezone, date_format, first_day_of_week, disk_space_allowed, visibility, \
+    last_date_of_activity, theme, wishlists_feature_enabled, tags_feature_enabled, \
+    signs_feature_enabled, albums_feature_enabled, loans_feature_enabled, \
+    templates_feature_enabled, history_feature_enabled, statistics_feature_enabled, \
+    scraping_feature_enabled, import_feature_enabled, search_in_data_by_default_enabled, \
+    display_items_name_in_grid_view, search_results_display_mode, created_at, updated_at";
+
+async fn load_user_from_claims(
+    pool: &PgPool,
+    claims: &JwtClaims,
+    require_enabled: bool,
+) -> Result<Option<UserRow>, ApiError> {
+    let enabled_clause = if require_enabled {
+        " AND enabled = TRUE"
+    } else {
+        ""
+    };
+
+    let sub = claims
+        .sub
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let (query, lookup_val) = if let Some(user_id) = sub {
+        (
+            format!("SELECT {USER_SELECT_COLS} FROM koi_user WHERE id = $1{enabled_clause}"),
+            user_id,
+        )
+    } else {
+        // Legacy PHP lexik/jwt-authentication-bundle tokens omit `sub` and identify users by `username`
+        (
+            format!("SELECT {USER_SELECT_COLS} FROM koi_user WHERE username = $1{enabled_clause}"),
+            claims.username.trim(),
+        )
+    };
+
+    sqlx::query_as::<_, UserRow>(&query)
+        .bind(lookup_val)
+        .fetch_optional(pool)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))
+}
 
 /// Authenticated user extracted from `Authorization: Bearer <jwt>`.
 /// Also updates `koi_user.last_date_of_activity` on authenticated requests (matching `ActivityListener`).
@@ -29,22 +76,9 @@ impl FromRequestParts<AppState> for AuthUser {
             .verify(token)
             .map_err(|_| ApiError::unauthorized("Invalid JWT Token"))?;
 
-        let user = sqlx::query_as::<_, UserRow>(
-            "SELECT id, username, email, password, avatar, enabled, roles, currency, locale, \
-             timezone, date_format, first_day_of_week, disk_space_allowed, visibility, \
-             last_date_of_activity, theme, wishlists_feature_enabled, tags_feature_enabled, \
-             signs_feature_enabled, albums_feature_enabled, loans_feature_enabled, \
-             templates_feature_enabled, history_feature_enabled, statistics_feature_enabled, \
-             scraping_feature_enabled, import_feature_enabled, \
-             search_in_data_by_default_enabled, display_items_name_in_grid_view, \
-             search_results_display_mode, created_at, updated_at \
-             FROM koi_user WHERE id = $1",
-        )
-        .bind(&claims.sub)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
-        .ok_or_else(|| ApiError::unauthorized("User not found"))?;
+        let user = load_user_from_claims(&state.pool, &claims, false)
+            .await?
+            .ok_or_else(|| ApiError::unauthorized("User not found"))?;
 
         // Update last_date_of_activity once per UTC day (ActivityListener parity)
         let today = Utc::now().date_naive();
@@ -105,21 +139,7 @@ impl FromRequestParts<AppState> for OptionalAuthUser {
             return Ok(Self(None));
         };
 
-        let user = sqlx::query_as::<_, UserRow>(
-            "SELECT id, username, email, password, avatar, enabled, roles, currency, locale, \
-             timezone, date_format, first_day_of_week, disk_space_allowed, visibility, \
-             last_date_of_activity, theme, wishlists_feature_enabled, tags_feature_enabled, \
-             signs_feature_enabled, albums_feature_enabled, loans_feature_enabled, \
-             templates_feature_enabled, history_feature_enabled, statistics_feature_enabled, \
-             scraping_feature_enabled, import_feature_enabled, \
-             search_in_data_by_default_enabled, display_items_name_in_grid_view, \
-             search_results_display_mode, created_at, updated_at \
-             FROM koi_user WHERE id = $1 AND enabled = TRUE",
-        )
-        .bind(&claims.sub)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+        let user = load_user_from_claims(&state.pool, &claims, true).await?;
 
         Ok(Self(user))
     }

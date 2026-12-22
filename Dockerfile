@@ -43,24 +43,38 @@ RUN find crates -name "*.rs" -exec touch {} + && \
 
 FROM debian:trixie-slim AS runtime
 
+ARG INSTALL_CHROMIUM=false
+
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates curl && \
-    rm -rf /var/lib/apt/lists/*
+    if [ "$INSTALL_CHROMIUM" = "true" ]; then \
+        apt-get install -y --no-install-recommends chromium; \
+    fi && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd --gid 1001 koillection && \
+    useradd --no-create-home --shell /usr/sbin/nologin --uid 1001 --gid 1001 koillection
 
 WORKDIR /app
 
 COPY --from=builder /src/target/release/koillection-server /app/koillection-server
 COPY --from=builder /src/crates/web/dist /app/dist
+COPY docker/entrypoint.sh /app/entrypoint.sh
 
-RUN mkdir -p /app/config/jwt /uploads
+RUN chmod +x /app/entrypoint.sh && \
+    ln -s /app/koillection-server /usr/local/bin/koillection-rs && \
+    mkdir -p /app/config/jwt /uploads && \
+    chown -R koillection:koillection /app/config /uploads
 
 ENV STATIC_DIR=/app/dist
 ENV UPLOADS_DIR=/uploads
 ENV FRANKENPHP_SERVER_NAME=:80
 
+VOLUME /uploads
+
 EXPOSE 80
 
 HEALTHCHECK --interval=10s --timeout=5s --retries=5 \
-    CMD curl -sf http://localhost:80/ > /dev/null || exit 1
+    CMD case "$FRANKENPHP_SERVER_NAME" in :[0-9]*) PORT="${FRANKENPHP_SERVER_NAME#:}" ;; *) PORT=80 ;; esac ; curl -sf "http://localhost:$PORT/" > /dev/null || exit 1
 
-CMD ["/app/koillection-server"]
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["serve"]

@@ -71,3 +71,13 @@ test-api target="legacy-php" *args:
 # Run only UI E2E tests against target (legacy-php or rust-yew)
 test-ui target="legacy-php" *args:
     @if [ "{{target}}" = "rust-yew" ]; then just test-rust tests/ui {{args}}; else just test-php tests/ui {{args}}; fi
+
+# --- Stage 12 Drop-In & Migration Verification ---
+
+# Verify Legacy PHP -> koillection-rs drop-in parity (PostgreSQL DB + /uploads + JWT keys)
+test-drop-in:
+    bash e2e/scripts/test-drop-in.sh
+
+# Verify MySQL 8 -> PostgreSQL migration + koillection-rs boot & API parity
+test-mysql-migration:
+    bash e2e/scripts/test-mysql-migration.sh

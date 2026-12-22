@@ -365,7 +365,7 @@ pub fn generate_thumbnail_file(
     Ok(Some(format!("uploads/{user_id}/{file_name}")))
 }
 
-fn resolve_output_format(ext: &str) -> (ImageFormat, &'static str) {
+pub fn resolve_output_format(ext: &str) -> (ImageFormat, &'static str) {
     match ext.to_ascii_lowercase().as_str() {
         "jpg" | "jpeg" => (ImageFormat::Jpeg, "jpeg"),
         "webp" => (ImageFormat::WebP, "webp"),

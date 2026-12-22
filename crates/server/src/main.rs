@@ -2,7 +2,14 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::Context;
+use clap::Parser;
 use koillection_server::auth::jwt::JwtManager;
+use koillection_server::cli::clean_up::run_clean_up;
+use koillection_server::cli::migrate_from_mysql::run_migrate_from_mysql;
+use koillection_server::cli::refresh_cached_values::run_refresh_cached_values;
+use koillection_server::cli::regenerate_logs::run_regenerate_logs;
+use koillection_server::cli::regenerate_thumbnails::run_regenerate_thumbnails;
+use koillection_server::cli::{Cli, Commands};
 use koillection_server::config::AppConfig;
 use koillection_server::db;
 use koillection_server::routes;
@@ -19,6 +26,96 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    let command = cli.command.unwrap_or(Commands::Serve);
+
+    match command {
+        Commands::Serve => run_serve().await,
+        Commands::RefreshCachedValues => {
+            init_cli_tracing();
+            let config = AppConfig::from_env();
+            let pool = db::connect_and_migrate(&config.database_url()).await?;
+            let report = run_refresh_cached_values(&pool).await?;
+            tracing::info!(
+                users = report.users_refreshed,
+                collections = report.collections_refreshed,
+                wishlists = report.wishlists_refreshed,
+                albums = report.albums_refreshed,
+                "Refreshed cached values"
+            );
+            Ok(())
+        }
+        Commands::RegenerateThumbnails => {
+            init_cli_tracing();
+            let config = AppConfig::from_env();
+            let pool = db::connect_and_migrate(&config.database_url()).await?;
+            let report = run_regenerate_thumbnails(&pool, &config.uploads_dir).await?;
+            tracing::info!(
+                processed = report.processed,
+                updated = report.updated,
+                skipped_missing = report.skipped_missing,
+                skipped_invalid = report.skipped_invalid,
+                "Regenerated thumbnails"
+            );
+            Ok(())
+        }
+        Commands::RegenerateLogs => {
+            init_cli_tracing();
+            let config = AppConfig::from_env();
+            let pool = db::connect_and_migrate(&config.database_url()).await?;
+            let report = run_regenerate_logs(&pool).await?;
+            tracing::info!(
+                created_logs = report.created_logs,
+                updated_delete_logs = report.updated_delete_logs,
+                "Regenerated logs"
+            );
+            Ok(())
+        }
+        Commands::CleanUp { dry_run } => {
+            init_cli_tracing();
+            let config = AppConfig::from_env();
+            let pool = db::connect_and_migrate(&config.database_url()).await?;
+            let report = run_clean_up(&pool, &config.uploads_dir, dry_run).await?;
+            tracing::info!(
+                db_referenced = report.db_referenced_count,
+                disk_scanned = report.disk_scanned_count,
+                orphaned = report.orphaned_files.len(),
+                deleted = report.deleted_count,
+                dry_run,
+                "Clean-up complete"
+            );
+            Ok(())
+        }
+        Commands::MigrateFromMysql {
+            mysql_url,
+            postgres_url,
+        } => {
+            init_cli_tracing();
+            let report = run_migrate_from_mysql(&mysql_url, &postgres_url).await?;
+            let total_rows: i64 = report.tables.iter().map(|t| t.rows).sum();
+            tracing::info!(
+                tables = report.tables.len(),
+                total_rows,
+                foreign_keys_recreated = report.foreign_keys_recreated,
+                sequences_reset = report.sequences_reset,
+                "MySQL to PostgreSQL migration completed successfully"
+            );
+            Ok(())
+        }
+    }
+}
+
+fn init_cli_tracing() {
+    tracing_subscriber::registry()
+        .with(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("koillection_server=info")),
+        )
+        .with(tracing_subscriber::fmt::layer())
+        .init();
+}
+
+async fn run_serve() -> anyhow::Result<()> {
     let (error_tx, error_rx) = mpsc::channel(256);
 
     tracing_subscriber::registry()
@@ -31,10 +128,21 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = AppConfig::from_env();
+    if let Some(ref driver) = config.db_driver {
+        if driver.contains("mysql") {
+            tracing::warn!(
+                db_driver = %driver,
+                "koillection-rs uses PostgreSQL natively; ignoring legacy DB_DRIVER. \
+                 Use `koillection-rs migrate-from-mysql <mysql-url> <postgres-url>` to migrate from MySQL."
+            );
+        }
+    }
+
     tracing::info!(
         port = config.port,
         uploads_dir = %config.uploads_dir.display(),
         static_dir = %config.static_dir.display(),
+        upload_max_filesize = config.upload_max_filesize,
         "Starting koillection-server"
     );
 
@@ -54,6 +162,22 @@ async fn main() -> anyhow::Result<()> {
         &config.jwt_public_key,
         &config.jwt_passphrase,
     )?;
+
+    // Refresh cached values on startup (matching Legacy PHP docker/entrypoint.sh)
+    match run_refresh_cached_values(&pool).await {
+        Ok(report) => {
+            tracing::info!(
+                users = report.users_refreshed,
+                collections = report.collections_refreshed,
+                wishlists = report.wishlists_refreshed,
+                albums = report.albums_refreshed,
+                "Startup refresh-cached-values complete"
+            );
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "Startup refresh-cached-values failed");
+        }
+    }
 
     let import_drafts = Arc::new(ImportDraftStore::new());
     let (import_tx, import_rx) = mpsc::channel(64);

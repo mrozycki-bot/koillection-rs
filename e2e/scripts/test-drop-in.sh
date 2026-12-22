@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Test A: Legacy PHP -> koillection-rs Drop-In Parity Test
+# 1. Start Legacy PHP Koillection + fresh PostgreSQL + shared /uploads volume.
+# 2. Create an admin user (using Legacy PHP's own password_hash), authenticate via Legacy PHP JWT,
+#    create a collection with cover image, an item with image + custom datum, and verify logs.
+# 3. Extract Legacy PHP's encrypted RSA JWT keypair (/app/public/config/jwt/{private,public}.pem).
+# 4. Stop Legacy PHP container.
+# 5. Boot koillection-rs Docker container against the EXACT same PostgreSQL DB, /uploads volume,
+#    and Legacy PHP JWT keypair.
+# 6. Verify koillection-rs authenticates the existing user with their existing PHP password hash
+#    and Legacy PHP JWT keypair, serves all existing collections/items/images/data/logs, and
+#    passes `koillection-rs clean-up --dry-run` with 0 orphaned files.
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+COMPOSE_FILE="${ROOT_DIR}/e2e/docker-compose.e2e.yml"
+COMPOSE=(docker compose -f "${COMPOSE_FILE}")
+TMP_DIR="$(mktemp -d)"
+
+cleanup() {
+    rm -rf "${TMP_DIR}"
+}
+trap cleanup EXIT
+
+echo "=== [Drop-In Test] 1/6: Starting fresh PostgreSQL + Legacy PHP Koillection ==="
+"${COMPOSE[@]}" --profile legacy-php --profile rust-yew --profile runner down -v --remove-orphans
+"${COMPOSE[@]}" --profile legacy-php up -d --build --wait
+
+PHP_CID="$("${COMPOSE[@]}" ps -q koillection-legacy)"
+PG_CID="$("${COMPOSE[@]}" ps -q postgresql)"
+
+echo "=== [Drop-In Test] 2/6: Seeding admin user with live PHP password_hash & creating data via Legacy PHP API ==="
+ADMIN_PASS="DropInPass123!"
+PHP_HASH="$(docker exec "${PHP_CID}" php -r 'echo password_hash($argv[1], PASSWORD_BCRYPT);' -- "${ADMIN_PASS}")"
+USER_ID="01950000-0000-7000-8000-000000000010"
+COL_DC_ID="01950000-0000-7000-8000-000000000011"
+WISH_DC_ID="01950000-0000-7000-8000-000000000012"
+ALBUM_DC_ID="01950000-0000-7000-8000-000000000013"
+
+docker exec -i "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection <<SQL
+BEGIN;
+INSERT INTO koi_user (
+    id, username, email, password, enabled, roles, currency, locale, timezone,
+    date_format, first_day_of_week, disk_space_allowed, visibility, theme,
+    wishlists_feature_enabled, tags_feature_enabled, signs_feature_enabled,
+    albums_feature_enabled, loans_feature_enabled, templates_feature_enabled,
+    history_feature_enabled, statistics_feature_enabled, scraping_feature_enabled,
+    import_feature_enabled, search_in_data_by_default_enabled,
+    display_items_name_in_grid_view, search_results_display_mode, created_at
+) VALUES (
+    '${USER_ID}', 'dropin_admin', 'dropin@example.com', '${PHP_HASH}', true,
+    '["ROLE_ADMIN","ROLE_USER"]', 'EUR', 'en', 'UTC', 'Y-m-d', 1, 536870912,
+    'public', 'browser', true, true, true, true, true, true, true, true, true,
+    true, false, false, 'grid', NOW()
+);
+INSERT INTO koi_display_configuration (
+    id, owner_id, display_mode, sorting_direction, show_visibility, show_actions,
+    show_number_of_children, show_number_of_items, show_item_quantities, columns, created_at
+) VALUES
+    ('${COL_DC_ID}', '${USER_ID}', 'grid', 'ASC', true, true, true, true, false, '[]', NOW()),
+    ('${WISH_DC_ID}', '${USER_ID}', 'grid', 'ASC', true, true, true, true, false, '[]', NOW()),
+    ('${ALBUM_DC_ID}', '${USER_ID}', 'grid', 'ASC', true, true, true, true, false, '[]', NOW());
+UPDATE koi_user SET
+    collections_display_configuration_id = '${COL_DC_ID}',
+    wishlists_display_configuration_id = '${WISH_DC_ID}',
+    albums_display_configuration_id = '${ALBUM_DC_ID}'
+WHERE id = '${USER_ID}';
+COMMIT;
+SQL
+
+# Authenticate against Legacy PHP
+PHP_TOKEN="$(curl -sf -X POST http://localhost:8081/api/authentication_token \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json' \
+    -d "{\"username\":\"dropin_admin\",\"password\":\"${ADMIN_PASS}\"}" \
+    | python3 -c 'import sys, json; print(json.load(sys.stdin)["token"])')"
+
+if [ -z "${PHP_TOKEN}" ]; then
+    echo "ERROR: Failed to authenticate against Legacy PHP"
+    exit 1
+fi
+echo "Legacy PHP JWT obtained successfully."
+
+# Create a valid 10x10 PNG fixture for upload
+python3 - <<PY > "${TMP_DIR}/sample.png"
+import struct, zlib, sys
+def png_chunk(chunk_type, data):
+    return struct.pack('>I', len(data)) + chunk_type + data + struct.pack('>I', zlib.crc32(chunk_type + data) & 0xffffffff)
+w, h = 10, 10
+raw = b''.join(b'\x00' + b'\x20\x80\xff' * w for _ in range(h))
+png = b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + png_chunk(b'IDAT', zlib.compress(raw)) + png_chunk(b'IEND', b'')
+sys.stdout.buffer.write(png)
+PY
+
+# Create Collection via Legacy PHP API
+COL_JSON="$(curl -sf -X POST http://localhost:8081/api/collections \
+    -H "Authorization: Bearer ${PHP_TOKEN}" \
+    -H 'Content-Type: application/ld+json' \
+    -H 'Accept: application/ld+json' \
+    -d '{"title":"Legacy Vinyls","visibility":"public"}')"
+COL_ID="$(printf '%s' "${COL_JSON}" | python3 -c 'import sys, json; print(json.load(sys.stdin)["id"])')"
+echo "Created Legacy PHP collection: ${COL_ID}"
+
+# Upload Collection cover image via Legacy PHP API
+COL_IMG_JSON="$(curl -sf -X POST "http://localhost:8081/api/collections/${COL_ID}/image" \
+    -H "Authorization: Bearer ${PHP_TOKEN}" \
+    -H 'Accept: application/ld+json' \
+    -F "file=@${TMP_DIR}/sample.png;type=image/png")"
+COL_IMG_PATH="$(printf '%s' "${COL_IMG_JSON}" | python3 -c 'import sys, json; print(json.load(sys.stdin)["image"])')"
+echo "Uploaded collection cover image: ${COL_IMG_PATH}"
+
+# Create Item via Legacy PHP API
+ITEM_JSON="$(curl -sf -X POST http://localhost:8081/api/items \
+    -H "Authorization: Bearer ${PHP_TOKEN}" \
+    -H 'Content-Type: application/ld+json' \
+    -H 'Accept: application/ld+json' \
+    -d "{\"name\":\"Kind of Blue\",\"quantity\":1,\"visibility\":\"public\",\"collection\":\"/api/collections/${COL_ID}\"}")"
+ITEM_ID="$(printf '%s' "${ITEM_JSON}" | python3 -c 'import sys, json; print(json.load(sys.stdin)["id"])')"
+echo "Created Legacy PHP item: ${ITEM_ID}"
+
+# Upload Item image via Legacy PHP API
+ITEM_IMG_JSON="$(curl -sf -X POST "http://localhost:8081/api/items/${ITEM_ID}/image" \
+    -H "Authorization: Bearer ${PHP_TOKEN}" \
+    -H 'Accept: application/ld+json' \
+    -F "file=@${TMP_DIR}/sample.png;type=image/png")"
+ITEM_IMG_PATH="$(printf '%s' "${ITEM_IMG_JSON}" | python3 -c 'import sys, json; print(json.load(sys.stdin)["image"])')"
+echo "Uploaded item image: ${ITEM_IMG_PATH}"
+
+# Create Custom Datum via Legacy PHP API
+DATUM_JSON="$(curl -sf -X POST http://localhost:8081/api/data \
+    -H "Authorization: Bearer ${PHP_TOKEN}" \
+    -H 'Content-Type: application/ld+json' \
+    -H 'Accept: application/ld+json' \
+    -d "{\"type\":\"text\",\"label\":\"Artist\",\"value\":\"Miles Davis\",\"visibility\":\"public\",\"item\":\"/api/items/${ITEM_ID}\"}")"
+DATUM_ID="$(printf '%s' "${DATUM_JSON}" | python3 -c 'import sys, json; print(json.load(sys.stdin)["id"])')"
+echo "Created Legacy PHP datum: ${DATUM_ID}"
+
+# Confirm Legacy PHP created log entries
+PHP_LOGS_COUNT="$(curl -sf http://localhost:8081/api/logs \
+    -H "Authorization: Bearer ${PHP_TOKEN}" \
+    -H 'Accept: application/ld+json' \
+    | python3 -c 'import sys, json; print(json.load(sys.stdin)["totalItems"])')"
+echo "Legacy PHP log entries: ${PHP_LOGS_COUNT}"
+test "${PHP_LOGS_COUNT}" -ge 2
+
+echo "=== [Drop-In Test] 3/6: Extracting Legacy PHP encrypted JWT keypair & stopping Legacy PHP ==="
+mkdir -p "${TMP_DIR}/jwt"
+docker cp "${PHP_CID}:/app/public/config/jwt/private.pem" "${TMP_DIR}/jwt/private.pem"
+docker cp "${PHP_CID}:/app/public/config/jwt/public.pem" "${TMP_DIR}/jwt/public.pem"
+"${COMPOSE[@]}" --profile legacy-php stop koillection-legacy
+
+echo "=== [Drop-In Test] 4/6: Booting koillection-rs against the exact Legacy PHP DB, /uploads & JWT keys ==="
+"${COMPOSE[@]}" --profile rust-yew build koillection-rust
+"${COMPOSE[@]}" --profile rust-yew up -d --no-start koillection-rust
+RUST_CID="$("${COMPOSE[@]}" ps -aq koillection-rust)"
+docker cp "${TMP_DIR}/jwt/private.pem" "${RUST_CID}:/app/config/jwt/private.pem"
+docker cp "${TMP_DIR}/jwt/public.pem" "${RUST_CID}:/app/config/jwt/public.pem"
+"${COMPOSE[@]}" --profile rust-yew up -d --wait koillection-rust
+
+echo "=== [Drop-In Test] 5/6: Verifying Drop-In Parity on koillection-rs (http://localhost:8082) ==="
+# 1. Authenticate using existing Legacy PHP password hash & Legacy PHP encrypted JWT keypair
+RUST_TOKEN="$(curl -sf -X POST http://localhost:8082/api/authentication_token \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json' \
+    -d "{\"username\":\"dropin_admin\",\"password\":\"${ADMIN_PASS}\"}" \
+    | python3 -c 'import sys, json; print(json.load(sys.stdin)["token"])')"
+test -n "${RUST_TOKEN}"
+echo "PASS: Authenticated on koillection-rs with Legacy PHP password hash & JWT keypair."
+
+# 2. Verify Legacy PHP's token is ALSO accepted by koillection-rs (same RSA keypair!)
+curl -sf http://localhost:8082/api/collections \
+    -H "Authorization: Bearer ${PHP_TOKEN}" \
+    -H 'Accept: application/ld+json' > /dev/null
+echo "PASS: Token minted by Legacy PHP is accepted directly by koillection-rs."
+
+# 3. Verify Collection & cover image served from shared /uploads
+RUST_COL="$(curl -sf "http://localhost:8082/api/collections/${COL_ID}" \
+    -H "Authorization: Bearer ${RUST_TOKEN}" \
+    -H 'Accept: application/ld+json')"
+printf '%s' "${RUST_COL}" | python3 -c '
+import sys, json
+d = json.load(sys.stdin)
+assert d["title"] == "Legacy Vinyls", d
+assert d["image"] == "'"${COL_IMG_PATH}"'", d
+'
+curl -sf "http://localhost:8082/${COL_IMG_PATH}" -o /dev/null
+echo "PASS: Collection and cover image served cleanly."
+
+# 4. Verify Item, image & custom datum
+RUST_ITEM="$(curl -sf "http://localhost:8082/api/items/${ITEM_ID}" \
+    -H "Authorization: Bearer ${RUST_TOKEN}" \
+    -H 'Accept: application/ld+json')"
+printf '%s' "${RUST_ITEM}" | python3 -c '
+import sys, json
+d = json.load(sys.stdin)
+assert d["name"] == "Kind of Blue", d
+assert d["image"] == "'"${ITEM_IMG_PATH}"'", d
+'
+curl -sf "http://localhost:8082/${ITEM_IMG_PATH}" -o /dev/null
+
+RUST_DATA="$(curl -sf "http://localhost:8082/api/items/${ITEM_ID}/data" \
+    -H "Authorization: Bearer ${RUST_TOKEN}" \
+    -H 'Accept: application/ld+json')"
+printf '%s' "${RUST_DATA}" | python3 -c '
+import sys, json
+d = json.load(sys.stdin)
+assert d["totalItems"] == 1, d
+assert d["member"][0]["label"] == "Artist", d
+assert d["member"][0]["value"] == "Miles Davis", d
+'
+echo "PASS: Item, image, and custom datum served cleanly."
+
+# 5. Verify Logs preserved with App\Entity\* object_class
+RUST_LOGS="$(curl -sf http://localhost:8082/api/logs \
+    -H "Authorization: Bearer ${RUST_TOKEN}" \
+    -H 'Accept: application/ld+json')"
+printf '%s' "${RUST_LOGS}" | python3 -c '
+import sys, json
+d = json.load(sys.stdin)
+assert d["totalItems"] >= 2, d
+classes = {m["objectClass"] for m in d["member"]}
+assert "App\\Entity\\Collection" in classes, classes
+assert "App\\Entity\\Item" in classes, classes
+'
+echo "PASS: Legacy PHP logs preserved accurately."
+
+echo "=== [Drop-In Test] 6/6: Verifying CLI maintenance subcommands inside koillection-rs container ==="
+docker exec "${RUST_CID}" koillection-rs refresh-cached-values
+docker exec "${RUST_CID}" koillection-rs regenerate-logs
+CLEANUP_OUT="$(docker exec "${RUST_CID}" koillection-rs clean-up --dry-run 2>&1)"
+echo "${CLEANUP_OUT}"
+printf '%s\n' "${CLEANUP_OUT}" | sed 's/\x1b\[[0-9;]*m//g' | grep -q "orphaned=0"
+echo "PASS: CLI maintenance subcommands succeeded with 0 orphaned files."
+
+echo "=== Drop-In Parity Test PASSED 100%! ==="

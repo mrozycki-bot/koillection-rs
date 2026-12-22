@@ -1,9 +1,14 @@
 use std::env;
 use std::path::PathBuf;
 
+/// Default maximum upload body size (100 MiB) when `UPLOAD_MAX_FILESIZE` is not set.
+pub const DEFAULT_UPLOAD_MAX_FILESIZE: usize = 100 * 1024 * 1024;
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub database_url_override: Option<String>,
+    pub db_driver: Option<String>,
+    pub db_version: Option<String>,
     pub db_host: String,
     pub db_port: u16,
     pub db_name: String,
@@ -14,6 +19,7 @@ pub struct AppConfig {
     pub jwt_passphrase: String,
     pub app_secret: String,
     pub cors_allow_origin: Option<String>,
+    pub upload_max_filesize: usize,
     pub port: u16,
     pub uploads_dir: PathBuf,
     pub static_dir: PathBuf,
@@ -24,6 +30,8 @@ impl AppConfig {
         let project_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
         let database_url_override = env::var("DATABASE_URL").ok().filter(|v| !v.is_empty());
+        let db_driver = env::var("DB_DRIVER").ok().filter(|v| !v.is_empty());
+        let db_version = env::var("DB_VERSION").ok().filter(|v| !v.is_empty());
         let db_host = env::var("DB_HOST").unwrap_or_else(|_| "localhost".to_string());
         let db_port = env::var("DB_PORT")
             .ok()
@@ -40,6 +48,8 @@ impl AppConfig {
         let jwt_passphrase = env::var("JWT_PASSPHRASE").unwrap_or_default();
         let app_secret = env::var("APP_SECRET").unwrap_or_else(|_| "dev-app-secret".to_string());
         let cors_allow_origin = env::var("CORS_ALLOW_ORIGIN").ok().filter(|v| !v.is_empty());
+        let upload_max_filesize =
+            parse_upload_max_filesize(env::var("UPLOAD_MAX_FILESIZE").ok().as_deref());
 
         let port = parse_port(
             env::var("FRANKENPHP_SERVER_NAME").ok().as_deref(),
@@ -55,6 +65,8 @@ impl AppConfig {
 
         Self {
             database_url_override,
+            db_driver,
+            db_version,
             db_host,
             db_port,
             db_name,
@@ -65,6 +77,7 @@ impl AppConfig {
             jwt_passphrase,
             app_secret,
             cors_allow_origin,
+            upload_max_filesize,
             port,
             uploads_dir,
             static_dir,
@@ -89,19 +102,54 @@ pub fn resolve_project_path(raw: &str, project_dir: &std::path::Path) -> PathBuf
     PathBuf::from(replaced)
 }
 
+/// Parses PHP-style `UPLOAD_MAX_FILESIZE` values (e.g. `20M`, `100MB`, `1G`, `512K`, or plain bytes).
+pub fn parse_upload_max_filesize(raw: Option<&str>) -> usize {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return DEFAULT_UPLOAD_MAX_FILESIZE;
+    };
+
+    let lower = s.to_ascii_lowercase();
+    let (num_part, multiplier): (&str, usize) = if let Some(n) = lower.strip_suffix("gb") {
+        (n, 1024 * 1024 * 1024)
+    } else if let Some(n) = lower.strip_suffix('g') {
+        (n, 1024 * 1024 * 1024)
+    } else if let Some(n) = lower.strip_suffix("mb") {
+        (n, 1024 * 1024)
+    } else if let Some(n) = lower.strip_suffix('m') {
+        (n, 1024 * 1024)
+    } else if let Some(n) = lower.strip_suffix("kb") {
+        (n, 1024)
+    } else if let Some(n) = lower.strip_suffix('k') {
+        (n, 1024)
+    } else if let Some(n) = lower.strip_suffix('b') {
+        (n, 1)
+    } else {
+        (lower.as_str(), 1)
+    };
+
+    match num_part.trim().parse::<usize>() {
+        Ok(val) if val > 0 => val.saturating_mul(multiplier),
+        _ => DEFAULT_UPLOAD_MAX_FILESIZE,
+    }
+}
+
 /// Parses the listening port from `FRANKENPHP_SERVER_NAME` (e.g. `:80`, `http://:80`, `localhost:8080`)
-/// or `PORT`, defaulting to `8080`.
+/// or `PORT`, defaulting to `80` when `FRANKENPHP_SERVER_NAME` is set without an explicit port,
+/// or `8080` when neither is set.
 pub fn parse_port(frankenphp_server_name: Option<&str>, port_env: Option<&str>) -> u16 {
     if let Some(raw) = frankenphp_server_name {
         let trimmed = raw.trim();
-        if let Some((_, port_str)) = trimmed.rsplit_once(':') {
-            let digits: String = port_str
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
-            if let Ok(port) = digits.parse::<u16>() {
-                return port;
+        if !trimmed.is_empty() {
+            if let Some((_, port_str)) = trimmed.rsplit_once(':') {
+                let digits: String = port_str
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                if let Ok(port) = digits.parse::<u16>() {
+                    return port;
+                }
             }
+            return 80;
         }
     }
     if let Some(raw) = port_env {
@@ -121,8 +169,23 @@ mod tests {
         assert_eq!(parse_port(Some(":80"), None), 80);
         assert_eq!(parse_port(Some("http://:8080"), None), 8080);
         assert_eq!(parse_port(Some("localhost:3000"), None), 3000);
+        assert_eq!(parse_port(Some("collections.example.com"), None), 80);
         assert_eq!(parse_port(None, Some("9000")), 9000);
         assert_eq!(parse_port(None, None), 8080);
+    }
+
+    #[test]
+    fn parses_upload_max_filesize_values() {
+        assert_eq!(parse_upload_max_filesize(None), DEFAULT_UPLOAD_MAX_FILESIZE);
+        assert_eq!(parse_upload_max_filesize(Some("20M")), 20 * 1024 * 1024);
+        assert_eq!(parse_upload_max_filesize(Some("64MB")), 64 * 1024 * 1024);
+        assert_eq!(parse_upload_max_filesize(Some("512K")), 512 * 1024);
+        assert_eq!(parse_upload_max_filesize(Some("1G")), 1024 * 1024 * 1024);
+        assert_eq!(parse_upload_max_filesize(Some("1048576")), 1_048_576);
+        assert_eq!(
+            parse_upload_max_filesize(Some("invalid")),
+            DEFAULT_UPLOAD_MAX_FILESIZE
+        );
     }
 
     #[test]

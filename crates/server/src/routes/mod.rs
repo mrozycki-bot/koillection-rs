@@ -28,7 +28,7 @@ pub mod users;
 pub mod wishes;
 pub mod wishlists;
 
-use axum::extract::Request;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -579,10 +579,13 @@ pub fn build_router(state: AppState) -> Router {
         Router::new().fallback(get(spa_placeholder))
     };
 
+    let upload_limit = state.config.upload_max_filesize;
+
     Router::new()
         .merge(api_routes)
         .merge(uploads_service)
         .merge(spa_router)
+        .layer(DefaultBodyLimit::max(upload_limit))
         .layer(middleware::from_fn(security_headers_middleware))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
