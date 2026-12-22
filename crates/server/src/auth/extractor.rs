@@ -64,6 +64,28 @@ impl FromRequestParts<AppState> for AuthUser {
     }
 }
 
+/// Authenticated admin user extractor (`ROLE_ADMIN` required).
+/// Returns `401 Unauthorized` if unauthenticated, `403 Forbidden` if not an admin.
+#[derive(Debug, Clone)]
+pub struct AdminUser {
+    pub user: UserRow,
+}
+
+impl FromRequestParts<AppState> for AdminUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let auth = AuthUser::from_request_parts(parts, state).await?;
+        if !auth.user.roles.0.iter().any(|r| r == "ROLE_ADMIN") {
+            return Err(ApiError::forbidden("Admin access required."));
+        }
+        Ok(Self { user: auth.user })
+    }
+}
+
 /// Optional authenticated user extractor (does not reject unauthenticated requests).
 #[derive(Debug, Clone)]
 pub struct OptionalAuthUser(pub Option<UserRow>);

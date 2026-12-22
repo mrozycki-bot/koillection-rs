@@ -1,6 +1,8 @@
 use gloo_net::http::Request;
 use gloo_storage::{LocalStorage, Storage};
 use koillection_shared::{
+    AdminConfigurationDto, AdminConfigurationUpdateRequest, AdminDashboardDto, AdminErrorDto,
+    AdminRefreshCachesResultDto, AdminUserCreateRequest, AdminUserDto, AdminUserUpdateRequest,
     AlbumCreateRequest, AlbumDto, AlbumUpdateRequest, ApiErrorBody, AuthSessionResponse,
     AuthStatusResponse, AutocompleteResultDto, BatchTaggingRequest, BatchTaggingResponse,
     BreadcrumbItem, ChoiceListCreateRequest, ChoiceListDto, ChoiceListUpdateRequest,
@@ -10,17 +12,17 @@ use koillection_shared::{
     FirstConnectionRequest, GuessItemNameResponse, ImportDraftDto, ImportExecuteRequest,
     ImportJobDto, ImportMappingRequest, ImportPreviewDto, InventoryCheckRequest,
     InventoryCreateRequest, InventoryDto, ItemAutocompleteItem, ItemCreateRequest, ItemDto,
-    ItemUpdateRequest, LoanCreateRequest, LoanDto, LogDto, LoginRequest, PhotoCreateRequest,
-    PhotoDto, PhotoUpdateRequest, PrintableListDto, RootDisplayConfigurationsResponse,
-    ScrapeRequest, ScrapeResultDto, ScraperCreateRequest, ScraperDto, ScraperUpdateRequest,
-    SearchCreateRequest, SearchDto, SearchExecuteRequest, SearchExecuteResponse, SearchResultsDto,
-    SearchUpdateRequest, SharedAlbumDetailDto, SharedCollectionDetailDto, SharedItemDetailDto,
-    SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest,
-    StatisticsDto, SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest,
-    TagCategoryDto, TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest,
-    TemplateCreateRequest, TemplateDto, TemplateUpdateRequest, TransferWishRequest,
-    WishCreateRequest, WishDto, WishUpdateRequest, WishlistCreateRequest, WishlistDto,
-    WishlistUpdateRequest,
+    ItemUpdateRequest, LoanCreateRequest, LoanDto, LogDto, LoginRequest, MeDto, MeUpdateRequest,
+    PhotoCreateRequest, PhotoDto, PhotoUpdateRequest, PrintableListDto, PublicConfigDto,
+    RootDisplayConfigurationsResponse, ScrapeRequest, ScrapeResultDto, ScraperCreateRequest,
+    ScraperDto, ScraperUpdateRequest, SearchCreateRequest, SearchDto, SearchExecuteRequest,
+    SearchExecuteResponse, SearchResultsDto, SearchUpdateRequest, SharedAlbumDetailDto,
+    SharedCollectionDetailDto, SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto,
+    SharedWishlistDetailDto, SignatureDto, SortWishesRequest, StatisticsDto, SuggestedFieldDto,
+    TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest,
+    TagCreateRequest, TagDto, TagUpdateRequest, TemplateCreateRequest, TemplateDto,
+    TemplateUpdateRequest, TransferWishRequest, WishCreateRequest, WishDto, WishUpdateRequest,
+    WishlistCreateRequest, WishlistDto, WishlistUpdateRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -1127,6 +1129,149 @@ pub async fn scrape_file(
     resp.json::<ScrapeResultDto>()
         .await
         .map_err(|err| format!("Failed to decode scrape result: {err}"))
+}
+
+// --- Stage 11: Public Config, Profile/Settings & Admin ---
+
+pub async fn fetch_public_config() -> Result<PublicConfigDto, String> {
+    get_json("/api/config/public").await
+}
+
+pub async fn fetch_me() -> Result<MeDto, String> {
+    get_json("/api/me").await
+}
+
+pub async fn update_me(payload: &MeUpdateRequest) -> Result<MeDto, String> {
+    patch_json("/api/me", payload).await
+}
+
+pub async fn upload_me_avatar(file: &File) -> Result<MeDto, String> {
+    let form = FormData::new().map_err(|_| "Failed to create FormData".to_string())?;
+    form.append_with_blob_and_filename("file", file, &file.name())
+        .map_err(|_| "Failed to append file".to_string())?;
+    let mut builder = Request::post("/api/me/avatar").header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .body(form)
+        .map_err(|err| format!("Failed to attach form body: {err}"))?
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<MeDto>()
+        .await
+        .map_err(|err| format!("Failed to decode response: {err}"))
+}
+
+pub async fn delete_me_avatar() -> Result<MeDto, String> {
+    let mut builder = Request::delete("/api/me/avatar").header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<MeDto>()
+        .await
+        .map_err(|err| format!("Failed to decode response: {err}"))
+}
+
+pub async fn fetch_admin_dashboard() -> Result<AdminDashboardDto, String> {
+    get_json("/api/admin/dashboard").await
+}
+
+pub async fn fetch_admin_users() -> Result<Vec<AdminUserDto>, String> {
+    get_json("/api/admin/users").await
+}
+
+pub async fn fetch_admin_user(id: &str) -> Result<AdminUserDto, String> {
+    get_json(&format!("/api/admin/users/{id}")).await
+}
+
+pub async fn create_admin_user(payload: &AdminUserCreateRequest) -> Result<AdminUserDto, String> {
+    post_json("/api/admin/users", payload).await
+}
+
+pub async fn update_admin_user(
+    id: &str,
+    payload: &AdminUserUpdateRequest,
+) -> Result<AdminUserDto, String> {
+    put_json(&format!("/api/admin/users/{id}"), payload).await
+}
+
+pub async fn delete_admin_user(id: &str) -> Result<(), String> {
+    delete_req(&format!("/api/admin/users/{id}")).await
+}
+
+pub async fn fetch_admin_configuration() -> Result<AdminConfigurationDto, String> {
+    get_json("/api/admin/configuration").await
+}
+
+pub async fn update_admin_configuration(
+    payload: &AdminConfigurationUpdateRequest,
+) -> Result<AdminConfigurationDto, String> {
+    put_json("/api/admin/configuration", payload).await
+}
+
+pub async fn upload_admin_logo(file: &File) -> Result<AdminConfigurationDto, String> {
+    let form = FormData::new().map_err(|_| "Failed to create FormData".to_string())?;
+    form.append_with_blob_and_filename("file", file, &file.name())
+        .map_err(|_| "Failed to append file".to_string())?;
+    let mut builder =
+        Request::post("/api/admin/configuration/logo").header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .body(form)
+        .map_err(|err| format!("Failed to attach form body: {err}"))?
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<AdminConfigurationDto>()
+        .await
+        .map_err(|err| format!("Failed to decode response: {err}"))
+}
+
+pub async fn delete_admin_logo() -> Result<AdminConfigurationDto, String> {
+    let mut builder =
+        Request::delete("/api/admin/configuration/logo").header("Accept", "application/json");
+    if let Some(auth) = auth_header() {
+        builder = builder.header("Authorization", &auth);
+    }
+    let resp = builder
+        .send()
+        .await
+        .map_err(|err| format!("Network error: {err}"))?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<AdminConfigurationDto>()
+        .await
+        .map_err(|err| format!("Failed to decode response: {err}"))
+}
+
+pub async fn fetch_admin_errors() -> Result<Vec<AdminErrorDto>, String> {
+    get_json("/api/admin/errors").await
+}
+
+pub async fn fetch_admin_error(id: &str) -> Result<AdminErrorDto, String> {
+    get_json(&format!("/api/admin/errors/{id}")).await
+}
+
+pub async fn admin_refresh_caches() -> Result<AdminRefreshCachesResultDto, String> {
+    post_json("/api/admin/refresh-caches", &serde_json::json!({})).await
 }
 
 async fn extract_error_message(resp: gloo_net::http::Response) -> String {

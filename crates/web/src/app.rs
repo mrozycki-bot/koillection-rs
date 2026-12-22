@@ -2,6 +2,11 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::auth::{AuthContext, AuthProvider};
+use crate::branding::BrandingProvider;
+use crate::pages::admin::{
+    AdminConfigurationPage, AdminDashboardPage, AdminErrorDetailPage, AdminErrorsPage,
+    AdminUserFormPage, AdminUsersPage,
+};
 use crate::pages::advanced_search::AdvancedSearchPage;
 use crate::pages::album_detail::AlbumDetailPage;
 use crate::pages::album_form::AlbumFormPage;
@@ -21,8 +26,10 @@ use crate::pages::item_form::ItemFormPage;
 use crate::pages::loans::{LoanFormPage, LoansPage};
 use crate::pages::login::LoginPage;
 use crate::pages::photo_form::PhotoFormPage;
+use crate::pages::profile::ProfilePage;
 use crate::pages::scrapers::{ScraperFormPage, ScrapersPage};
 use crate::pages::search::{SearchPage, SharedSearchPage};
+use crate::pages::settings::SettingsPage;
 use crate::pages::shared::{
     SharedAlbumDetailPage, SharedAlbumsPage, SharedCollectionDetailPage, SharedCollectionItemsPage,
     SharedItemDetailPage, SharedProfilePage, SharedSignaturesPage, SharedTagDetailPage,
@@ -121,6 +128,15 @@ fn switch(route: Route) -> Html {
         Route::Scrapers => html! { <ScrapersPage /> },
         Route::ScraperAdd => html! { <ScraperFormPage /> },
         Route::ScraperEdit { id } => html! { <ScraperFormPage id={Some(id)} /> },
+        Route::Profile => html! { <ProfilePage /> },
+        Route::Settings => html! { <SettingsPage /> },
+        Route::AdminDashboard => html! { <AdminDashboardPage /> },
+        Route::AdminUsers => html! { <AdminUsersPage /> },
+        Route::AdminUserAdd => html! { <AdminUserFormPage /> },
+        Route::AdminUserEdit { id } => html! { <AdminUserFormPage id={Some(id)} /> },
+        Route::AdminConfiguration => html! { <AdminConfigurationPage /> },
+        Route::AdminErrors => html! { <AdminErrorsPage /> },
+        Route::AdminErrorDetail { id } => html! { <AdminErrorDetailPage {id} /> },
         Route::SharedProfile { username } | Route::SharedCollections { username } => {
             html! { <SharedProfilePage {username} /> }
         }
@@ -164,7 +180,9 @@ pub fn app() -> Html {
     html! {
         <BrowserRouter>
             <AuthProvider>
-                <Switch<Route> render={switch} />
+                <BrandingProvider>
+                    <Switch<Route> render={switch} />
+                </BrandingProvider>
             </AuthProvider>
         </BrowserRouter>
     }

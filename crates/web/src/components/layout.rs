@@ -6,6 +6,8 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::auth::{AuthAction, AuthContext};
+use crate::branding::BrandingContext;
+use crate::i18n::t;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -17,6 +19,7 @@ pub struct LayoutProps {
 #[function_component(AppLayout)]
 pub fn app_layout(props: &LayoutProps) -> Html {
     let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
+    let branding = use_context::<BrandingContext>().expect("BrandingContext must be provided");
     let navigator = use_navigator().expect("Navigator must be available");
 
     if auth.loading {
@@ -122,6 +125,22 @@ pub fn app_layout(props: &LayoutProps) -> Html {
         current_route,
         Some(Route::Scrapers | Route::ScraperAdd | Route::ScraperEdit { .. })
     );
+    let is_profile = matches!(current_route, Some(Route::Profile));
+    let is_settings = matches!(current_route, Some(Route::Settings));
+    let is_admin = matches!(
+        current_route,
+        Some(
+            Route::AdminDashboard
+                | Route::AdminUsers
+                | Route::AdminUserAdd
+                | Route::AdminUserEdit { .. }
+                | Route::AdminConfiguration
+                | Route::AdminErrors
+                | Route::AdminErrorDetail { .. }
+        )
+    );
+    let is_user_admin = user.roles.iter().any(|r| r == "ROLE_ADMIN");
+    let loc = user.locale.as_str();
 
     let search_term = use_state(String::new);
     let autocomplete = use_state(|| Option::<AutocompleteResultDto>::None);
@@ -188,7 +207,16 @@ pub fn app_layout(props: &LayoutProps) -> Html {
     html! {
         <div class="app-shell" data-testid="app-shell">
             <aside class="sidebar">
-                <div class="sidebar-brand">{"Koillection"}</div>
+                <div class="sidebar-brand" data-testid="sidebar-brand">
+                    if let Some(ref logo_path) = branding.config.app_logo {
+                        <img
+                            src={format!("/{logo_path}")}
+                            alt=""
+                            style="width: 24px; height: 24px; object-fit: contain; vertical-align: middle; margin-right: 0.5rem;"
+                        />
+                    }
+                    { &branding.config.app_name }
+                </div>
                 <ul class="sidebar-nav">
                     <li>
                         <Link<Route> to={Route::Collections} classes={if is_collections { "active" } else { "" }}>
@@ -272,9 +300,26 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                     </li>
                     <li>
                         <Link<Route> to={Route::Scrapers} classes={if is_scrapers { "active" } else { "" }}>
-                            <span data-testid="nav-scrapers">{"Scrapers"}</span>
+                            <span data-testid="nav-scrapers">{ t(loc, "nav.scrapers") }</span>
                         </Link<Route>>
                     </li>
+                    <li>
+                        <Link<Route> to={Route::Profile} classes={if is_profile { "active" } else { "" }}>
+                            <span data-testid="nav-profile">{ t(loc, "nav.profile") }</span>
+                        </Link<Route>>
+                    </li>
+                    <li>
+                        <Link<Route> to={Route::Settings} classes={if is_settings { "active" } else { "" }}>
+                            <span data-testid="nav-settings">{ t(loc, "nav.settings") }</span>
+                        </Link<Route>>
+                    </li>
+                    if is_user_admin {
+                        <li>
+                            <Link<Route> to={Route::AdminDashboard} classes={if is_admin { "active" } else { "" }}>
+                                <span data-testid="nav-admin">{ t(loc, "nav.admin") }</span>
+                            </Link<Route>>
+                        </li>
+                    }
                 </ul>
             </aside>
             <div class="main-area">

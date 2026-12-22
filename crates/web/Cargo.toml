@@ -13,13 +13,19 @@ serde.workspace = true
 serde_json.workspace = true
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
+    "Document",
+    "Element",
     "File",
     "FileList",
     "FormData",
+    "HtmlElement",
+    "HtmlHeadElement",
     "HtmlInputElement",
     "HtmlSelectElement",
     "HtmlTextAreaElement",
     "Location",
+    "MediaQueryList",
+    "Node",
     "Window",
 ] }
 yew = { version = "0.21", features = ["csr"] }

@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod advanced_search;
 pub mod album_detail;
 pub mod album_form;
@@ -17,8 +18,10 @@ pub mod item_form;
 pub mod loans;
 pub mod login;
 pub mod photo_form;
+pub mod profile;
 pub mod scrapers;
 pub mod search;
+pub mod settings;
 pub mod shared;
 pub mod signatures;
 pub mod statistics;

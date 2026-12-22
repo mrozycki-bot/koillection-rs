@@ -501,32 +501,79 @@ export class YewSpaAdapter implements AppAdapter {
     return (await errBanner.textContent()) ?? '';
   }
 
-  // --- Stage 11+ placeholders ---
+  // --- Stage 11: Profile, Settings & Admin ---
 
-  async updateSettings(_opts: {
+  async updateSettings(opts: {
     visibility?: 'public' | 'internal' | 'private';
     theme?: 'light' | 'dark' | 'browser';
     wishlistsEnabled?: boolean;
   }): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/settings');
+    await expect(this.page.getByTestId('settings-form')).toBeVisible();
+
+    if (opts.visibility) {
+      await this.page.getByTestId('settings-visibility').selectOption(opts.visibility);
+    }
+    if (opts.theme) {
+      await this.page.getByTestId('settings-theme').selectOption(opts.theme);
+    }
+    if (opts.wishlistsEnabled !== undefined) {
+      const cb = this.page.getByTestId('settings-wishlists-enabled');
+      if (opts.wishlistsEnabled) {
+        await cb.check();
+      } else {
+        await cb.uncheck();
+      }
+    }
+
+    await this.page.getByTestId('settings-submit').click();
+    await expect(this.page.getByTestId('settings-success')).toBeVisible();
   }
 
   async openAdminDashboard(): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/admin');
+    await expect(this.page.getByTestId('admin-dashboard-page')).toBeVisible();
+    await expect(this.page.getByTestId('admin-counts-grid')).toBeVisible();
   }
 
-  async adminCreateUser(_username: string, _email: string, _password: string): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+  async adminCreateUser(username: string, email: string, password: string): Promise<void> {
+    await this.page.goto('/admin/users/add');
+    await expect(this.page.getByTestId('admin-user-form')).toBeVisible();
+    await this.page.getByTestId('admin-user-username').fill(username);
+    await this.page.getByTestId('admin-user-email').fill(email);
+    await this.page.getByTestId('admin-user-password').fill(password);
+    await this.page.getByTestId('admin-user-submit').click();
+    await expect(this.page).toHaveURL(/\/admin\/users$/);
+    await expect(this.page.getByTestId('admin-users-table')).toBeVisible();
   }
 
-  async adminUpdateConfiguration(_opts: {
+  async adminUpdateConfiguration(opts: {
     appName?: string;
     enableScraping?: boolean;
   }): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/admin/configuration');
+    await expect(this.page.getByTestId('admin-config-form')).toBeVisible();
+
+    if (opts.appName !== undefined) {
+      await this.page.getByTestId('admin-config-app-name').fill(opts.appName);
+    }
+    if (opts.enableScraping !== undefined) {
+      const cb = this.page.getByTestId('admin-config-enable-scraping');
+      if (opts.enableScraping) {
+        await cb.check();
+      } else {
+        await cb.uncheck();
+      }
+    }
+
+    await this.page.getByTestId('admin-config-submit').click();
+    await expect(this.page.getByTestId('admin-config-success')).toBeVisible();
   }
 
   async adminRefreshCaches(): Promise<void> {
-    throw new Error('Not implemented in Stage 2');
+    await this.page.goto('/admin');
+    await expect(this.page.getByTestId('admin-refresh-caches-btn')).toBeVisible();
+    await this.page.getByTestId('admin-refresh-caches-btn').click();
+    await expect(this.page.getByTestId('admin-refresh-caches-success')).toBeVisible();
   }
 }

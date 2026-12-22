@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod advanced_searches;
 pub mod albums;
 pub mod auth;
@@ -12,7 +13,10 @@ pub mod inventories;
 pub mod items;
 pub mod loans;
 pub mod logs;
+pub mod me;
+pub mod metrics;
 pub mod photos;
+pub mod public_config;
 pub mod scrapers;
 pub mod search;
 pub mod shared;
@@ -58,6 +62,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/docs.json", get(docs::api_docs_openapi))
         .route("/api/docs.jsonld", get(docs::api_docs_hydra))
         .route("/api/contexts/{name}", get(docs::api_context))
+        // Public config, PWA manifest & Prometheus metrics (no auth required)
+        .route("/api/config/public", get(public_config::get_public_config))
+        .route("/manifest.json", get(public_config::get_manifest))
+        .route("/api/metrics", get(metrics::get_metrics))
         // Auth endpoints
         .route(
             "/api/authentication_token",
@@ -514,7 +522,15 @@ pub fn build_router(state: AppState) -> Router {
             "/api/shared/{username}/statistics",
             get(statistics::get_shared_statistics),
         )
-        // SPA DisplayConfiguration endpoints
+        // SPA Profile, Settings & DisplayConfiguration endpoints
+        .route(
+            "/api/me",
+            get(me::get_me).patch(me::update_me).put(me::update_me),
+        )
+        .route(
+            "/api/me/avatar",
+            post(me::upload_avatar).delete(me::delete_avatar),
+        )
         .route(
             "/api/me/display-configurations",
             get(display_configurations::get_root_display_configurations),
@@ -525,6 +541,31 @@ pub fn build_router(state: AppState) -> Router {
                 .put(display_configurations::update_display_configuration)
                 .patch(display_configurations::update_display_configuration),
         )
+        // Admin endpoints (ROLE_ADMIN required)
+        .route("/api/admin/dashboard", get(admin::get_dashboard))
+        .route(
+            "/api/admin/users",
+            get(admin::list_users).post(admin::create_user),
+        )
+        .route(
+            "/api/admin/users/{id}",
+            get(admin::get_user)
+                .put(admin::update_user)
+                .patch(admin::update_user)
+                .delete(admin::delete_user),
+        )
+        .route(
+            "/api/admin/configuration",
+            get(admin::get_configuration).put(admin::update_configuration),
+        )
+        .route(
+            "/api/admin/configuration/logo",
+            post(admin::upload_logo).delete(admin::delete_logo),
+        )
+        .route("/api/admin/errors", get(admin::list_errors))
+        .route("/api/admin/errors/{id}", get(admin::get_error))
+        .route("/api/admin/refresh-caches", post(admin::refresh_caches))
+        .route("/api/admin/export/images", get(admin::export_all_images))
         // Protected catch-all for any /api/* route not yet implemented (enforces 401 when unauthenticated)
         .route("/api/{*rest}", axum::routing::any(protected_api_fallback));
 

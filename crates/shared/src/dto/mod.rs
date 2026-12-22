@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod album;
 pub mod auth;
 pub mod choice_list;
@@ -19,6 +20,7 @@ pub mod tools;
 pub mod user;
 pub mod wishlist;
 
+pub use admin::*;
 pub use album::*;
 pub use auth::*;
 pub use choice_list::*;

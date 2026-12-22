@@ -48,6 +48,58 @@ pub fn build_images_zip(uploads_dir: &Path, user_id: &str) -> Result<Vec<u8>, Ap
     Ok(finished.into_inner())
 }
 
+/// Builds a ZIP archive of all uploaded files across all users (excluding temporary import drafts).
+pub fn build_all_images_zip(uploads_dir: &Path) -> Result<Vec<u8>, ApiError> {
+    let cursor = Cursor::new(Vec::new());
+    let mut zip = ZipWriter::new(cursor);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    if uploads_dir.is_dir() {
+        add_dir_files_relative(&mut zip, uploads_dir, uploads_dir, options)?;
+    }
+
+    let finished = zip
+        .finish()
+        .map_err(|err| ApiError::internal(format!("Failed to finalize all-images ZIP: {err}")))?;
+    Ok(finished.into_inner())
+}
+
+fn add_dir_files_relative(
+    zip: &mut ZipWriter<Cursor<Vec<u8>>>,
+    root: &Path,
+    dir: &Path,
+    options: SimpleFileOptions,
+) -> Result<(), ApiError> {
+    let entries = fs::read_dir(dir)
+        .map_err(|err| ApiError::internal(format!("Failed to read uploads directory: {err}")))?;
+
+    let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+
+    for path in paths {
+        if path.file_name().and_then(|n| n.to_str()) == Some("import_drafts") {
+            continue;
+        }
+        if path.is_dir() {
+            add_dir_files_relative(zip, root, &path, options)?;
+        } else if path.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let bytes = fs::read(&path)
+                .map_err(|err| ApiError::internal(format!("Failed to read upload file: {err}")))?;
+            zip.start_file(&rel, options)
+                .map_err(|err| ApiError::internal(format!("Failed to add ZIP entry: {err}")))?;
+            zip.write_all(&bytes)
+                .map_err(|err| ApiError::internal(format!("Failed to write ZIP entry: {err}")))?;
+        }
+    }
+
+    Ok(())
+}
+
 fn add_dir_files_flat(
     zip: &mut ZipWriter<Cursor<Vec<u8>>>,
     dir: &Path,

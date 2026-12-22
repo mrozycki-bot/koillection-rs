@@ -15,6 +15,46 @@
   --shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
 }
 
+:root[data-theme="dark"],
+html.theme-dark {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-alt: #334155;
+  --border: #334155;
+  --text: #f1f5f9;
+  --text-muted: #94a3b8;
+  --primary: #26a69a;
+  --primary-hover: #00897b;
+  --danger: #ef5350;
+  --danger-bg: #451a1a;
+  --sidebar-bg: #0b1120;
+  --sidebar-text: #e2e8f0;
+  --shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+}
+
+.admin-tabs {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+
+.success-banner {
+  background: #e6f4ea;
+  color: #137333;
+  border: 1px solid #a8dab5;
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.92rem;
+}
+
+html.theme-dark .success-banner {
+  background: #143625;
+  color: #81c995;
+  border-color: #1e5638;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;

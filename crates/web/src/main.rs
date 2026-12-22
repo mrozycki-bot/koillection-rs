@@ -1,7 +1,9 @@
 mod api;
 mod app;
 mod auth;
+mod branding;
 mod components;
+mod i18n;
 mod pages;
 mod router;
 

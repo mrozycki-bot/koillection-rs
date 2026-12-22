@@ -1,12 +1,16 @@
 pub mod advanced_search;
 pub mod cached_values;
 pub mod color_picker;
+pub mod configuration;
 pub mod datum_validation;
+pub mod error_logger;
 pub mod export;
 pub mod import_archive;
 pub mod import_service;
 pub mod item_name_guesser;
+pub mod latest_release;
 pub mod logging;
+pub mod metrics;
 pub mod scraper_engine;
 pub mod ssrf;
 pub mod statistics;

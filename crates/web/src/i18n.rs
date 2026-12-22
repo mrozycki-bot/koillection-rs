@@ -1,0 +1,104 @@
+/// Supported Koillection community locale codes and human-readable names.
+pub const SUPPORTED_LOCALES: [(&str, &str); 14] = [
+    ("en", "English"),
+    ("fr", "Français"),
+    ("de", "Deutsch"),
+    ("es", "Español"),
+    ("it", "Italiano"),
+    ("nl", "Nederlands"),
+    ("pt-BR", "Português (Brasil)"),
+    ("pl", "Polski"),
+    ("ru", "Русский"),
+    ("uk", "Українська"),
+    ("zh-CN", "简体中文"),
+    ("zh-TW", "繁體中文"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+];
+
+/// Lightweight i18n translator supporting English (`en`), French (`fr`), and fallback to English.
+pub fn t(locale: &str, key: &'static str) -> &'static str {
+    let lang = locale.split(['-', '_']).next().unwrap_or("en");
+    if lang.eq_ignore_ascii_case("fr") {
+        if let Some(val) = translate_fr(key) {
+            return val;
+        }
+    }
+    translate_en(key)
+}
+
+fn translate_fr(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "nav.collections" => "Collections",
+        "nav.tags" => "Étiquettes",
+        "nav.tag_categories" => "Catégories d'étiquettes",
+        "nav.templates" => "Modèles",
+        "nav.choice_lists" => "Listes de choix",
+        "nav.signatures" => "Signatures",
+        "nav.wishlists" => "Listes de souhaits",
+        "nav.albums" => "Albums",
+        "nav.loans" => "Prêts",
+        "nav.inventories" => "Inventaires",
+        "nav.history" => "Historique",
+        "nav.search" => "Recherche",
+        "nav.advanced_search" => "Recherche avancée",
+        "nav.statistics" => "Statistiques",
+        "nav.tools" => "Outils",
+        "nav.imports" => "Imports",
+        "nav.scrapers" => "Scrapers",
+        "nav.profile" => "Profil",
+        "nav.settings" => "Paramètres",
+        "nav.admin" => "Administration",
+        "nav.logout" => "Déconnexion",
+        "profile.title" => "Profil",
+        "settings.title" => "Paramètres",
+        "admin.title" => "Administration",
+        "admin.dashboard" => "Tableau de bord",
+        "admin.users" => "Utilisateurs",
+        "admin.configuration" => "Configuration",
+        "admin.errors" => "Erreurs",
+        "common.save" => "Enregistrer",
+        "common.cancel" => "Annuler",
+        "common.delete" => "Supprimer",
+        "common.edit" => "Modifier",
+        _ => return None,
+    })
+}
+
+fn translate_en(key: &'static str) -> &'static str {
+    match key {
+        "nav.collections" => "Collections",
+        "nav.tags" => "Tags",
+        "nav.tag_categories" => "Tag Categories",
+        "nav.templates" => "Templates",
+        "nav.choice_lists" => "Choice Lists",
+        "nav.signatures" => "Signatures",
+        "nav.wishlists" => "Wishlists",
+        "nav.albums" => "Albums",
+        "nav.loans" => "Loans",
+        "nav.inventories" => "Inventories",
+        "nav.history" => "History",
+        "nav.search" => "Search",
+        "nav.advanced_search" => "Advanced Search",
+        "nav.statistics" => "Statistics",
+        "nav.tools" => "Tools",
+        "nav.imports" => "Imports",
+        "nav.scrapers" => "Scrapers",
+        "nav.profile" => "Profile",
+        "nav.settings" => "Settings",
+        "nav.admin" => "Admin",
+        "nav.logout" => "Logout",
+        "profile.title" => "Profile",
+        "settings.title" => "Settings",
+        "admin.title" => "Administration",
+        "admin.dashboard" => "Dashboard",
+        "admin.users" => "Users",
+        "admin.configuration" => "Configuration",
+        "admin.errors" => "Errors",
+        "common.save" => "Save",
+        "common.cancel" => "Cancel",
+        "common.delete" => "Delete",
+        "common.edit" => "Edit",
+        _ => key,
+    }
+}

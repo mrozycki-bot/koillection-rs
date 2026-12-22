@@ -114,6 +114,24 @@ pub enum Route {
     ScraperAdd,
     #[at("/scrapers/:id/edit")]
     ScraperEdit { id: String },
+    #[at("/profile")]
+    Profile,
+    #[at("/settings")]
+    Settings,
+    #[at("/admin")]
+    AdminDashboard,
+    #[at("/admin/users")]
+    AdminUsers,
+    #[at("/admin/users/add")]
+    AdminUserAdd,
+    #[at("/admin/users/:id/edit")]
+    AdminUserEdit { id: String },
+    #[at("/admin/configuration")]
+    AdminConfiguration,
+    #[at("/admin/errors")]
+    AdminErrors,
+    #[at("/admin/errors/:id")]
+    AdminErrorDetail { id: String },
     #[at("/user/:username")]
     SharedProfile { username: String },
     #[at("/user/:username/collections")]
