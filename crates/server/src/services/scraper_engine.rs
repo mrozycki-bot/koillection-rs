@@ -11,6 +11,7 @@ use regex::Regex;
 use scraper::{Html, Node};
 use sxd_document::dom::{Document, Element};
 use sxd_document::Package;
+use sxd_xpath::nodeset::Node as XPathNode;
 use sxd_xpath::{Context, Factory, Value as XPathValue};
 use url::Url;
 
@@ -35,6 +36,9 @@ static TEMPLATE_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
 static NOSCRIPT_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)<noscript\b[^>]*>.*?</noscript>").expect("valid noscript regex")
 });
+
+static WHITESPACE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[ \n\r\t\x0C]+").expect("valid whitespace regex"));
 
 static PRICE_STRIP_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[^0-9.,]").expect("valid price strip regex"));
@@ -470,6 +474,14 @@ pub fn extract_xpath_template(
     format_values(&values, datum_type, scraped_url)
 }
 
+/// Text as a browser shows it, like `Crawler::text` in the PHP version. Non-breaking spaces stay.
+fn collapse_whitespace(text: &str) -> String {
+    WHITESPACE_RE
+        .replace_all(text, " ")
+        .trim_matches(' ')
+        .to_string()
+}
+
 fn evaluate_single_xpath(
     factory: &Factory,
     context: &Context<'_>,
@@ -487,7 +499,10 @@ fn evaluate_single_xpath(
         XPathValue::Nodeset(ns) => ns
             .document_order()
             .into_iter()
-            .map(|n| n.string_value().trim().to_string())
+            .map(|node| match node {
+                XPathNode::Attribute(_) => node.string_value().trim().to_string(),
+                _ => collapse_whitespace(&node.string_value()),
+            })
             .collect(),
         XPathValue::String(s) => {
             let trimmed = s.trim();
@@ -1016,6 +1031,22 @@ mod tests {
             .as_deref(),
             Some("https://books.example.com/images/dune.jpg")
         );
+    }
+
+    #[test]
+    fn whitespace_of_elements_is_collapsed() {
+        let html = "<div title=' a  b '> The\n\t<b>Left  Hand</b> of\u{a0} Darkness\r\n </div>";
+        let package = html_to_sxd_package(html);
+        let doc = package.as_document();
+        for (path, datum_type, expected) in [
+            ("#//div#", "text", "The Left Hand of\u{a0} Darkness"),
+            ("#//div#", "textarea", "The Left Hand of\u{a0} Darkness"),
+            ("#//b/text()#", "text", "Left Hand"),
+            ("#//div/@title#", "text", "a  b"),
+        ] {
+            let value = extract_xpath_template(path, datum_type, &doc, None);
+            assert_eq!(value.as_deref(), Some(expected), "{path}");
+        }
     }
 
     fn definition(content_type: &str, name_path: &str) -> ScraperDefinition {
