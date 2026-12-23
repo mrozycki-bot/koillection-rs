@@ -1,11 +1,13 @@
-use koillection_shared::{TagCategoryCreateRequest, TagCategoryUpdateRequest};
+use koillection_shared::{TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::form_state::{use_load, use_page_open};
 use crate::components::layout::AppLayout;
+use crate::logic::changes::{changed, changed_color, changed_text, non_blank};
 use crate::pages::tag_categories::css_hex_color;
 use crate::router::Route;
 
@@ -17,100 +19,103 @@ pub struct TagCategoryFormProps {
 
 #[function_component(TagCategoryFormPage)]
 pub fn tag_category_form_page(props: &TagCategoryFormProps) -> Html {
-    let navigator = use_navigator().expect("Navigator must be available");
-    let is_edit = props.id.is_some();
+    let loader = {
+        let id = props.id.clone();
+        use_load(move || {
+            let id = id.clone();
+            async move {
+                Ok(match id {
+                    Some(id) => Some(api::fetch_tag_category(&id).await?),
+                    None => None,
+                })
+            }
+        })
+    };
+    let title = if props.id.is_some() {
+        "Edit Tag Category"
+    } else {
+        "Add Tag Category"
+    };
 
-    let label = use_state(String::new);
-    let description = use_state(String::new);
-    let color = use_state(|| "#3366ff".to_string());
+    html! {
+        <AppLayout {title}>
+            { loader.view(|tag_category| html! {
+                <TagCategoryForm tag_category={(*tag_category).clone()} />
+            }) }
+        </AppLayout>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct TagCategoryFormInnerProps {
+    /// `None` for a new tag category.
+    tag_category: Option<TagCategoryDto>,
+}
+
+#[function_component(TagCategoryForm)]
+fn tag_category_form(props: &TagCategoryFormInnerProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
+    let initial = |get: fn(&TagCategoryDto) -> &str, default: &str| {
+        props.tag_category.as_ref().map_or(default, get).to_string()
+    };
+
+    let saved = use_state(|| props.tag_category.clone());
+    let label = use_state(|| initial(|c| &c.label, ""));
+    let description = use_state(|| initial(|c| c.description.as_deref().unwrap_or_default(), ""));
+    let color = use_state(|| {
+        props
+            .tag_category
+            .as_ref()
+            .map_or_else(|| "#3366ff".to_string(), |c| css_hex_color(&c.color))
+    });
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
-    {
-        let id = props.id.clone();
-        let label = label.clone();
-        let description = description.clone();
-        let color = color.clone();
-        let error = error.clone();
-
-        use_effect_with(id, move |edit_id| {
-            if let Some(ref cid) = edit_id {
-                let cid = cid.clone();
-                spawn_local(async move {
-                    match api::fetch_tag_category(&cid).await {
-                        Ok(cat) => {
-                            label.set(cat.label);
-                            description.set(cat.description.unwrap_or_default());
-                            color.set(css_hex_color(&cat.color));
-                        }
-                        Err(err) => error.set(Some(err)),
-                    }
-                });
-            }
-            || ()
-        });
-    }
-
     let on_submit = {
-        let edit_id = props.id.clone();
+        let saved = saved.clone();
         let label = label.clone();
         let description = description.clone();
         let color = color.clone();
         let submitting = submitting.clone();
         let error = error.clone();
-        let navigator = navigator.clone();
 
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
             submitting.set(true);
             error.set(None);
 
-            let edit_id = edit_id.clone();
-            let label_val = (*label).clone();
-            let desc_val = (*description).clone();
-            let color_val = (*color).clone();
+            let saved = saved.clone();
+            let label = label.clone();
+            let description = description.clone();
+            let color = color.clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
+            let page_open = page_open.clone();
 
             spawn_local(async move {
-                let res = if let Some(cid) = edit_id {
-                    let req = TagCategoryUpdateRequest {
-                        label: Some(label_val),
-                        description: Some(if desc_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(desc_val)
-                        }),
-                        color: if color_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(color_val)
-                        },
+                let save = async {
+                    let tag_category = if let Some(ref old) = *saved {
+                        let req = TagCategoryUpdateRequest {
+                            label: changed(&old.label, &*label),
+                            description: changed_text(old.description.as_deref(), &description),
+                            color: changed_color(&css_hex_color(&old.color), &color),
+                        };
+                        api::update_tag_category(&old.id, &req).await?
+                    } else {
+                        let req = TagCategoryCreateRequest {
+                            label: (*label).clone(),
+                            description: non_blank(&description),
+                            color: non_blank(&color),
+                        };
+                        api::create_tag_category(&req).await?
                     };
-                    api::update_tag_category(&cid, &req).await
-                } else {
-                    let req = TagCategoryCreateRequest {
-                        label: label_val,
-                        description: if desc_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(desc_val)
-                        },
-                        color: if color_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(color_val)
-                        },
-                    };
-                    api::create_tag_category(&req).await
+                    Ok::<_, String>(tag_category)
                 };
-
-                match res {
-                    Ok(_) => {
-                        submitting.set(false);
-                        navigator.push(&Route::TagCategories);
-                    }
+                match save.await {
+                    Ok(_) if page_open.get() => navigator.push(&Route::TagCategories),
+                    Ok(_) => {}
                     Err(err) => {
                         error.set(Some(err));
                         submitting.set(false);
@@ -120,14 +125,14 @@ pub fn tag_category_form_page(props: &TagCategoryFormProps) -> Html {
         })
     };
 
-    let heading = if is_edit {
+    let heading = if saved.is_some() {
         "Edit Tag Category"
     } else {
         "Add Tag Category"
     };
 
     html! {
-        <AppLayout title={heading}>
+        <>
             <div class="card">
                 <h2>{ heading }</h2>
                 if let Some(ref err) = *error {
@@ -218,6 +223,6 @@ pub fn tag_category_form_page(props: &TagCategoryFormProps) -> Html {
                     </div>
                 </form>
             </div>
-        </AppLayout>
+        </>
     }
 }

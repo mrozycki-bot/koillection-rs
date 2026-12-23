@@ -9,7 +9,9 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::form_state::{use_load, use_page_open};
 use crate::components::layout::AppLayout;
+use crate::logic::changes::{changed, non_blank};
 use crate::router::Route;
 
 #[function_component(ScrapersPage)]
@@ -275,69 +277,72 @@ pub struct ScraperFormProps {
     pub id: Option<String>,
 }
 
+/// Data paths as the form edits them. Their position is their place in the list.
+fn path_inputs(scraper: &ScraperDto) -> Vec<ScraperPathInput> {
+    let paths = scraper.data_paths.iter().enumerate();
+    paths
+        .map(|(i, p)| ScraperPathInput {
+            name: p.name.clone(),
+            path_type: p.path_type.clone(),
+            path: p.path.clone(),
+            position: Some(i as i32),
+        })
+        .collect()
+}
+
 #[function_component(ScraperFormPage)]
 pub fn scraper_form_page(props: &ScraperFormProps) -> Html {
-    let navigator = use_navigator().expect("Navigator must be available");
-    let is_edit = props.id.is_some();
+    let loader = {
+        let id = props.id.clone();
+        use_load(move || {
+            let id = id.clone();
+            async move {
+                Ok(match id {
+                    Some(id) => Some(api::fetch_scraper(&id).await?),
+                    None => None,
+                })
+            }
+        })
+    };
+    let title = if props.id.is_some() {
+        "Edit Scraper"
+    } else {
+        "Add Scraper"
+    };
 
-    let name = use_state(String::new);
-    let scraper_type = use_state(|| "item".to_string());
-    let content_type = use_state(|| "html".to_string());
-    let url_pattern = use_state(String::new);
-    let name_path = use_state(String::new);
-    let image_path = use_state(String::new);
-    let price_path = use_state(String::new);
-    let headers = use_state(Vec::<ScraperHeaderDto>::new);
-    let data_paths = use_state(Vec::<ScraperPathInput>::new);
+    html! {
+        <AppLayout {title}>
+            { loader.view(|scraper| html! { <ScraperForm scraper={(*scraper).clone()} /> }) }
+        </AppLayout>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct ScraperFormInnerProps {
+    /// `None` for a new scraper.
+    scraper: Option<ScraperDto>,
+}
+
+#[function_component(ScraperForm)]
+fn scraper_form(props: &ScraperFormInnerProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
+    let saved = props.scraper.as_ref();
+    let is_edit = saved.is_some();
+    let initial =
+        |get: fn(&ScraperDto) -> &str, default: &str| saved.map_or(default, get).to_string();
+
+    let name = use_state(|| initial(|s| &s.name, ""));
+    let scraper_type = use_state(|| initial(|s| &s.scraper_type, "item"));
+    let content_type = use_state(|| initial(|s| &s.content_type, "html"));
+    let url_pattern = use_state(|| initial(|s| s.url_pattern.as_deref().unwrap_or_default(), ""));
+    let name_path = use_state(|| initial(|s| s.name_path.as_deref().unwrap_or_default(), ""));
+    let image_path = use_state(|| initial(|s| s.image_path.as_deref().unwrap_or_default(), ""));
+    let price_path = use_state(|| initial(|s| s.price_path.as_deref().unwrap_or_default(), ""));
+    let headers = use_state(|| saved.map(|s| s.headers.clone()).unwrap_or_default());
+    let data_paths = use_state(|| saved.map(path_inputs).unwrap_or_default());
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
-
-    {
-        let edit_id = props.id.clone();
-        let name = name.clone();
-        let scraper_type = scraper_type.clone();
-        let content_type = content_type.clone();
-        let url_pattern = url_pattern.clone();
-        let name_path = name_path.clone();
-        let image_path = image_path.clone();
-        let price_path = price_path.clone();
-        let headers = headers.clone();
-        let data_paths = data_paths.clone();
-        let error = error.clone();
-
-        use_effect_with(edit_id, move |id_opt| {
-            if let Some(ref sid) = *id_opt {
-                let sid = sid.clone();
-                spawn_local(async move {
-                    match api::fetch_scraper(&sid).await {
-                        Ok(s) => {
-                            name.set(s.name);
-                            scraper_type.set(s.scraper_type);
-                            content_type.set(s.content_type);
-                            url_pattern.set(s.url_pattern.unwrap_or_default());
-                            name_path.set(s.name_path.unwrap_or_default());
-                            image_path.set(s.image_path.unwrap_or_default());
-                            price_path.set(s.price_path.unwrap_or_default());
-                            headers.set(s.headers);
-                            data_paths.set(
-                                s.data_paths
-                                    .into_iter()
-                                    .map(|p| ScraperPathInput {
-                                        name: p.name,
-                                        path_type: p.path_type,
-                                        path: p.path,
-                                        position: Some(p.position),
-                                    })
-                                    .collect(),
-                            );
-                        }
-                        Err(err) => error.set(Some(err)),
-                    }
-                });
-            }
-            || ()
-        });
-    }
 
     let allowed_types: &[&str] = if *scraper_type == "item" {
         &DatumType::AVAILABLE_FOR_ITEM_SCRAPING
@@ -346,7 +351,7 @@ pub fn scraper_form_page(props: &ScraperFormProps) -> Html {
     };
 
     let on_submit = {
-        let edit_id = props.id.clone();
+        let saved = props.scraper.clone();
         let name = name.clone();
         let scraper_type = scraper_type.clone();
         let content_type = content_type.clone();
@@ -358,83 +363,70 @@ pub fn scraper_form_page(props: &ScraperFormProps) -> Html {
         let data_paths = data_paths.clone();
         let submitting = submitting.clone();
         let error = error.clone();
-        let navigator = navigator.clone();
 
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
             submitting.set(true);
             error.set(None);
 
-            let edit_id = edit_id.clone();
-            let name_val = (*name).clone();
-            let stype_val = (*scraper_type).clone();
-            let ctype_val = (*content_type).clone();
-            let pat_val = (*url_pattern).clone();
-            let npath_val = (*name_path).clone();
-            let ipath_val = (*image_path).clone();
-            let ppath_val = (*price_path).clone();
-            let hdrs_val = (*headers).clone();
-            let paths_val: Vec<ScraperPathInput> = (*data_paths)
+            let paths: Vec<ScraperPathInput> = (*data_paths)
                 .iter()
                 .enumerate()
                 .map(|(i, p)| ScraperPathInput {
-                    name: p.name.clone(),
-                    path_type: p.path_type.clone(),
-                    path: p.path.clone(),
                     position: Some(i as i32),
+                    ..p.clone()
                 })
                 .collect();
+            let saved = saved.clone();
+            let name = name.clone();
+            let scraper_type = scraper_type.clone();
+            let content_type = content_type.clone();
+            let url_pattern = url_pattern.clone();
+            let name_path = name_path.clone();
+            let image_path = image_path.clone();
+            let price_path = price_path.clone();
+            let headers = headers.clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
+            let page_open = page_open.clone();
 
             spawn_local(async move {
-                let res = if let Some(sid) = edit_id {
-                    let req = ScraperUpdateRequest {
-                        name: Some(name_val),
-                        scraper_type: Some(stype_val),
-                        content_type: Some(ctype_val),
-                        url_pattern: Some(pat_val),
-                        name_path: Some(npath_val),
-                        image_path: Some(ipath_val),
-                        price_path: Some(ppath_val),
-                        headers: Some(hdrs_val),
-                        data_paths: Some(paths_val),
+                let res = if let Some(old) = saved {
+                    // An empty text clears the value
+                    let changed_path = |saved: &Option<String>, now: &str| {
+                        changed(saved.as_deref().unwrap_or_default(), now)
                     };
-                    api::update_scraper(&sid, &req).await
+                    let req = ScraperUpdateRequest {
+                        name: changed(&old.name, &*name),
+                        scraper_type: changed(&old.scraper_type, &*scraper_type),
+                        content_type: changed(&old.content_type, &*content_type),
+                        url_pattern: changed_path(&old.url_pattern, &url_pattern),
+                        name_path: changed_path(&old.name_path, &name_path),
+                        image_path: changed_path(&old.image_path, &image_path),
+                        price_path: changed_path(&old.price_path, &price_path),
+                        headers: changed(&old.headers, &*headers),
+                        data_paths: changed(&path_inputs(&old), &paths),
+                    };
+                    api::update_scraper(&old.id, &req).await
                 } else {
                     let req = ScraperCreateRequest {
-                        name: name_val,
-                        scraper_type: stype_val,
-                        content_type: ctype_val,
-                        url_pattern: if pat_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(pat_val)
-                        },
-                        name_path: if npath_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(npath_val)
-                        },
-                        image_path: if ipath_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(ipath_val)
-                        },
-                        price_path: if ppath_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(ppath_val)
-                        },
-                        headers: hdrs_val,
-                        data_paths: paths_val,
+                        name: (*name).clone(),
+                        scraper_type: (*scraper_type).clone(),
+                        content_type: (*content_type).clone(),
+                        url_pattern: non_blank(&url_pattern),
+                        name_path: non_blank(&name_path),
+                        image_path: non_blank(&image_path),
+                        price_path: non_blank(&price_path),
+                        headers: (*headers).clone(),
+                        data_paths: paths,
                     };
                     api::create_scraper(&req).await
                 };
 
                 match res {
-                    Ok(_) => navigator.push(&Route::Scrapers),
+                    Ok(_) if page_open.get() => navigator.push(&Route::Scrapers),
+                    Ok(_) => {}
                     Err(err) => {
                         error.set(Some(err));
                         submitting.set(false);
@@ -445,7 +437,6 @@ pub fn scraper_form_page(props: &ScraperFormProps) -> Html {
     };
 
     html! {
-        <AppLayout title={if is_edit { "Edit Scraper" } else { "Add Scraper" }}>
             <div class="page-content">
                 <div class="page-header">
                     <h1>{ if is_edit { "Edit Scraper" } else { "Add Scraper" } }</h1>
@@ -747,6 +738,5 @@ pub fn scraper_form_page(props: &ScraperFormProps) -> Html {
                     </div>
                 </form>
             </div>
-        </AppLayout>
     }
 }

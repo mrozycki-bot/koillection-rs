@@ -1,11 +1,13 @@
-use koillection_shared::{ChoiceListCreateRequest, ChoiceListUpdateRequest};
+use koillection_shared::{ChoiceListCreateRequest, ChoiceListDto, ChoiceListUpdateRequest};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::form_state::{use_load, use_page_open};
 use crate::components::layout::AppLayout;
+use crate::logic::changes::changed;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -14,41 +16,133 @@ pub struct ChoiceListFormProps {
     pub id: Option<String>,
 }
 
+/// Choices to save: without blank ones, and new ones trimmed. Saved choices stay exactly as they
+/// are, because items refer to them by their text.
+fn cleaned_choices(saved: &[String], choices: &[String]) -> Vec<String> {
+    choices
+        .iter()
+        .filter(|choice| !choice.trim().is_empty())
+        .map(|choice| {
+            if saved.contains(choice) {
+                choice.clone()
+            } else {
+                choice.trim().to_string()
+            }
+        })
+        .collect()
+}
+
 #[function_component(ChoiceListFormPage)]
 pub fn choice_list_form_page(props: &ChoiceListFormProps) -> Html {
-    let navigator = use_navigator().expect("Navigator must be available");
-    let is_edit = props.id.is_some();
+    let loader = {
+        let id = props.id.clone();
+        use_load(move || {
+            let id = id.clone();
+            async move {
+                Ok(match id {
+                    Some(id) => Some(api::fetch_choice_list(&id).await?),
+                    None => None,
+                })
+            }
+        })
+    };
+    let title = if props.id.is_some() {
+        "Edit Choice List"
+    } else {
+        "Add Choice List"
+    };
 
-    let name = use_state(String::new);
-    let choices = use_state(|| vec![String::new()]);
+    html! {
+        <AppLayout {title}>
+            { loader.view(|choice_list| html! {
+                <ChoiceListForm choice_list={(*choice_list).clone()} />
+            }) }
+        </AppLayout>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct ChoiceListFormInnerProps {
+    /// `None` for a new choice list.
+    choice_list: Option<ChoiceListDto>,
+}
+
+#[function_component(ChoiceListForm)]
+fn choice_list_form(props: &ChoiceListFormInnerProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
+    let initial = |get: fn(&ChoiceListDto) -> &str, default: &str| {
+        props.choice_list.as_ref().map_or(default, get).to_string()
+    };
+
+    let saved = use_state(|| props.choice_list.clone());
+    let name = use_state(|| initial(|c| &c.name, ""));
+    let choices = use_state(|| {
+        let saved = props.choice_list.as_ref().map(|c| c.choices.clone());
+        saved
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| vec![String::new()])
+    });
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
-    {
-        let id = props.id.clone();
+    let on_submit = {
+        let saved = saved.clone();
         let name = name.clone();
         let choices = choices.clone();
+        let submitting = submitting.clone();
         let error = error.clone();
-        use_effect_with(id, move |edit_id| {
-            let edit_id = edit_id.clone();
+
+        Callback::from(move |e: SubmitEvent| {
+            e.prevent_default();
+            submitting.set(true);
+            error.set(None);
+
+            let saved = saved.clone();
+            let name = name.clone();
+            let choices = choices.clone();
+            let submitting = submitting.clone();
+            let error = error.clone();
+            let navigator = navigator.clone();
+            let page_open = page_open.clone();
+
             spawn_local(async move {
-                if let Some(ref cid) = edit_id {
-                    match api::fetch_choice_list(cid).await {
-                        Ok(cl) => {
-                            name.set(cl.name);
-                            choices.set(if cl.choices.is_empty() {
-                                vec![String::new()]
-                            } else {
-                                cl.choices
-                            });
-                        }
-                        Err(err) => error.set(Some(err)),
+                let save = async {
+                    let choice_list = if let Some(ref old) = *saved {
+                        let req = ChoiceListUpdateRequest {
+                            name: changed(&old.name, &*name),
+                            choices: changed(
+                                &old.choices,
+                                &cleaned_choices(&old.choices, &choices),
+                            ),
+                        };
+                        api::update_choice_list(&old.id, &req).await?
+                    } else {
+                        let req = ChoiceListCreateRequest {
+                            name: (*name).clone(),
+                            choices: cleaned_choices(&[], &choices),
+                        };
+                        api::create_choice_list(&req).await?
+                    };
+                    Ok::<_, String>(choice_list)
+                };
+                match save.await {
+                    Ok(_) if page_open.get() => navigator.push(&Route::ChoiceLists),
+                    Ok(_) => {}
+                    Err(err) => {
+                        error.set(Some(err));
+                        submitting.set(false);
                     }
                 }
             });
-            || ()
-        });
-    }
+        })
+    };
+
+    let heading = if saved.is_some() {
+        "Edit Choice List"
+    } else {
+        "Add Choice List"
+    };
 
     let on_add_choice = {
         let choices = choices.clone();
@@ -59,70 +153,8 @@ pub fn choice_list_form_page(props: &ChoiceListFormProps) -> Html {
         })
     };
 
-    let on_submit = {
-        let edit_id = props.id.clone();
-        let name = name.clone();
-        let choices = choices.clone();
-        let submitting = submitting.clone();
-        let error = error.clone();
-        let navigator = navigator.clone();
-
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
-            submitting.set(true);
-            error.set(None);
-
-            let edit_id = edit_id.clone();
-            let name_val = (*name).clone();
-            let cleaned_choices: Vec<String> = choices
-                .iter()
-                .map(|c| c.trim().to_string())
-                .filter(|c| !c.is_empty())
-                .collect();
-            let submitting = submitting.clone();
-            let error = error.clone();
-            let navigator = navigator.clone();
-
-            spawn_local(async move {
-                let res = if let Some(cid) = edit_id {
-                    api::update_choice_list(
-                        &cid,
-                        &ChoiceListUpdateRequest {
-                            name: Some(name_val),
-                            choices: Some(cleaned_choices),
-                        },
-                    )
-                    .await
-                } else {
-                    api::create_choice_list(&ChoiceListCreateRequest {
-                        name: name_val,
-                        choices: cleaned_choices,
-                    })
-                    .await
-                };
-
-                match res {
-                    Ok(_) => {
-                        submitting.set(false);
-                        navigator.push(&Route::ChoiceLists);
-                    }
-                    Err(err) => {
-                        error.set(Some(err));
-                        submitting.set(false);
-                    }
-                }
-            });
-        })
-    };
-
-    let heading = if is_edit {
-        "Edit Choice List"
-    } else {
-        "Add Choice List"
-    };
-
     html! {
-        <AppLayout title={heading}>
+        <>
             <div class="card">
                 <h2>{ heading }</h2>
                 if let Some(ref err) = *error {
@@ -206,6 +238,6 @@ pub fn choice_list_form_page(props: &ChoiceListFormProps) -> Html {
                     </div>
                 </form>
             </div>
-        </AppLayout>
+        </>
     }
 }

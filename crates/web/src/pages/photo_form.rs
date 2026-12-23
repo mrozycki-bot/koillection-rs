@@ -1,11 +1,13 @@
-use koillection_shared::{album_iri, extract_id_from_iri, PhotoCreateRequest, PhotoUpdateRequest};
+use koillection_shared::{album_iri, PhotoCreateRequest, PhotoDto, PhotoUpdateRequest};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::form_state::{image_error, use_load, use_page_open};
 use crate::components::layout::AppLayout;
+use crate::logic::changes::{changed, changed_text, linked_id, non_blank};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -16,63 +18,70 @@ pub struct PhotoFormProps {
     pub photo_id: Option<String>,
 }
 
+/// The part of the date that the form shows. The time is kept unless the date changes.
+fn taken_on(photo: &PhotoDto) -> &str {
+    let taken_at = photo.taken_at.as_deref();
+    taken_at.and_then(|date| date.get(..10)).unwrap_or_default()
+}
+
 #[function_component(PhotoFormPage)]
 pub fn photo_form_page(props: &PhotoFormProps) -> Html {
-    let navigator = use_navigator().expect("Navigator must be available");
-    let is_edit = props.photo_id.is_some();
+    let loader = {
+        let id = props.photo_id.clone();
+        use_load(move || {
+            let id = id.clone();
+            async move {
+                Ok(match id {
+                    Some(id) => Some(api::fetch_photo(&id).await?),
+                    None => None,
+                })
+            }
+        })
+    };
+    let title = if props.photo_id.is_some() {
+        "Edit Photo"
+    } else {
+        "Add Photo"
+    };
 
-    let title = use_state(String::new);
-    let album_id = use_state(|| props.default_album_id.clone().unwrap_or_default());
-    let comment = use_state(String::new);
-    let place = use_state(String::new);
-    let taken_at = use_state(String::new);
-    let visibility = use_state(|| "public".to_string());
-    let existing_image = use_state(|| None::<String>);
+    html! {
+        <AppLayout {title}>
+            { loader.view(|photo| html! {
+                <PhotoForm photo={(*photo).clone()} album_id={props.default_album_id.clone().unwrap_or_default()} />
+            }) }
+        </AppLayout>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct PhotoFormInnerProps {
+    /// `None` for a new photo.
+    photo: Option<PhotoDto>,
+    album_id: String,
+}
+
+#[function_component(PhotoForm)]
+fn photo_form(props: &PhotoFormInnerProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
+    let initial = |get: fn(&PhotoDto) -> &str, default: &str| {
+        props.photo.as_ref().map_or(default, get).to_string()
+    };
+
+    // What the server has. A new photo gets it with the first successful request.
+    let saved = use_state(|| props.photo.clone());
+    let title = use_state(|| initial(|p| &p.title, ""));
+    let album_id = use_state(|| initial(|p| linked_id(Some(&p.album)), &props.album_id));
+    let comment = use_state(|| initial(|p| p.comment.as_deref().unwrap_or_default(), ""));
+    let place = use_state(|| initial(|p| p.place.as_deref().unwrap_or_default(), ""));
+    let taken_at = use_state(|| initial(taken_on, ""));
+    let visibility = use_state(|| initial(|p| &p.visibility, "public"));
     let selected_file = use_state(|| None::<File>);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
-    {
-        let photo_id = props.photo_id.clone();
-        let title = title.clone();
-        let album_id = album_id.clone();
-        let comment = comment.clone();
-        let place = place.clone();
-        let taken_at = taken_at.clone();
-        let visibility = visibility.clone();
-        let existing_image = existing_image.clone();
-        let error = error.clone();
-
-        use_effect_with(photo_id, move |edit_id| {
-            if let Some(ref pid) = *edit_id {
-                let pid = pid.clone();
-                spawn_local(async move {
-                    match api::fetch_photo(&pid).await {
-                        Ok(photo) => {
-                            title.set(photo.title);
-                            album_id.set(extract_id_from_iri(&photo.album).to_string());
-                            comment.set(photo.comment.unwrap_or_default());
-                            place.set(photo.place.unwrap_or_default());
-                            let date_only = photo
-                                .taken_at
-                                .as_deref()
-                                .and_then(|s| s.get(..10))
-                                .unwrap_or("")
-                                .to_string();
-                            taken_at.set(date_only);
-                            visibility.set(photo.visibility);
-                            existing_image.set(photo.image);
-                        }
-                        Err(err) => error.set(Some(err)),
-                    }
-                });
-            }
-            || ()
-        });
-    }
-
     let on_submit = {
-        let edit_id = props.photo_id.clone();
+        let saved = saved.clone();
         let title = title.clone();
         let album_id = album_id.clone();
         let comment = comment.clone();
@@ -82,84 +91,63 @@ pub fn photo_form_page(props: &PhotoFormProps) -> Html {
         let selected_file = selected_file.clone();
         let submitting = submitting.clone();
         let error = error.clone();
-        let navigator = navigator.clone();
 
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
             submitting.set(true);
             error.set(None);
 
-            let edit_id = edit_id.clone();
-            let title_val = (*title).clone();
-            let alb_id = (*album_id).clone();
-            let comment_val = (*comment).clone();
-            let place_val = (*place).clone();
-            let taken_val = (*taken_at).clone();
-            let vis_val = (*visibility).clone();
-            let file_opt = (*selected_file).clone();
+            let saved = saved.clone();
+            let title = title.clone();
+            let album_id = album_id.clone();
+            let comment = comment.clone();
+            let place = place.clone();
+            let taken_at = taken_at.clone();
+            let visibility = visibility.clone();
+            let selected_file = selected_file.clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
+            let page_open = page_open.clone();
 
             spawn_local(async move {
-                let result = if let Some(pid) = edit_id {
-                    let req = PhotoUpdateRequest {
-                        title: Some(title_val),
-                        album: Some(album_iri(&alb_id)),
-                        comment: Some(if comment_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(comment_val)
-                        }),
-                        place: Some(if place_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(place_val)
-                        }),
-                        taken_at: Some(if taken_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(taken_val)
-                        }),
-                        visibility: Some(vis_val),
+                let save = async {
+                    let photo = if let Some(ref old) = *saved {
+                        let req = PhotoUpdateRequest {
+                            title: changed(&old.title, &*title),
+                            // The form cannot move a photo to another album
+                            album: None,
+                            comment: changed_text(old.comment.as_deref(), &comment),
+                            place: changed_text(old.place.as_deref(), &place),
+                            taken_at: changed_text(Some(taken_on(old)), &taken_at),
+                            visibility: changed(&old.visibility, &*visibility),
+                        };
+                        api::update_photo(&old.id, &req).await?
+                    } else {
+                        let req = PhotoCreateRequest {
+                            title: (*title).clone(),
+                            album: album_iri(&album_id),
+                            comment: non_blank(&comment),
+                            place: non_blank(&place),
+                            taken_at: non_blank(&taken_at),
+                            visibility: Some((*visibility).clone()),
+                        };
+                        api::create_photo(&req).await?
                     };
-                    api::update_photo(&pid, &req).await
-                } else {
-                    let req = PhotoCreateRequest {
-                        title: title_val,
-                        album: album_iri(&alb_id),
-                        comment: if comment_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(comment_val)
-                        },
-                        place: if place_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(place_val)
-                        },
-                        taken_at: if taken_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(taken_val)
-                        },
-                        visibility: Some(vis_val),
-                    };
-                    api::create_photo(&req).await
-                };
-
-                match result {
-                    Ok(saved) => {
-                        if let Some(ref f) = file_opt {
-                            if let Err(err) = api::upload_photo_image(&saved.id, f).await {
-                                error.set(Some(err));
-                                submitting.set(false);
-                                return;
-                            }
-                        }
-                        let target_album = extract_id_from_iri(&saved.album).to_string();
-                        navigator.push(&Route::AlbumDetail { id: target_album });
+                    let album_id = linked_id(Some(&photo.album)).to_string();
+                    let id = photo.id.clone();
+                    // A retry after a failed upload must not create the photo again
+                    saved.set(Some(photo));
+                    if let Some(ref file) = *selected_file {
+                        api::upload_photo_image(&id, file)
+                            .await
+                            .map_err(|err| image_error("photo", &err))?;
                     }
+                    Ok::<_, String>(album_id)
+                };
+                match save.await {
+                    Ok(id) if page_open.get() => navigator.push(&Route::AlbumDetail { id }),
+                    Ok(_) => {}
                     Err(err) => {
                         error.set(Some(err));
                         submitting.set(false);
@@ -169,7 +157,12 @@ pub fn photo_form_page(props: &PhotoFormProps) -> Html {
         })
     };
 
-    let page_title = if is_edit { "Edit Photo" } else { "Add Photo" };
+    let heading = if saved.is_some() {
+        "Edit Photo"
+    } else {
+        "Add Photo"
+    };
+    let existing_image = saved.as_ref().and_then(|saved| saved.image.as_ref());
     let cancel_route = if album_id.is_empty() {
         Route::Albums
     } else {
@@ -179,9 +172,9 @@ pub fn photo_form_page(props: &PhotoFormProps) -> Html {
     };
 
     html! {
-        <AppLayout title={page_title}>
+        <>
             <div class="form-container">
-                <h2>{ page_title }</h2>
+                <h2>{ heading }</h2>
 
                 if let Some(ref err) = *error {
                     <div class="alert-error" data-testid="photo-form-error">{ err }</div>
@@ -280,7 +273,7 @@ pub fn photo_form_page(props: &PhotoFormProps) -> Html {
 
                     <div class="form-group">
                         <label for="photo-image">{"Photo File"}</label>
-                        if let Some(ref img) = *existing_image {
+                        if let Some(img) = existing_image {
                             <div class="existing-image-preview">
                                 <img src={format!("/{img}")} alt="Current photo" class="thumb-preview" />
                             </div>
@@ -316,6 +309,6 @@ pub fn photo_form_page(props: &PhotoFormProps) -> Html {
                     </div>
                 </form>
             </div>
-        </AppLayout>
+        </>
     }
 }

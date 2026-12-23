@@ -1,13 +1,16 @@
-use koillection_shared::{
-    album_iri, extract_id_from_iri, AlbumCreateRequest, AlbumDto, AlbumUpdateRequest,
-};
+use koillection_shared::{album_iri, AlbumCreateRequest, AlbumDto, AlbumUpdateRequest};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::form_state::{
+    image_error, list_or_warning, unlisted_option, use_load, use_page_open, view_warnings,
+    UNLISTED_ENTRY,
+};
 use crate::components::layout::AppLayout;
+use crate::logic::changes::{changed, changed_color, changed_link, link, linked_id, non_blank};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -16,64 +19,69 @@ pub struct AlbumFormProps {
     pub id: Option<String>,
 }
 
+/// Everything that the form shows when it opens.
+#[derive(Clone, PartialEq, Default)]
+struct AlbumFormData {
+    saved: Option<AlbumDto>,
+    albums: Vec<AlbumDto>,
+    warnings: Vec<String>,
+}
+
+async fn load_form(id: Option<String>) -> Result<AlbumFormData, String> {
+    let mut data = AlbumFormData::default();
+    if let Some(id) = id {
+        data.saved = Some(api::fetch_album(&id).await?);
+    }
+    data.albums = list_or_warning(api::fetch_all_albums().await, "albums", &mut data.warnings);
+    Ok(data)
+}
+
 #[function_component(AlbumFormPage)]
 pub fn album_form_page(props: &AlbumFormProps) -> Html {
-    let navigator = use_navigator().expect("Navigator must be available");
-    let is_edit = props.id.is_some();
+    let loader = {
+        let id = props.id.clone();
+        use_load(move || load_form(id.clone()))
+    };
+    let title = if props.id.is_some() {
+        "Edit Album"
+    } else {
+        "Add Album"
+    };
 
-    let title = use_state(String::new);
-    let parent_id = use_state(String::new);
-    let visibility = use_state(|| "public".to_string());
-    let color = use_state(String::new);
-    let existing_image = use_state(|| None::<String>);
+    html! {
+        <AppLayout {title}>
+            { loader.view(|data| html! { <AlbumForm data={(*data).clone()} /> }) }
+        </AppLayout>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct AlbumFormInnerProps {
+    data: AlbumFormData,
+}
+
+#[function_component(AlbumForm)]
+fn album_form(props: &AlbumFormInnerProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
+    let data = &props.data;
+    let initial = |get: fn(&AlbumDto) -> &str, default: &str| {
+        data.saved.as_ref().map_or(default, get).to_string()
+    };
+
+    // What the server has. A new album gets it with the first successful request.
+    let saved = use_state(|| data.saved.clone());
+    let title = use_state(|| initial(|saved| &saved.title, ""));
+    let parent_id = use_state(|| initial(|saved| linked_id(saved.parent.as_deref()), ""));
+    let visibility = use_state(|| initial(|saved| &saved.visibility, "public"));
+    let color = use_state(|| initial(|saved| &saved.color, ""));
     let delete_image = use_state(|| false);
     let selected_file = use_state(|| None::<File>);
-    let all_albums = use_state(Vec::<AlbumDto>::new);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
-    {
-        let id = props.id.clone();
-        let title = title.clone();
-        let parent_id = parent_id.clone();
-        let visibility = visibility.clone();
-        let color = color.clone();
-        let existing_image = existing_image.clone();
-        let all_albums = all_albums.clone();
-        let error = error.clone();
-
-        use_effect_with(id, move |edit_id| {
-            let edit_id = edit_id.clone();
-            spawn_local(async move {
-                if let Ok(list) = api::fetch_all_albums().await {
-                    all_albums.set(list);
-                }
-                if let Some(ref aid) = edit_id {
-                    match api::fetch_album(aid).await {
-                        Ok(album) => {
-                            title.set(album.title);
-                            parent_id.set(
-                                album
-                                    .parent
-                                    .as_deref()
-                                    .map(extract_id_from_iri)
-                                    .unwrap_or("")
-                                    .to_string(),
-                            );
-                            visibility.set(album.visibility);
-                            color.set(album.color);
-                            existing_image.set(album.image);
-                        }
-                        Err(err) => error.set(Some(err)),
-                    }
-                }
-            });
-            || ()
-        });
-    }
-
     let on_submit = {
-        let edit_id = props.id.clone();
+        let saved = saved.clone();
         let title = title.clone();
         let parent_id = parent_id.clone();
         let visibility = visibility.clone();
@@ -82,67 +90,59 @@ pub fn album_form_page(props: &AlbumFormProps) -> Html {
         let selected_file = selected_file.clone();
         let submitting = submitting.clone();
         let error = error.clone();
-        let navigator = navigator.clone();
 
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
             submitting.set(true);
             error.set(None);
 
-            let edit_id = edit_id.clone();
-            let title_val = (*title).clone();
-            let parent_val = (*parent_id).clone();
-            let vis_val = (*visibility).clone();
-            let color_val = (*color).clone();
-            let del_img = *delete_image;
-            let file_opt = (*selected_file).clone();
+            let saved = saved.clone();
+            let title = title.clone();
+            let parent_id = parent_id.clone();
+            let visibility = visibility.clone();
+            let color = color.clone();
+            let delete_image = delete_image.clone();
+            let selected_file = selected_file.clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
+            let page_open = page_open.clone();
 
             spawn_local(async move {
-                let result = if let Some(aid) = edit_id {
-                    let req = AlbumUpdateRequest {
-                        title: Some(title_val),
-                        parent: Some(if parent_val.is_empty() {
-                            None
-                        } else {
-                            Some(album_iri(&parent_val))
-                        }),
-                        color: if color_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(color_val)
-                        },
-                        visibility: Some(vis_val),
-                        delete_image: if del_img { Some(true) } else { None },
+                let save = async {
+                    let album = if let Some(ref old) = *saved {
+                        let req = AlbumUpdateRequest {
+                            title: changed(&old.title, &*title),
+                            parent: changed_link(old.parent.as_deref(), &parent_id, album_iri),
+                            color: changed_color(&old.color, &color),
+                            visibility: changed(&old.visibility, &*visibility),
+                            // A new image replaces the old one, which stays if the upload fails
+                            delete_image: (*delete_image && selected_file.is_none())
+                                .then_some(true),
+                        };
+                        api::update_album(&old.id, &req).await?
+                    } else {
+                        let req = AlbumCreateRequest {
+                            title: (*title).clone(),
+                            parent: link(&parent_id, album_iri),
+                            color: non_blank(&color),
+                            visibility: Some((*visibility).clone()),
+                        };
+                        api::create_album(&req).await?
                     };
-                    api::update_album(&aid, &req).await
-                } else {
-                    let req = AlbumCreateRequest {
-                        title: title_val,
-                        parent: if parent_val.is_empty() {
-                            None
-                        } else {
-                            Some(album_iri(&parent_val))
-                        },
-                        color: if color_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(color_val)
-                        },
-                        visibility: Some(vis_val),
-                    };
-                    api::create_album(&req).await
-                };
-
-                match result {
-                    Ok(saved) => {
-                        if let Some(ref f) = file_opt {
-                            let _ = api::upload_album_image(&saved.id, f).await;
-                        }
-                        navigator.push(&Route::AlbumDetail { id: saved.id });
+                    let id = album.id.clone();
+                    // A retry after a failed upload must not create the album again
+                    saved.set(Some(album));
+                    if let Some(ref file) = *selected_file {
+                        api::upload_album_image(&id, file)
+                            .await
+                            .map_err(|err| image_error("album", &err))?;
                     }
+                    Ok::<_, String>(id)
+                };
+                match save.await {
+                    Ok(id) if page_open.get() => navigator.push(&Route::AlbumDetail { id }),
+                    Ok(_) => {}
                     Err(err) => {
                         error.set(Some(err));
                         submitting.set(false);
@@ -152,12 +152,19 @@ pub fn album_form_page(props: &AlbumFormProps) -> Html {
         })
     };
 
-    let page_title = if is_edit { "Edit Album" } else { "Add Album" };
+    let heading = if saved.is_some() {
+        "Edit Album"
+    } else {
+        "Add Album"
+    };
+    let saved_id = saved.as_ref().map(|saved| saved.id.as_str());
+    let existing_image = saved.as_ref().and_then(|saved| saved.image.as_ref());
 
     html! {
-        <AppLayout title={page_title}>
+        <>
+            { view_warnings(&data.warnings) }
             <div class="form-container">
-                <h2>{ page_title }</h2>
+                <h2>{ heading }</h2>
 
                 if let Some(ref err) = *error {
                     <div class="alert-error" data-testid="album-form-error">{ err }</div>
@@ -197,7 +204,12 @@ pub fn album_form_page(props: &AlbumFormProps) -> Html {
                             }}
                         >
                             <option value="" selected={parent_id.is_empty()}>{"(None — Root)"}</option>
-                            { for all_albums.iter().filter(|a| props.id.as_deref() != Some(a.id.as_str())).map(|a| {
+                            { unlisted_option(
+                                parent_id.as_str(),
+                                data.albums.iter().map(|entry| entry.id.as_str()),
+                                UNLISTED_ENTRY,
+                            ) }
+                            { for data.albums.iter().filter(|a| saved_id != Some(a.id.as_str())).map(|a| {
                                 html! {
                                     <option value={a.id.clone()} selected={*parent_id == a.id}>
                                         { &a.title }
@@ -247,7 +259,7 @@ pub fn album_form_page(props: &AlbumFormProps) -> Html {
 
                     <div class="form-group">
                         <label for="album-image">{"Cover Image"}</label>
-                        if let Some(ref img) = *existing_image {
+                        if let Some(img) = existing_image {
                             <div class="existing-image-preview">
                                 <img src={format!("/{img}")} alt="Current cover" class="thumb-preview" />
                                 <label class="checkbox-inline">
@@ -298,6 +310,6 @@ pub fn album_form_page(props: &AlbumFormProps) -> Html {
                     </div>
                 </form>
             </div>
-        </AppLayout>
+        </>
     }
 }

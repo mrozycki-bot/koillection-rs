@@ -1,5 +1,5 @@
 use koillection_shared::{
-    extract_id_from_iri, tag_category_iri, TagCategoryDto, TagCreateRequest, TagUpdateRequest,
+    tag_category_iri, TagCategoryDto, TagCreateRequest, TagDto, TagUpdateRequest,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
@@ -7,7 +7,12 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::form_state::{
+    image_error, list_or_warning, unlisted_option, use_load, use_page_open, view_warnings,
+    UNLISTED_ENTRY,
+};
 use crate::components::layout::AppLayout;
+use crate::logic::changes::{changed, changed_link, changed_text, link, linked_id, non_blank};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -16,63 +21,74 @@ pub struct TagFormProps {
     pub id: Option<String>,
 }
 
+/// Everything that the form shows when it opens.
+#[derive(Clone, PartialEq, Default)]
+struct TagFormData {
+    saved: Option<TagDto>,
+    categories: Vec<TagCategoryDto>,
+    warnings: Vec<String>,
+}
+
+async fn load_form(id: Option<String>) -> Result<TagFormData, String> {
+    let mut data = TagFormData::default();
+    if let Some(id) = id {
+        data.saved = Some(api::fetch_tag(&id).await?);
+    }
+    data.categories = list_or_warning(
+        api::fetch_tag_categories().await,
+        "tag categories",
+        &mut data.warnings,
+    );
+    Ok(data)
+}
+
 #[function_component(TagFormPage)]
 pub fn tag_form_page(props: &TagFormProps) -> Html {
-    let navigator = use_navigator().expect("Navigator must be available");
-    let is_edit = props.id.is_some();
+    let loader = {
+        let id = props.id.clone();
+        use_load(move || load_form(id.clone()))
+    };
+    let title = if props.id.is_some() {
+        "Edit Tag"
+    } else {
+        "Add Tag"
+    };
 
-    let label = use_state(String::new);
-    let description = use_state(String::new);
-    let category_id = use_state(String::new);
-    let visibility = use_state(|| "public".to_string());
-    let existing_image = use_state(|| None::<String>);
+    html! {
+        <AppLayout {title}>
+            { loader.view(|data| html! { <TagForm data={(*data).clone()} /> }) }
+        </AppLayout>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct TagFormInnerProps {
+    data: TagFormData,
+}
+
+#[function_component(TagForm)]
+fn tag_form(props: &TagFormInnerProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
+    let data = &props.data;
+    let initial = |get: fn(&TagDto) -> &str, default: &str| {
+        data.saved.as_ref().map_or(default, get).to_string()
+    };
+
+    // What the server has. A new tag gets it with the first successful request.
+    let saved = use_state(|| data.saved.clone());
+    let label = use_state(|| initial(|saved| &saved.label, ""));
+    let description =
+        use_state(|| initial(|saved| saved.description.as_deref().unwrap_or_default(), ""));
+    let category_id = use_state(|| initial(|saved| linked_id(saved.category.as_deref()), ""));
+    let visibility = use_state(|| initial(|saved| &saved.visibility, "public"));
     let delete_image = use_state(|| false);
     let selected_file = use_state(|| None::<File>);
-    let all_categories = use_state(Vec::<TagCategoryDto>::new);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
-    {
-        let id = props.id.clone();
-        let label = label.clone();
-        let description = description.clone();
-        let category_id = category_id.clone();
-        let visibility = visibility.clone();
-        let existing_image = existing_image.clone();
-        let all_categories = all_categories.clone();
-        let error = error.clone();
-
-        use_effect_with(id, move |edit_id| {
-            let edit_id = edit_id.clone();
-            spawn_local(async move {
-                if let Ok(cats) = api::fetch_tag_categories().await {
-                    all_categories.set(cats);
-                }
-                if let Some(ref tid) = edit_id {
-                    match api::fetch_tag(tid).await {
-                        Ok(t) => {
-                            label.set(t.label);
-                            description.set(t.description.unwrap_or_default());
-                            category_id.set(
-                                t.category
-                                    .as_deref()
-                                    .map(extract_id_from_iri)
-                                    .unwrap_or("")
-                                    .to_string(),
-                            );
-                            visibility.set(t.visibility);
-                            existing_image.set(t.image);
-                        }
-                        Err(err) => error.set(Some(err)),
-                    }
-                }
-            });
-            || ()
-        });
-    }
-
     let on_submit = {
-        let edit_id = props.id.clone();
+        let saved = saved.clone();
         let label = label.clone();
         let description = description.clone();
         let category_id = category_id.clone();
@@ -81,68 +97,63 @@ pub fn tag_form_page(props: &TagFormProps) -> Html {
         let selected_file = selected_file.clone();
         let submitting = submitting.clone();
         let error = error.clone();
-        let navigator = navigator.clone();
 
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
             submitting.set(true);
             error.set(None);
 
-            let edit_id = edit_id.clone();
-            let label_val = (*label).clone();
-            let desc_val = (*description).clone();
-            let cat_val = (*category_id).clone();
-            let vis_val = (*visibility).clone();
-            let del_img = *delete_image;
-            let file_opt = (*selected_file).clone();
+            let saved = saved.clone();
+            let label = label.clone();
+            let description = description.clone();
+            let category_id = category_id.clone();
+            let visibility = visibility.clone();
+            let delete_image = delete_image.clone();
+            let selected_file = selected_file.clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
+            let page_open = page_open.clone();
 
             spawn_local(async move {
-                let res = if let Some(tid) = edit_id {
-                    let req = TagUpdateRequest {
-                        label: Some(label_val),
-                        description: Some(if desc_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(desc_val)
-                        }),
-                        category: Some(if cat_val.is_empty() {
-                            None
-                        } else {
-                            Some(tag_category_iri(&cat_val))
-                        }),
-                        visibility: Some(vis_val),
-                        delete_image: if del_img { Some(true) } else { None },
+                let save = async {
+                    let tag = if let Some(ref old) = *saved {
+                        let req = TagUpdateRequest {
+                            label: changed(&old.label, &*label),
+                            description: changed_text(old.description.as_deref(), &description),
+                            category: changed_link(
+                                old.category.as_deref(),
+                                &category_id,
+                                tag_category_iri,
+                            ),
+                            visibility: changed(&old.visibility, &*visibility),
+                            // A new image replaces the old one, which stays if the upload fails
+                            delete_image: (*delete_image && selected_file.is_none())
+                                .then_some(true),
+                        };
+                        api::update_tag(&old.id, &req).await?
+                    } else {
+                        let req = TagCreateRequest {
+                            label: (*label).clone(),
+                            description: non_blank(&description),
+                            category: link(&category_id, tag_category_iri),
+                            visibility: Some((*visibility).clone()),
+                        };
+                        api::create_tag(&req).await?
                     };
-                    api::update_tag(&tid, &req).await
-                } else {
-                    let req = TagCreateRequest {
-                        label: label_val,
-                        description: if desc_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(desc_val)
-                        },
-                        category: if cat_val.is_empty() {
-                            None
-                        } else {
-                            Some(tag_category_iri(&cat_val))
-                        },
-                        visibility: Some(vis_val),
-                    };
-                    api::create_tag(&req).await
-                };
-
-                match res {
-                    Ok(saved) => {
-                        if let Some(ref f) = file_opt {
-                            let _ = api::upload_tag_image(&saved.id, f).await;
-                        }
-                        submitting.set(false);
-                        navigator.push(&Route::TagDetail { id: saved.id });
+                    let id = tag.id.clone();
+                    // A retry after a failed upload must not create the tag again
+                    saved.set(Some(tag));
+                    if let Some(ref file) = *selected_file {
+                        api::upload_tag_image(&id, file)
+                            .await
+                            .map_err(|err| image_error("tag", &err))?;
                     }
+                    Ok::<_, String>(id)
+                };
+                match save.await {
+                    Ok(id) if page_open.get() => navigator.push(&Route::TagDetail { id }),
+                    Ok(_) => {}
                     Err(err) => {
                         error.set(Some(err));
                         submitting.set(false);
@@ -152,10 +163,16 @@ pub fn tag_form_page(props: &TagFormProps) -> Html {
         })
     };
 
-    let heading = if is_edit { "Edit Tag" } else { "Add Tag" };
+    let heading = if saved.is_some() {
+        "Edit Tag"
+    } else {
+        "Add Tag"
+    };
+    let existing_image = saved.as_ref().and_then(|saved| saved.image.as_ref());
 
     html! {
-        <AppLayout title={heading}>
+        <>
+            { view_warnings(&data.warnings) }
             <div class="card">
                 <h2>{ heading }</h2>
                 if let Some(ref err) = *error {
@@ -196,7 +213,12 @@ pub fn tag_form_page(props: &TagFormProps) -> Html {
                                 }}
                             >
                                 <option value="" selected={category_id.is_empty()}>{"None"}</option>
-                                { for all_categories.iter().map(|c| {
+                                { unlisted_option(
+                                    category_id.as_str(),
+                                    data.categories.iter().map(|entry| entry.id.as_str()),
+                                    UNLISTED_ENTRY,
+                                ) }
+                                { for data.categories.iter().map(|c| {
                                     let cid = c.id.clone();
                                     let selected = *category_id == cid;
                                     html! {
@@ -262,7 +284,7 @@ pub fn tag_form_page(props: &TagFormProps) -> Html {
                         />
                     </div>
 
-                    if let Some(ref img) = *existing_image {
+                    if let Some(img) = existing_image {
                         <div class="form-group">
                             <img src={format!("/{img}")} alt="Current tag" style="max-width:160px;border-radius:6px;display:block;margin-bottom:0.5rem;" />
                             <label>
@@ -297,6 +319,6 @@ pub fn tag_form_page(props: &TagFormProps) -> Html {
                     </div>
                 </form>
             </div>
-        </AppLayout>
+        </>
     }
 }

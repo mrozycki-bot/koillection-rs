@@ -1,5 +1,5 @@
 use koillection_shared::{
-    extract_id_from_iri, wishlist_iri, ScrapeResultDto, WishCreateRequest, WishUpdateRequest,
+    wishlist_iri, ScrapeResultDto, WishCreateRequest, WishDto, WishUpdateRequest,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
@@ -7,8 +7,10 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::form_state::{image_error, use_load, use_page_open};
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
+use crate::logic::changes::{changed, changed_text, linked_id, non_blank};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -21,59 +23,64 @@ pub struct WishFormProps {
 
 #[function_component(WishFormPage)]
 pub fn wish_form_page(props: &WishFormProps) -> Html {
-    let navigator = use_navigator().expect("Navigator must be available");
-    let is_edit = props.wish_id.is_some();
+    let loader = {
+        let id = props.wish_id.clone();
+        use_load(move || {
+            let id = id.clone();
+            async move {
+                Ok(match id {
+                    Some(id) => Some(api::fetch_wish(&id).await?),
+                    None => None,
+                })
+            }
+        })
+    };
+    let title = if props.wish_id.is_some() {
+        "Edit Wish"
+    } else {
+        "Add Wish"
+    };
 
-    let name = use_state(String::new);
-    let wishlist_id = use_state(|| props.default_wishlist_id.clone().unwrap_or_default());
-    let price = use_state(String::new);
-    let currency = use_state(|| "EUR".to_string());
-    let url = use_state(String::new);
-    let comment = use_state(String::new);
-    let visibility = use_state(|| "public".to_string());
-    let existing_image = use_state(|| None::<String>);
+    html! {
+        <AppLayout {title}>
+            { loader.view(|wish| html! {
+                <WishForm wish={(*wish).clone()} wishlist_id={props.default_wishlist_id.clone().unwrap_or_default()} />
+            }) }
+        </AppLayout>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct WishFormInnerProps {
+    /// `None` for a new wish.
+    wish: Option<WishDto>,
+    wishlist_id: String,
+}
+
+#[function_component(WishForm)]
+fn wish_form(props: &WishFormInnerProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
+    let initial = |get: fn(&WishDto) -> &str, default: &str| {
+        props.wish.as_ref().map_or(default, get).to_string()
+    };
+
+    // What the server has. A new wish gets it with the first successful request.
+    let saved = use_state(|| props.wish.clone());
+    let name = use_state(|| initial(|w| &w.name, ""));
+    let wishlist_id = use_state(|| initial(|w| linked_id(Some(&w.wishlist)), &props.wishlist_id));
+    let price = use_state(|| initial(|w| w.price.as_deref().unwrap_or_default(), ""));
+    let currency = use_state(|| initial(|w| w.currency.as_deref().unwrap_or_default(), "EUR"));
+    let url = use_state(|| initial(|w| w.url.as_deref().unwrap_or_default(), ""));
+    let comment = use_state(|| initial(|w| w.comment.as_deref().unwrap_or_default(), ""));
+    let visibility = use_state(|| initial(|w| &w.visibility, "public"));
     let delete_image = use_state(|| false);
     let selected_file = use_state(|| None::<File>);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
-    {
-        let wish_id = props.wish_id.clone();
-        let name = name.clone();
-        let wishlist_id = wishlist_id.clone();
-        let price = price.clone();
-        let currency = currency.clone();
-        let url = url.clone();
-        let comment = comment.clone();
-        let visibility = visibility.clone();
-        let existing_image = existing_image.clone();
-        let error = error.clone();
-
-        use_effect_with(wish_id, move |edit_id| {
-            if let Some(ref wid) = *edit_id {
-                let wid = wid.clone();
-                spawn_local(async move {
-                    match api::fetch_wish(&wid).await {
-                        Ok(wish) => {
-                            name.set(wish.name);
-                            wishlist_id.set(extract_id_from_iri(&wish.wishlist).to_string());
-                            price.set(wish.price.unwrap_or_default());
-                            currency.set(wish.currency.unwrap_or_default());
-                            url.set(wish.url.unwrap_or_default());
-                            comment.set(wish.comment.unwrap_or_default());
-                            visibility.set(wish.visibility);
-                            existing_image.set(wish.image);
-                        }
-                        Err(err) => error.set(Some(err)),
-                    }
-                });
-            }
-            || ()
-        });
-    }
-
     let on_submit = {
-        let edit_id = props.wish_id.clone();
+        let saved = saved.clone();
         let name = name.clone();
         let wishlist_id = wishlist_id.clone();
         let price = price.clone();
@@ -85,95 +92,72 @@ pub fn wish_form_page(props: &WishFormProps) -> Html {
         let selected_file = selected_file.clone();
         let submitting = submitting.clone();
         let error = error.clone();
-        let navigator = navigator.clone();
 
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
             submitting.set(true);
             error.set(None);
 
-            let edit_id = edit_id.clone();
-            let name_val = (*name).clone();
-            let wl_id = (*wishlist_id).clone();
-            let price_val = (*price).clone();
-            let cur_val = (*currency).clone();
-            let url_val = (*url).clone();
-            let comment_val = (*comment).clone();
-            let vis_val = (*visibility).clone();
-            let del_img = *delete_image;
-            let file_opt = (*selected_file).clone();
+            let saved = saved.clone();
+            let name = name.clone();
+            let wishlist_id = wishlist_id.clone();
+            let price = price.clone();
+            let currency = currency.clone();
+            let url = url.clone();
+            let comment = comment.clone();
+            let visibility = visibility.clone();
+            let delete_image = delete_image.clone();
+            let selected_file = selected_file.clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
+            let page_open = page_open.clone();
 
             spawn_local(async move {
-                let result = if let Some(wid) = edit_id {
-                    let req = WishUpdateRequest {
-                        name: Some(name_val),
-                        wishlist: Some(wishlist_iri(&wl_id)),
-                        price: Some(if price_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(price_val)
-                        }),
-                        currency: Some(if cur_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(cur_val)
-                        }),
-                        url: Some(if url_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(url_val)
-                        }),
-                        comment: Some(if comment_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(comment_val)
-                        }),
-                        visibility: Some(vis_val),
-                        position: None,
-                        delete_image: if del_img { Some(true) } else { None },
+                let save = async {
+                    let wish = if let Some(ref old) = *saved {
+                        let req = WishUpdateRequest {
+                            name: changed(&old.name, &*name),
+                            // The form cannot move a wish to another wishlist
+                            wishlist: None,
+                            price: changed_text(old.price.as_deref(), &price),
+                            currency: changed_text(old.currency.as_deref(), &currency),
+                            url: changed_text(old.url.as_deref(), &url),
+                            comment: changed_text(old.comment.as_deref(), &comment),
+                            visibility: changed(&old.visibility, &*visibility),
+                            position: None,
+                            // A new image replaces the old one, which stays if the upload fails
+                            delete_image: (*delete_image && selected_file.is_none())
+                                .then_some(true),
+                        };
+                        api::update_wish(&old.id, &req).await?
+                    } else {
+                        let req = WishCreateRequest {
+                            name: (*name).clone(),
+                            wishlist: wishlist_iri(&wishlist_id),
+                            price: non_blank(&price),
+                            currency: non_blank(&currency),
+                            url: non_blank(&url),
+                            comment: non_blank(&comment),
+                            visibility: Some((*visibility).clone()),
+                            position: None,
+                        };
+                        api::create_wish(&req).await?
                     };
-                    api::update_wish(&wid, &req).await
-                } else {
-                    let req = WishCreateRequest {
-                        name: name_val,
-                        wishlist: wishlist_iri(&wl_id),
-                        price: if price_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(price_val)
-                        },
-                        currency: if cur_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(cur_val)
-                        },
-                        url: if url_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(url_val)
-                        },
-                        comment: if comment_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(comment_val)
-                        },
-                        visibility: Some(vis_val),
-                        position: None,
-                    };
-                    api::create_wish(&req).await
-                };
-
-                match result {
-                    Ok(saved) => {
-                        if let Some(ref f) = file_opt {
-                            let _ = api::upload_wish_image(&saved.id, f).await;
-                        }
-                        let target_wl = extract_id_from_iri(&saved.wishlist).to_string();
-                        navigator.push(&Route::WishlistDetail { id: target_wl });
+                    let wishlist_id = linked_id(Some(&wish.wishlist)).to_string();
+                    let id = wish.id.clone();
+                    // A retry after a failed upload must not create the wish again
+                    saved.set(Some(wish));
+                    if let Some(ref file) = *selected_file {
+                        api::upload_wish_image(&id, file)
+                            .await
+                            .map_err(|err| image_error("wish", &err))?;
                     }
+                    Ok::<_, String>(wishlist_id)
+                };
+                match save.await {
+                    Ok(id) if page_open.get() => navigator.push(&Route::WishlistDetail { id }),
+                    Ok(_) => {}
                     Err(err) => {
                         error.set(Some(err));
                         submitting.set(false);
@@ -183,7 +167,12 @@ pub fn wish_form_page(props: &WishFormProps) -> Html {
         })
     };
 
-    let page_title = if is_edit { "Edit Wish" } else { "Add Wish" };
+    let heading = if saved.is_some() {
+        "Edit Wish"
+    } else {
+        "Add Wish"
+    };
+    let existing_image = saved.as_ref().and_then(|saved| saved.image.as_ref());
     let cancel_route = if wishlist_id.is_empty() {
         Route::Wishlists
     } else {
@@ -210,10 +199,10 @@ pub fn wish_form_page(props: &WishFormProps) -> Html {
     };
 
     html! {
-        <AppLayout title={page_title}>
+        <>
             <ScrapePanel scraper_type="wish" {on_scraped} />
             <div class="form-container">
-                <h2>{ page_title }</h2>
+                <h2>{ heading }</h2>
 
                 if let Some(ref err) = *error {
                     <div class="alert-error" data-testid="wish-form-error">{ err }</div>
@@ -330,7 +319,7 @@ pub fn wish_form_page(props: &WishFormProps) -> Html {
 
                     <div class="form-group">
                         <label for="wish-image">{"Image"}</label>
-                        if let Some(ref img) = *existing_image {
+                        if let Some(img) = existing_image {
                             <div class="existing-image-preview">
                                 <img src={format!("/{img}")} alt="Current wish" class="thumb-preview" />
                                 <label class="checkbox-inline">
@@ -381,6 +370,6 @@ pub fn wish_form_page(props: &WishFormProps) -> Html {
                     </div>
                 </form>
             </div>
-        </AppLayout>
+        </>
     }
 }

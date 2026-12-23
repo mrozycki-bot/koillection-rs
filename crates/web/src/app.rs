@@ -67,6 +67,8 @@ fn home_redirect() -> Html {
     html! { <Redirect<Route> to={Route::Login} /> }
 }
 
+/// Pages of one entry have its id as their key. Otherwise a page would be reused for the next entry,
+/// with the old values in its form, and late answers for the old entry would replace the new ones.
 fn switch(route: Route) -> Html {
     match route {
         Route::Home => html! { <HomeRedirect /> },
@@ -74,50 +76,66 @@ fn switch(route: Route) -> Html {
         Route::Login => html! { <LoginPage /> },
         Route::Collections => html! { <CollectionsPage /> },
         Route::CollectionAdd => html! { <CollectionFormPage /> },
-        Route::CollectionDetail { id } => html! { <CollectionDetailPage {id} /> },
-        Route::CollectionEdit { id } => html! { <CollectionFormPage id={Some(id)} /> },
-        Route::CollectionBatchTagging { id } => html! { <BatchTaggingPage {id} /> },
-        Route::CollectionImport { id } => html! { <ImportUploadPage {id} /> },
+        Route::CollectionDetail { id } => {
+            html! { <CollectionDetailPage key={id} id={id.clone()} /> }
+        }
+        Route::CollectionEdit { id } => {
+            html! { <CollectionFormPage key={id} id={Some(id.clone())} /> }
+        }
+        Route::CollectionBatchTagging { id } => {
+            html! { <BatchTaggingPage key={id} id={id.clone()} /> }
+        }
+        Route::CollectionImport { id } => html! { <ImportUploadPage key={id} id={id.clone()} /> },
         Route::CollectionImportMapping { id, draft_id } => {
             html! { <ImportMappingPage {id} {draft_id} /> }
         }
         Route::CollectionImportPreview { id, draft_id } => {
             html! { <ImportPreviewPage {id} {draft_id} /> }
         }
-        Route::ItemAdd { id } => html! { <ItemFormPage default_collection_id={Some(id)} /> },
-        Route::ItemDetail { id } => html! { <ItemDetailPage {id} /> },
-        Route::ItemEdit { id } => html! { <ItemFormPage item_id={Some(id)} /> },
+        Route::ItemAdd { id } => {
+            html! { <ItemFormPage key={id} default_collection_id={Some(id.clone())} /> }
+        }
+        Route::ItemDetail { id } => html! { <ItemDetailPage key={id} id={id.clone()} /> },
+        Route::ItemEdit { id } => html! { <ItemFormPage key={id} item_id={Some(id.clone())} /> },
         Route::Tags => html! { <TagsPage /> },
         Route::TagAdd => html! { <TagFormPage /> },
-        Route::TagDetail { id } => html! { <TagDetailPage {id} /> },
-        Route::TagEdit { id } => html! { <TagFormPage id={Some(id)} /> },
+        Route::TagDetail { id } => html! { <TagDetailPage key={id} id={id.clone()} /> },
+        Route::TagEdit { id } => html! { <TagFormPage key={id} id={Some(id.clone())} /> },
         Route::TagCategories => html! { <TagCategoriesPage /> },
         Route::TagCategoryAdd => html! { <TagCategoryFormPage /> },
-        Route::TagCategoryEdit { id } => html! { <TagCategoryFormPage id={Some(id)} /> },
+        Route::TagCategoryEdit { id } => {
+            html! { <TagCategoryFormPage key={id} id={Some(id.clone())} /> }
+        }
         Route::Templates => html! { <TemplatesPage /> },
         Route::TemplateAdd => html! { <TemplateFormPage /> },
-        Route::TemplateEdit { id } => html! { <TemplateFormPage id={Some(id)} /> },
+        Route::TemplateEdit { id } => html! { <TemplateFormPage key={id} id={Some(id.clone())} /> },
         Route::ChoiceLists => html! { <ChoiceListsPage /> },
         Route::ChoiceListAdd => html! { <ChoiceListFormPage /> },
-        Route::ChoiceListEdit { id } => html! { <ChoiceListFormPage id={Some(id)} /> },
+        Route::ChoiceListEdit { id } => {
+            html! { <ChoiceListFormPage key={id} id={Some(id.clone())} /> }
+        }
         Route::Signatures => html! { <SignaturesPage /> },
         Route::Wishlists => html! { <WishlistsPage /> },
         Route::WishlistAdd => html! { <WishlistFormPage /> },
-        Route::WishlistDetail { id } => html! { <WishlistDetailPage {id} /> },
-        Route::WishlistEdit { id } => html! { <WishlistFormPage id={Some(id)} /> },
-        Route::WishAdd { id } => html! { <WishFormPage default_wishlist_id={Some(id)} /> },
-        Route::WishEdit { id } => html! { <WishFormPage wish_id={Some(id)} /> },
+        Route::WishlistDetail { id } => html! { <WishlistDetailPage key={id} id={id.clone()} /> },
+        Route::WishlistEdit { id } => html! { <WishlistFormPage key={id} id={Some(id.clone())} /> },
+        Route::WishAdd { id } => {
+            html! { <WishFormPage key={id} default_wishlist_id={Some(id.clone())} /> }
+        }
+        Route::WishEdit { id } => html! { <WishFormPage key={id} wish_id={Some(id.clone())} /> },
         Route::Albums => html! { <AlbumsPage /> },
         Route::AlbumAdd => html! { <AlbumFormPage /> },
-        Route::AlbumDetail { id } => html! { <AlbumDetailPage {id} /> },
-        Route::AlbumEdit { id } => html! { <AlbumFormPage id={Some(id)} /> },
-        Route::PhotoAdd { id } => html! { <PhotoFormPage default_album_id={Some(id)} /> },
-        Route::PhotoEdit { id } => html! { <PhotoFormPage photo_id={Some(id)} /> },
+        Route::AlbumDetail { id } => html! { <AlbumDetailPage key={id} id={id.clone()} /> },
+        Route::AlbumEdit { id } => html! { <AlbumFormPage key={id} id={Some(id.clone())} /> },
+        Route::PhotoAdd { id } => {
+            html! { <PhotoFormPage key={id} default_album_id={Some(id.clone())} /> }
+        }
+        Route::PhotoEdit { id } => html! { <PhotoFormPage key={id} photo_id={Some(id.clone())} /> },
         Route::Loans => html! { <LoansPage /> },
-        Route::ItemLoan { id } => html! { <LoanFormPage item_id={id} /> },
+        Route::ItemLoan { id } => html! { <LoanFormPage key={id} item_id={id.clone()} /> },
         Route::Inventories => html! { <InventoriesPage /> },
         Route::InventoryAdd => html! { <InventoryFormPage /> },
-        Route::InventoryDetail { id } => html! { <InventoryDetailPage {id} /> },
+        Route::InventoryDetail { id } => html! { <InventoryDetailPage key={id} id={id.clone()} /> },
         Route::History => html! { <HistoryPage /> },
         Route::Search => html! { <SearchPage /> },
         Route::AdvancedSearch => html! { <AdvancedSearchPage /> },
@@ -129,16 +147,20 @@ fn switch(route: Route) -> Html {
         Route::Imports => html! { <ImportsPage /> },
         Route::Scrapers => html! { <ScrapersPage /> },
         Route::ScraperAdd => html! { <ScraperFormPage /> },
-        Route::ScraperEdit { id } => html! { <ScraperFormPage id={Some(id)} /> },
+        Route::ScraperEdit { id } => html! { <ScraperFormPage key={id} id={Some(id.clone())} /> },
         Route::Profile => html! { <ProfilePage /> },
         Route::Settings => html! { <SettingsPage /> },
         Route::AdminDashboard => html! { <AdminDashboardPage /> },
         Route::AdminUsers => html! { <AdminUsersPage /> },
         Route::AdminUserAdd => html! { <AdminUserFormPage /> },
-        Route::AdminUserEdit { id } => html! { <AdminUserFormPage id={Some(id)} /> },
+        Route::AdminUserEdit { id } => {
+            html! { <AdminUserFormPage key={id} id={Some(id.clone())} /> }
+        }
         Route::AdminConfiguration => html! { <AdminConfigurationPage /> },
         Route::AdminErrors => html! { <AdminErrorsPage /> },
-        Route::AdminErrorDetail { id } => html! { <AdminErrorDetailPage {id} /> },
+        Route::AdminErrorDetail { id } => {
+            html! { <AdminErrorDetailPage key={id} id={id.clone()} /> }
+        }
         Route::SharedProfile { username } | Route::SharedCollections { username } => {
             html! { <SharedProfilePage {username} /> }
         }
