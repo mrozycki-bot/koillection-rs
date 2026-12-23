@@ -7,9 +7,9 @@ use axum::Json;
 use chrono::Utc;
 use http::StatusCode;
 use koillection_shared::{
-    album_iri, extract_id_from_iri, photo_iri, AlbumCreateRequest, AlbumUpdateRequest,
-    BreadcrumbItem, ConstraintViolation, PhotoDto, ReservedLabel, SearchNormalizer,
-    SortingDirection, Visibility,
+    album_iri, extract_id_from_iri, photo_iri, AlbumCreateRequest, AlbumDeleteImpactDto,
+    AlbumUpdateRequest, BreadcrumbItem, ConstraintViolation, PhotoDto, ReservedLabel,
+    SearchNormalizer, SortingDirection, Visibility,
 };
 use serde::Deserialize;
 use sqlx::{Postgres, QueryBuilder};
@@ -29,6 +29,7 @@ use crate::services::cached_values::{
 };
 use crate::services::color_picker::ColorPicker;
 use crate::services::logging::{log_create, log_delete, CLASS_ALBUM, CLASS_PHOTO};
+use crate::services::subtree::{collect_subtree, fetch_owned_subtree, TreeTable};
 use crate::services::upload::{save_collection_image, unlink_upload};
 use crate::services::visibility::{
     cascade_album_visibility, compute_final_visibility, validate_album_parent,
@@ -453,6 +454,28 @@ pub async fn update_album(
     Ok(item_response(format, StatusCode::OK, "Album", &iri, &dto))
 }
 
+/// `GET /api/albums/{id}/delete-impact` (SPA helper)
+pub async fn get_album_delete_impact(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<AlbumDeleteImpactDto>, ApiError> {
+    let owner_id = auth.user.id.trim().to_string();
+    let subtree_ids =
+        fetch_owned_subtree(&state.pool, TreeTable::Album, &owner_id, id.trim()).await?;
+
+    let photos: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM koi_photo WHERE album_id = ANY($1)")
+        .bind(&subtree_ids)
+        .fetch_one(&state.pool)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    Ok(Json(AlbumDeleteImpactDto {
+        subalbums: subtree_ids.len() - 1,
+        photos,
+    }))
+}
+
 /// `DELETE /api/albums/{id}`
 pub async fn delete_album(
     State(state): State<AppState>,
@@ -476,34 +499,19 @@ pub async fn delete_album(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    if !all_rows.iter().any(|r| r.trimmed_id() == trimmed_id) {
-        return Err(ApiError::not_found("Not Found"));
-    }
+    // Parents come first (delete bottom-up in reverse)
+    let subtree_ids = collect_subtree(
+        all_rows
+            .iter()
+            .map(|row| (row.id.clone(), row.parent_id.clone())),
+        &trimmed_id,
+    )
+    .ok_or_else(|| ApiError::not_found("Not Found"))?;
 
-    let mut by_id: HashMap<String, AlbumRow> = HashMap::with_capacity(all_rows.len());
-    let mut children_map: HashMap<String, Vec<String>> = HashMap::new();
-    for row in all_rows {
-        let rid = row.trimmed_id();
-        if let Some(pid) = row.trimmed_parent_id() {
-            children_map.entry(pid).or_default().push(rid.clone());
-        }
-        by_id.insert(rid, row);
-    }
-
-    let mut subtree_ids: Vec<String> = Vec::new();
-    let mut visited: HashSet<String> = HashSet::new();
-    let mut stack = vec![trimmed_id.clone()];
-    while let Some(curr) = stack.pop() {
-        if !visited.insert(curr.clone()) {
-            continue;
-        }
-        subtree_ids.push(curr.clone());
-        if let Some(kids) = children_map.get(&curr) {
-            for kid in kids {
-                stack.push(kid.clone());
-            }
-        }
-    }
+    let by_id: HashMap<String, AlbumRow> = all_rows
+        .into_iter()
+        .map(|row| (row.trimmed_id(), row))
+        .collect();
 
     let mut files_to_unlink: Vec<String> = Vec::new();
     let mut dc_ids_to_delete: Vec<String> = Vec::new();

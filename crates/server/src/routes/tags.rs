@@ -10,7 +10,7 @@ use koillection_shared::{
     extract_id_from_iri, item_iri, tag_category_iri, tag_iri, BatchTaggingRequest,
     BatchTaggingResponse, ConstraintViolation, DeleteUnusedTagsResponse,
     DisplayConfigurationSpaDto, SearchNormalizer, TagAutocompleteItem, TagCreateRequest, TagDto,
-    TagUpdateRequest, Visibility,
+    TagUpdateRequest, UnusedTagsDto, Visibility,
 };
 use serde::Deserialize;
 use sqlx::{Postgres, QueryBuilder, Transaction};
@@ -811,6 +811,25 @@ pub async fn get_tag_display_configuration(
     Ok(Json(dc.to_spa_dto()))
 }
 
+/// Selects the tags `t` of owner `$1` that no item uses.
+const UNUSED_TAGS_CONDITION: &str = "t.owner_id = $1 \
+    AND NOT EXISTS (SELECT 1 FROM koi_item_tag it WHERE it.tag_id = t.id)";
+
+/// `GET /api/tags/unused` (SPA helper): counts what `DELETE /api/tags/unused` removes.
+pub async fn get_unused_tags(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<UnusedTagsDto>, ApiError> {
+    let sql = format!("SELECT COUNT(*) FROM koi_tag t WHERE {UNUSED_TAGS_CONDITION}");
+    let count: i64 = sqlx::query_scalar(&sql)
+        .bind(auth.user.id.trim())
+        .fetch_one(&state.pool)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    Ok(Json(UnusedTagsDto { count }))
+}
+
 /// `DELETE /api/tags/unused` (SPA helper)
 pub async fn delete_unused_tags(
     State(state): State<AppState>,
@@ -826,8 +845,7 @@ pub async fn delete_unused_tags(
 
     let sql = format!(
         "SELECT {TAG_SELECT_COLUMNS_ALIASED} FROM koi_tag t \
-         WHERE t.owner_id = $1 \
-           AND NOT EXISTS (SELECT 1 FROM koi_item_tag it WHERE it.tag_id = t.id)"
+         WHERE {UNUSED_TAGS_CONDITION}"
     );
     let unused: Vec<TagRow> = sqlx::query_as(&sql)
         .bind(&owner_id)

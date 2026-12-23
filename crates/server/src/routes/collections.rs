@@ -8,8 +8,9 @@ use chrono::Utc;
 use http::StatusCode;
 use koillection_shared::{
     collection_iri, extract_id_from_iri, item_iri, BreadcrumbItem, CollectionCreateRequest,
-    CollectionDto, CollectionUpdateRequest, ConstraintViolation, DisplayConfigurationDto,
-    GuessItemNameResponse, ReservedLabel, SearchNormalizer, SortingDirection, Visibility,
+    CollectionDeleteImpactDto, CollectionDto, CollectionUpdateRequest, ConstraintViolation,
+    DisplayConfigurationDto, GuessItemNameResponse, ReservedLabel, SearchNormalizer,
+    SortingDirection, Visibility,
 };
 use serde::Deserialize;
 use sqlx::{PgPool, Postgres, QueryBuilder};
@@ -34,6 +35,7 @@ use crate::services::cached_values::{
 use crate::services::color_picker::ColorPicker;
 use crate::services::item_name_guesser::ItemNameGuesser;
 use crate::services::logging::{log_create, log_delete, CLASS_COLLECTION, CLASS_ITEM};
+use crate::services::subtree::{collect_subtree, fetch_owned_subtree, TreeTable};
 use crate::services::upload::{save_collection_image, unlink_upload};
 use crate::services::visibility::{
     cascade_collection_visibility, compute_final_visibility, validate_collection_parent,
@@ -665,6 +667,31 @@ pub async fn update_collection(
     ))
 }
 
+/// `GET /api/collections/{id}/delete-impact` (SPA helper)
+pub async fn get_collection_delete_impact(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<CollectionDeleteImpactDto>, ApiError> {
+    let owner_id = auth.user.id.trim().to_string();
+    let subtree_ids =
+        fetch_owned_subtree(&state.pool, TreeTable::Collection, &owner_id, id.trim()).await?;
+
+    let items: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM koi_item WHERE collection_id = ANY($1) AND owner_id = $2",
+    )
+    .bind(&subtree_ids)
+    .bind(&owner_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    Ok(Json(CollectionDeleteImpactDto {
+        subcollections: subtree_ids.len() - 1,
+        items,
+    }))
+}
+
 /// `DELETE /api/collections/{id}`
 pub async fn delete_collection(
     State(state): State<AppState>,
@@ -725,22 +752,19 @@ pub async fn delete_collection(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let mut children_map: HashMap<String, Vec<String>> = HashMap::new();
+    // Parents come first, so the reverse is bottom-up for FK-safe deletion
+    let subtree_ids = collect_subtree(
+        all_cols
+            .iter()
+            .map(|col| (col.id.clone(), col.parent_id.clone())),
+        &target_id,
+    )
+    .ok_or_else(|| ApiError::not_found("Not Found"))?;
+
     let mut info_map: HashMap<String, CollectionDeleteInfo> = HashMap::new();
 
     for col in all_cols {
         let tcid = col.id.trim().to_string();
-        if let Some(p) = col
-            .parent_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            children_map
-                .entry(p.to_string())
-                .or_default()
-                .push(tcid.clone());
-        }
         info_map.insert(
             tcid,
             CollectionDeleteInfo {
@@ -758,26 +782,6 @@ pub async fn delete_collection(
                     .map(ToString::to_string),
             },
         );
-    }
-
-    if !info_map.contains_key(&target_id) {
-        return Err(ApiError::not_found("Not Found"));
-    }
-
-    // Collect subtree in DFS order (so reverse is bottom-up for FK-safe deletion)
-    let mut subtree_ids: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut stack = vec![target_id.clone()];
-    while let Some(cid) = stack.pop() {
-        if !seen.insert(cid.clone()) {
-            continue;
-        }
-        subtree_ids.push(cid.clone());
-        if let Some(kids) = children_map.get(&cid) {
-            for kid in kids {
-                stack.push(kid.clone());
-            }
-        }
     }
 
     // Gather all items in subtree

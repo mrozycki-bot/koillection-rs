@@ -94,6 +94,10 @@ pub fn build_router(state: AppState) -> Router {
                 .delete(collections::delete_collection),
         )
         .route(
+            "/api/collections/{id}/delete-impact",
+            get(collections::get_collection_delete_impact),
+        )
+        .route(
             "/api/collections/{id}/children",
             get(collections::list_collection_children),
         )
@@ -168,7 +172,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/tags", get(tags::list_tags).post(tags::create_tag))
         .route(
             "/api/tags/unused",
-            axum::routing::delete(tags::delete_unused_tags),
+            get(tags::get_unused_tags).delete(tags::delete_unused_tags),
         )
         .route("/api/tags/autocomplete", get(tags::autocomplete_tags))
         .route(
@@ -276,6 +280,10 @@ pub fn build_router(state: AppState) -> Router {
                 .delete(wishlists::delete_wishlist),
         )
         .route(
+            "/api/wishlists/{id}/delete-impact",
+            get(wishlists::get_wishlist_delete_impact),
+        )
+        .route(
             "/api/wishlists/{id}/children",
             get(wishlists::list_wishlist_children),
         )
@@ -325,6 +333,10 @@ pub fn build_router(state: AppState) -> Router {
                 .put(albums::update_album)
                 .patch(albums::update_album)
                 .delete(albums::delete_album),
+        )
+        .route(
+            "/api/albums/{id}/delete-impact",
+            get(albums::get_album_delete_impact),
         )
         .route(
             "/api/albums/{id}/children",

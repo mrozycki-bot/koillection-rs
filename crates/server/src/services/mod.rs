@@ -15,5 +15,6 @@ pub mod metrics;
 pub mod scraper_engine;
 pub mod ssrf;
 pub mod statistics;
+pub mod subtree;
 pub mod upload;
 pub mod visibility;

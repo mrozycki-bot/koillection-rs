@@ -131,6 +131,13 @@ pub struct BatchTaggingResponse {
     pub tags_applied: Vec<TagDto>,
 }
 
+/// Response payload for `GET /api/tags/unused`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnusedTagsDto {
+    pub count: i64,
+}
+
 /// Response payload for `DELETE /api/tags/unused`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
