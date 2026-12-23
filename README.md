@@ -20,7 +20,8 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `APP_SECRET` | `dev-app-secret` | Application secret (drop-in compatible with Symfony). |
+| `APP_SECRET` | *(required)* | Encrypts the stored GitHub access tokens and SSH keys. The server refuses to start when it is missing, empty or `dev-app-secret`. Keep the value of an existing Koillection installation, or generate one with `openssl rand -hex 32`. See [Application secret](#application-secret). |
+| `APP_SECRET_PREVIOUS` | *(unset)* | The old `APP_SECRET`, needed only when you change it. |
 | `JWT_PASSPHRASE` | *(empty)* | Passphrase used to decrypt/encrypt the RSA JWT private key. |
 | `JWT_SECRET_KEY` | `%kernel.project_dir%/config/jwt/private.pem` | Supports legacy `%kernel.project_dir%` placeholder. |
 | `JWT_PUBLIC_KEY` | `%kernel.project_dir%/config/jwt/public.pem` | Supports legacy `%kernel.project_dir%` placeholder. |
@@ -34,6 +35,16 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 | `PUID` / `PGID` | *(unset)* | Optional UID/GID user-switching in Docker when starting as `root`. |
 
 Outgoing requests for scraping do not use a proxy: `HTTP_PROXY` and similar variables are ignored, because the address checks cannot hold when a proxy makes the connection.
+
+### Application secret
+
+`APP_SECRET` is used only to encrypt the credentials of the GitHub Pages export. Logins do not depend on it (they use the JWT keypair), so changing it signs nobody out. Maintenance commands do not need it.
+
+**Updating from a version that started without `APP_SECRET`:** set it before you update. At startup, credentials that were encrypted with the old public default are encrypted again with your secret. The old default is publicly known, so if you used the GitHub export without an `APP_SECRET`, also replace the access token or deploy key.
+
+**Changing the secret:** set `APP_SECRET` to the new value and `APP_SECRET_PREVIOUS` to the old one, then restart. If any credentials used the old value, the server logs that it re-encrypted them. You can then remove `APP_SECRET_PREVIOUS`. When you run several servers on one database, stop those with the old secret first: they cannot read the re-encrypted credentials.
+
+A credential that neither secret can decrypt is kept unchanged and logged as a warning. The server still starts, but the GitHub export of that user fails until you set the right `APP_SECRET_PREVIOUS` or the user enters the credential again.
 
 > **Optional Chromium layer:** Pass `--build-arg INSTALL_CHROMIUM=true` to `docker build` if you want Chromium bundled in the runtime image.
 
@@ -92,6 +103,10 @@ Add `koillection-rs` to your NixOS flake inputs and import `inputs.koillection-r
             listenAddress = "127.0.0.1";
             port = 8091;
 
+            # APP_SECRET is required: the build fails when neither environmentFile nor
+            # appSecretFile is set. Nix cannot see whether environmentFile contains it, so
+            # in that case the server checks it when it starts.
+
             # Option A: single environment file (sops-nix / agenix)
             environmentFile = "/run/secrets/koillection-rs.env";
 
@@ -146,5 +161,7 @@ just nix-build koillection-server
 # Empty the Nix cache volume, nix_koillection_cache (the next build starts from scratch)
 just nix-gc
 ```
+
+The Docker recipes and the Nix development shell set their own `APP_SECRET`. When you start the server in another way, set one yourself, for example `APP_SECRET=local-development cargo run -p koillection-server`.
 
 When running Nix by hand, use `.` or `git+file:` as the flake reference, not `path:`. `path:` copies the whole folder, including `target/`, into the Nix store. Git references only see tracked files, so `git add` new files first.
