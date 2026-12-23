@@ -197,8 +197,10 @@ import sys, json
 rows = {i: json.loads(v) for i, _, v in (line.split("|", 2) for line in sys.stdin.read().splitlines())}
 child = rows["'"${PRICED_CHILD_ID}"'"]["prices"]["publicPrices"]
 parent = rows["'"${PRICED_ID}"'"]["prices"]["publicPrices"]
-assert child == {"Price": {"EUR": 31.98, "JPY": 1000}}, child
-assert parent == {"Price": {"EUR": 32.48, "JPY": 1000}}, parent
+rounded = lambda totals: {c: round(v, 6) for c, v in totals["Price"].items()}
+assert rounded(child) == {"EUR": 31.98, "JPY": 1000}, child
+# PHP adds doubles here and stores 32.480000000000004. That must not count as a change.
+assert rounded(parent) == {"EUR": 32.48, "JPY": 1000}, parent
 '
 echo "Legacy PHP calculated the price totals."
 

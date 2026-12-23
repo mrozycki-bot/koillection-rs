@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
 
 use koillection_shared::Visibility;
+use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Error as _, SerializeMap};
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 use serde_json::Value;
 use sqlx::types::BigDecimal;
@@ -43,7 +45,7 @@ pub struct VisibilityPriceSum {
     pub total: BigDecimal,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CounterBucket {
     pub children: i64,
     pub items: i64,
@@ -66,13 +68,32 @@ impl Serialize for Amount {
     }
 }
 
+impl<'de> Deserialize<'de> for Amount {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = Box::<RawValue>::deserialize(deserializer)?;
+        raw.get().parse().map(Self).map_err(D::Error::custom)
+    }
+}
+
+impl Amount {
+    /// Whether `stored` is this amount, apart from the rounding errors of PHP, which adds the
+    /// totals of nested collections as doubles: 0.1 + 0.2 = 0.30000000000000004.
+    fn is_stored_as(&self, stored: &Self) -> bool {
+        // Doubles hold 15 digits exactly, so rounding errors only show in the 16th and 17th
+        let may_be_rounded = matches!(stored.0.normalized().digits(), 16 | 17);
+        let tolerance =
+            (self.0.abs() * BigDecimal::new(1.into(), 13)).min(BigDecimal::new(1.into(), 3));
+        self == stored || (may_be_rounded && (&self.0 - &stored.0).abs() <= tolerance)
+    }
+}
+
 /// Totals by label and currency.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PriceTotals(pub BTreeMap<String, BTreeMap<String, Amount>>);
 
 impl Serialize for PriceTotals {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // PHP stores an empty array as a list. Without this, every total PHP wrote would look changed.
+        // PHP stores an empty array as a list
         if self.0.is_empty() {
             return serializer.collect_seq(std::iter::empty::<()>());
         }
@@ -84,7 +105,40 @@ impl Serialize for PriceTotals {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+impl<'de> Deserialize<'de> for PriceTotals {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Totals;
+
+        impl<'de> Visitor<'de> for Totals {
+            type Value = PriceTotals;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("totals by label")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<PriceTotals, A::Error> {
+                let mut totals = PriceTotals::default();
+                while let Some((label, currencies)) = map.next_entry()? {
+                    totals.0.insert(label, currencies);
+                }
+                Ok(totals)
+            }
+
+            // PHP also stores the labels "0", "1", ... as a list
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<PriceTotals, A::Error> {
+                let mut totals = PriceTotals::default();
+                while let Some(currencies) = seq.next_element()? {
+                    totals.0.insert(totals.0.len().to_string(), currencies);
+                }
+                Ok(totals)
+            }
+        }
+
+        deserializer.deserialize_any(Totals)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectionCachedValues {
     pub counters: BTreeMap<String, CounterBucket>,
@@ -100,6 +154,27 @@ impl CollectionCachedValues {
             prices.insert(format!("{vis}Prices"), PriceTotals::default());
         }
         Self { counters, prices }
+    }
+
+    /// Whether the stored JSON, written by PHP or this server, already has these values.
+    fn is_stored_as(&self, json: &str) -> bool {
+        let Ok(stored) = serde_json::from_str::<Self>(json) else {
+            return false;
+        };
+        fn flat(values: &CollectionCachedValues) -> impl Iterator<Item = ([&String; 3], &Amount)> {
+            values.prices.iter().flat_map(|(bucket, labels)| {
+                labels.0.iter().flat_map(move |(label, currencies)| {
+                    currencies
+                        .iter()
+                        .map(move |(currency, amount)| ([bucket, label, currency], amount))
+                })
+            })
+        }
+        self.counters == stored.counters
+            && flat(self).count() == flat(&stored).count()
+            && flat(self)
+                .zip(flat(&stored))
+                .all(|((key, new), (stored_key, old))| key == stored_key && new.is_stored_as(old))
     }
 
     pub fn merge_child(&mut self, child: &Self) {
@@ -221,8 +296,9 @@ pub async fn recompute_user_collections_cached_values(
     tx: &mut Transaction<'_, Postgres>,
     owner_id: &str,
 ) -> Result<(), ApiError> {
-    let rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
-        "SELECT id, parent_id, final_visibility FROM koi_collection WHERE owner_id = $1",
+    let rows: Vec<(String, Option<String>, String, String)> = sqlx::query_as(
+        "SELECT id, parent_id, final_visibility, cached_values::text \
+         FROM koi_collection WHERE owner_id = $1",
     )
     .bind(owner_id)
     .fetch_all(&mut **tx)
@@ -233,9 +309,14 @@ pub async fn recompute_user_collections_cached_values(
         return Ok(());
     }
 
+    let stored: HashMap<String, String> = rows
+        .iter()
+        .map(|(id, _, _, values)| (id.trim().to_string(), values.clone()))
+        .collect();
+
     let tree: Vec<TreeNode> = rows
         .into_iter()
-        .map(|(id, parent_id, visibility)| TreeNode {
+        .map(|(id, parent_id, visibility, _)| TreeNode {
             id: id.trim().to_string(),
             parent_id: parent_id
                 .as_deref()
@@ -303,29 +384,20 @@ pub async fn recompute_user_collections_cached_values(
 
     let computed = compute_collection_tree_cached_values(&tree, &item_counts, &price_sums);
 
-    let mut ids = Vec::with_capacity(computed.len());
-    let mut values = Vec::with_capacity(computed.len());
     for (id, cv) in computed {
-        ids.push(id);
+        if stored.get(&id).is_some_and(|json| cv.is_stored_as(json)) {
+            continue;
+        }
         // Sent as text: `Value` would turn the amounts into floating point numbers
-        values.push(
-            serde_json::to_string(&cv)
-                .map_err(|err| ApiError::internal(format!("Serialization error: {err}")))?,
-        );
+        let json = serde_json::to_string(&cv)
+            .map_err(|err| ApiError::internal(format!("Serialization error: {err}")))?;
+        sqlx::query("UPDATE koi_collection SET cached_values = $1::json WHERE id = $2")
+            .bind(json)
+            .bind(&id)
+            .execute(&mut **tx)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
     }
-
-    // `jsonb` compares numbers by value and ignores the order of keys, so what PHP wrote is equal
-    sqlx::query(
-        "UPDATE koi_collection c SET cached_values = v.cached_values::json \
-         FROM UNNEST($1::text[], $2::text[]) AS v (id, cached_values) \
-         WHERE c.id = v.id::char(36) \
-           AND c.cached_values::jsonb IS DISTINCT FROM v.cached_values::jsonb",
-    )
-    .bind(ids)
-    .bind(values)
-    .execute(&mut **tx)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     Ok(())
 }
@@ -616,6 +688,75 @@ mod tests {
                 r#"{{"internalPrices":[],"privatePrices":[],"publicPrices":{{"Long":{{"EUR":12345678901234567890.01}},"Price":{{"EUR":0.3}},"Round":{{"EUR":1{zeros}.0}},"Tiny":{{"EUR":0.{zeros}1}},"Whole":{{"EUR":30.0}},"Zero":{{"EUR":0.0}}}}}}"#
             )
         );
+    }
+
+    #[test]
+    fn recognizes_unchanged_values_written_by_php() {
+        let stored = |prices: &str| {
+            format!(
+                r#"{{"counters":{{"publicCounters":{{"children":0,"items":2}},"internalCounters":{{"children":0,"items":0}},"privateCounters":{{"children":0,"items":0}}}},"prices":{{"publicPrices":{prices},"internalPrices":[],"privatePrices":[]}}}}"#
+            )
+        };
+        let values = |totals: &[(&str, &str)]| {
+            let mut values = CollectionCachedValues::empty();
+            values.counters.get_mut("publicCounters").unwrap().items = 2;
+            let prices = values.prices.get_mut("publicPrices").unwrap();
+            for (label, total) in totals {
+                let currencies = prices.0.entry((*label).to_string()).or_default();
+                currencies.insert("EUR".to_string(), Amount(amount(total)));
+            }
+            values
+        };
+
+        let same = [
+            (values(&[]), "[]"),
+            (values(&[]), "{}"),
+            (values(&[("Price", "30.00")]), r#"{"Price":{"EUR":30.0}}"#),
+            (values(&[("0", "2")]), r#"[{"EUR":2.0}]"#),
+            (
+                values(&[("Price", "0.3")]),
+                r#"{"Price":{"EUR":0.30000000000000004}}"#,
+            ),
+            (
+                values(&[("Price", "32.48")]),
+                r#"{"Price":{"EUR":32.480000000000004}}"#,
+            ),
+            (
+                values(&[("Price", "10000000000000000000000000")]),
+                r#"{"Price":{"EUR":1.0e+25}}"#,
+            ),
+        ];
+        for (computed, json) in &same {
+            assert!(computed.is_stored_as(&stored(json)), "{json}");
+            let own = serde_json::to_string(computed).unwrap();
+            assert!(computed.is_stored_as(&own), "{own}");
+        }
+
+        let different = [
+            (values(&[("Price", "0")]), "[]"),
+            (values(&[]), r#"{"Price":{"EUR":0.0}}"#),
+            (values(&[("Price", "1.98")]), r#"{"Price":{"EUR":1.97}}"#),
+            (values(&[("Price", "1.98")]), r#"{"Price":{"USD":1.98}}"#),
+            (values(&[("Price", "1.98")]), r#"{"Paid":{"EUR":1.98}}"#),
+            (
+                values(&[("Price", "0.30000001")]),
+                r#"{"Price":{"EUR":0.30000000000000004}}"#,
+            ),
+            (
+                values(&[("Price", "12345678901234567.90")]),
+                r#"{"Price":{"EUR":12345678901234567.89}}"#,
+            ),
+            (
+                values(&[("Price", "123456789012345.68")]),
+                r#"{"Price":{"EUR":123456789012345.67}}"#,
+            ),
+            (values(&[("Price", "1")]), r#"{"Price":{"EUR":"1"}}"#),
+        ];
+        for (computed, json) in &different {
+            assert!(!computed.is_stored_as(&stored(json)), "{json}");
+        }
+        assert!(!CollectionCachedValues::empty().is_stored_as(&stored("[]")));
+        assert!(!CollectionCachedValues::empty().is_stored_as("[]"));
     }
 
     #[test]
