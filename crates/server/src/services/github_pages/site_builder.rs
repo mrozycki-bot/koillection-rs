@@ -39,6 +39,7 @@ pub struct ExportCollection {
     pub color: String,
     pub image: Option<String>,
     pub data: Vec<ExportDatum>,
+    pub visibility: String,
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +55,7 @@ pub struct ExportItem {
     pub tags: Vec<ExportTag>,
     pub data: Vec<ExportDatum>,
     pub related_item_ids: Vec<String>,
+    pub visibility: String,
 }
 
 #[derive(Debug, Clone)]
@@ -61,10 +63,12 @@ pub struct ExportTag {
     pub id: String,
     pub label: String,
     pub color: Option<String>,
+    pub visibility: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct ExportDatum {
+    pub id: String,
     pub datum_type: String,
     pub label: Option<String>,
     pub value: Option<String>,
@@ -74,6 +78,7 @@ pub struct ExportDatum {
     pub image_large_thumbnail: Option<String>,
     pub file: Option<String>,
     pub original_filename: Option<String>,
+    pub visibility: String,
 }
 
 #[derive(Debug, Clone)]
@@ -83,6 +88,7 @@ pub struct ExportWishlist {
     pub name: String,
     pub color: String,
     pub image: Option<String>,
+    pub visibility: String,
 }
 
 #[derive(Debug, Clone)]
@@ -96,6 +102,7 @@ pub struct ExportWish {
     pub comment: Option<String>,
     pub image: Option<String>,
     pub image_small_thumbnail: Option<String>,
+    pub visibility: String,
 }
 
 #[derive(Debug, Clone)]
@@ -105,6 +112,7 @@ pub struct ExportAlbum {
     pub title: String,
     pub color: String,
     pub image: Option<String>,
+    pub visibility: String,
 }
 
 #[derive(Debug, Clone)]
@@ -117,6 +125,7 @@ pub struct ExportPhoto {
     pub image: Option<String>,
     pub image_small_thumbnail: Option<String>,
     pub taken_at: Option<NaiveDateTime>,
+    pub visibility: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1779,6 +1788,7 @@ mod tests {
                 color: "4f46e5".to_string(),
                 image: None,
                 data: vec![],
+                visibility: "public".to_string(),
             }],
             items: vec![ExportItem {
                 id: "item-1".to_string(),
@@ -1793,8 +1803,10 @@ mod tests {
                     id: "t1".to_string(),
                     label: "RPG".to_string(),
                     color: Some("#ff0000".to_string()),
+                    visibility: "public".to_string(),
                 }],
                 data: vec![ExportDatum {
+                    id: "d1".to_string(),
                     datum_type: "text".to_string(),
                     label: Some("Platform".to_string()),
                     value: Some("SNES".to_string()),
@@ -1804,8 +1816,10 @@ mod tests {
                     image_large_thumbnail: None,
                     file: None,
                     original_filename: None,
+                    visibility: "public".to_string(),
                 }],
                 related_item_ids: vec![],
+                visibility: "public".to_string(),
             }],
             ..Default::default()
         }

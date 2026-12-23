@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -87,7 +88,13 @@ pub fn normalize_target_subdir(raw: &str) -> Result<String, String> {
         return Ok(String::new());
     }
     for segment in trimmed.split('/') {
-        if segment.is_empty() || segment == "." || segment == ".." || segment == ".git" {
+        // `.git` is matched case-insensitively: on a case-insensitive filesystem `.GIT` is the
+        // repository's own metadata directory.
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || segment.eq_ignore_ascii_case(".git")
+        {
             return Err(format!("Invalid target subdirectory segment: '{segment}'"));
         }
         if segment.contains('\\') || segment.contains('\0') {
@@ -272,6 +279,9 @@ async fn publish_site_to_git_internal(
         let branch_exists = !ls_out.trim().is_empty();
 
         if branch_exists {
+            // Do not add `-c core.symlinks=false` here: git would then keep the symlink mode of
+            // any repository link that the export replaces with a regular file, and commit the
+            // page's HTML as a link target. `resolve_dest_dir` and `sync_directory` handle links.
             run_git(
                 &work_dir,
                 &auth_ctx,
@@ -316,11 +326,7 @@ async fn publish_site_to_git_internal(
         .await?;
 
         // Sync generated site files into destination directory
-        let dest_dir = if target_subdir.is_empty() {
-            repo_dir.clone()
-        } else {
-            repo_dir.join(&target_subdir)
-        };
+        let dest_dir = resolve_dest_dir(&repo_dir, &target_subdir)?;
         sync_directory(site_dir, &dest_dir, target_subdir.is_empty())?;
 
         // Stage everything (including deletions)
@@ -478,45 +484,106 @@ fn create_temp_dir(prefix: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Replaces the contents of `dest` with `src`, preserving `.git` when `preserve_git_dir` is true.
-fn sync_directory(src: &Path, dest: &Path, preserve_git_dir: bool) -> Result<(), String> {
-    if dest.exists() {
-        let entries =
-            fs::read_dir(dest).map_err(|e| format!("Failed to read destination directory: {e}"))?;
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            if preserve_git_dir && name == ".git" {
-                continue;
+/// Returns the export destination inside `repo_dir`, creating missing directories.
+///
+/// The repository content is untrusted: every existing component of `target_subdir` must be a real
+/// directory. A symlink there (dangling or not) could point anywhere on the server, so it is
+/// rejected rather than followed. Nothing is created or deleted when this fails.
+fn resolve_dest_dir(repo_dir: &Path, target_subdir: &str) -> Result<PathBuf, String> {
+    let mut dest = repo_dir.to_path_buf();
+    let mut missing: Vec<PathBuf> = Vec::new();
+
+    for segment in target_subdir.split('/').filter(|s| !s.is_empty()) {
+        dest.push(segment);
+        if !missing.is_empty() {
+            missing.push(dest.clone());
+            continue;
+        }
+        let shown = dest.strip_prefix(repo_dir).unwrap_or(&dest).display();
+        match fs::symlink_metadata(&dest) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!(
+                    "Target subdirectory '{target_subdir}' cannot be used: '{shown}' is a symbolic link in the repository. Replace it with a regular directory or choose another target subdirectory."
+                ));
             }
-            let path = entry.path();
-            if path.is_dir() {
-                fs::remove_dir_all(&path)
-                    .map_err(|e| format!("Failed to clean old directory: {e}"))?;
-            } else {
-                fs::remove_file(&path).map_err(|e| format!("Failed to clean old file: {e}"))?;
+            Ok(meta) if !meta.is_dir() => {
+                return Err(format!(
+                    "Target subdirectory '{target_subdir}' cannot be used: '{shown}' already exists in the repository and is not a directory. Remove it or choose another target subdirectory."
+                ));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => missing.push(dest.clone()),
+            Err(e) => {
+                return Err(format!(
+                    "Failed to inspect target subdirectory '{shown}': {e}"
+                ));
             }
         }
-    } else {
-        fs::create_dir_all(dest)
-            .map_err(|e| format!("Failed to create destination directory: {e}"))?;
     }
 
-    copy_dir_recursive(src, dest)
+    for dir in &missing {
+        fs::create_dir(dir).map_err(|e| format!("Failed to create destination directory: {e}"))?;
+    }
+    Ok(dest)
 }
 
-fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
-    fs::create_dir_all(dest).map_err(|e| format!("Failed to create directory: {e}"))?;
+/// Replaces the contents of `dest` with `src`, preserving `.git` when `preserve_git_dir` is true.
+///
+/// `dest` must be a real directory returned by `resolve_dest_dir`. Symlinks inside it are unlinked,
+/// never followed.
+fn sync_directory(src: &Path, dest: &Path, preserve_git_dir: bool) -> Result<(), String> {
+    let entries =
+        fs::read_dir(dest).map_err(|e| format!("Failed to read destination directory: {e}"))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Failed to read destination directory: {e}"))?;
+        if preserve_git_dir && entry.file_name() == ".git" {
+            continue;
+        }
+        let path = entry.path();
+        // `DirEntry::file_type` describes the entry itself, not what a symlink points to.
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("Failed to inspect old file: {e}"))?;
+        if file_type.is_dir() {
+            fs::remove_dir_all(&path).map_err(|e| format!("Failed to clean old directory: {e}"))?;
+        } else {
+            fs::remove_file(&path).map_err(|e| format!("Failed to clean old file: {e}"))?;
+        }
+    }
+
+    copy_dir_contents(src, dest)
+}
+
+/// Copies `src` into the emptied directory `dest`. Every entry must be new: an existing file or
+/// link at a destination path is an error, so nothing is ever written through a link.
+fn copy_dir_contents(src: &Path, dest: &Path) -> Result<(), String> {
     let entries = fs::read_dir(src).map_err(|e| format!("Failed to read source directory: {e}"))?;
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Failed to read source directory: {e}"))?;
         let from = entry.path();
         let to = dest.join(entry.file_name());
-        if from.is_dir() {
-            copy_dir_recursive(&from, &to)?;
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("Failed to inspect source file: {e}"))?;
+        if file_type.is_dir() {
+            fs::create_dir(&to).map_err(|e| format!("Failed to create directory: {e}"))?;
+            copy_dir_contents(&from, &to)?;
         } else {
-            fs::copy(&from, &to).map_err(|e| format!("Failed to copy file: {e}"))?;
+            copy_new_file(&from, &to).map_err(|e| format!("Failed to copy file: {e}"))?;
         }
     }
     Ok(())
+}
+
+fn copy_new_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut input = fs::File::open(from)?;
+    // `create_new` (O_EXCL) fails on any existing path, including a dangling symlink.
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    std::io::copy(&mut input, &mut output)?;
+    output.set_permissions(input.metadata()?.permissions())
 }
 
 #[cfg(test)]
@@ -539,6 +606,221 @@ mod tests {
         assert_eq!(normalize_target_subdir("").unwrap(), "");
         assert!(normalize_target_subdir("../escape").is_err());
         assert!(normalize_target_subdir(".git").is_err());
+    }
+
+    #[test]
+    fn rejects_git_dir_in_any_case_as_target_subdir() {
+        for raw in [".git", ".GIT", ".Git", "docs/.gIt", ".GIT/hooks", "/.GIT/"] {
+            assert!(normalize_target_subdir(raw).is_err(), "{raw}");
+        }
+        assert_eq!(normalize_target_subdir(".github").unwrap(), ".github");
+    }
+
+    #[cfg(unix)]
+    mod symlinks {
+        use super::*;
+        use std::os::unix::fs::symlink;
+
+        /// A bare remote whose `gh-pages` branch is populated by `populate`, a one-page site, and
+        /// a directory outside the repository holding a sentinel file.
+        struct Fixture {
+            tmp: tempfile::TempDir,
+            opts: GitPublishOptions,
+        }
+
+        fn git(cwd: &Path, args: &[&str]) -> String {
+            let out = std::process::Command::new("git")
+                .current_dir(cwd)
+                .args(["-c", "user.name=t", "-c", "user.email=t@localhost"])
+                .args(args)
+                .output()
+                .expect("run git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).to_string()
+        }
+
+        impl Fixture {
+            fn new(target_subdir: &str, populate: impl FnOnce(&Path, &Path)) -> Self {
+                let tmp = tempfile::tempdir().expect("tempdir");
+                let root = tmp.path();
+                fs::create_dir_all(root.join("outside/b")).unwrap();
+                fs::write(root.join("outside/sentinel"), "keep").unwrap();
+                fs::write(root.join("outside/b/sentinel"), "keep").unwrap();
+                fs::create_dir_all(root.join("site/assets")).unwrap();
+                fs::write(root.join("site/index.html"), "<h1>site</h1>").unwrap();
+                fs::write(root.join("site/assets/style.css"), "body{}").unwrap();
+
+                git(root, &["init", "--bare", "remote.git"]);
+                git(root, &["init", "seed"]);
+                let seed = root.join("seed");
+                git(&seed, &["checkout", "--orphan", "gh-pages"]);
+                fs::write(seed.join("README.md"), "readme").unwrap();
+                populate(&seed, &root.join("outside"));
+                git(&seed, &["add", "-A"]);
+                git(&seed, &["commit", "-m", "seed"]);
+                git(
+                    &seed,
+                    &["push", "../remote.git", "HEAD:refs/heads/gh-pages"],
+                );
+
+                let opts = GitPublishOptions {
+                    repo_url: root.join("remote.git").to_string_lossy().to_string(),
+                    branch: "gh-pages".to_string(),
+                    target_subdir: target_subdir.to_string(),
+                    auth: GitAuth::Pat("dummy-token".to_string()),
+                    commit_message: "Export".to_string(),
+                };
+                Self { tmp, opts }
+            }
+
+            async fn publish(&self) -> Result<GitPublishResult, String> {
+                publish_site_to_git_internal(&self.tmp.path().join("site"), &self.opts, false).await
+            }
+
+            /// `git ls-tree -r` of the remote branch.
+            fn remote_tree(&self) -> String {
+                git(
+                    &self.tmp.path().join("remote.git"),
+                    &["ls-tree", "-r", "gh-pages"],
+                )
+            }
+
+            fn assert_outside_untouched(&self) {
+                let outside = self.tmp.path().join("outside");
+                let names = |dir: &Path| {
+                    let mut v: Vec<String> = fs::read_dir(dir)
+                        .unwrap()
+                        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+                        .collect();
+                    v.sort();
+                    v
+                };
+                assert_eq!(names(&outside), ["b", "sentinel"]);
+                assert_eq!(names(&outside.join("b")), ["sentinel"]);
+                for f in ["sentinel", "b/sentinel"] {
+                    assert_eq!(fs::read_to_string(outside.join(f)).unwrap(), "keep");
+                }
+            }
+
+            async fn assert_rejected(&self, expected: &str) {
+                let before = self.remote_tree();
+                let result = self.publish().await;
+                self.assert_outside_untouched();
+                let err = result.expect_err("export must be refused");
+                assert!(err.contains(expected), "{err}");
+                assert_eq!(self.remote_tree(), before);
+            }
+        }
+
+        #[tokio::test]
+        async fn rejects_symlink_at_target() {
+            let f = Fixture::new("docs", |seed, outside| {
+                symlink(outside, seed.join("docs")).unwrap();
+            });
+            f.assert_rejected("'docs' is a symbolic link").await;
+        }
+
+        #[tokio::test]
+        async fn rejects_symlink_at_intermediate_component() {
+            // `a/b` exists behind the link, `a/new` does not; both must be refused.
+            for subdir in ["a/b", "a/new"] {
+                let f = Fixture::new(subdir, |seed, outside| {
+                    symlink(outside, seed.join("a")).unwrap();
+                });
+                f.assert_rejected("'a' is a symbolic link").await;
+            }
+        }
+
+        #[tokio::test]
+        async fn rejects_dangling_symlinks_in_target_path() {
+            for (subdir, link) in [("docs", "docs"), ("a/b", "a")] {
+                let f = Fixture::new(subdir, |seed, outside| {
+                    symlink(outside.join("missing"), seed.join(link)).unwrap();
+                });
+                f.assert_rejected("is a symbolic link").await;
+            }
+        }
+
+        #[tokio::test]
+        async fn rejects_symlink_that_stays_inside_the_repo() {
+            let f = Fixture::new("docs", |seed, _| {
+                fs::create_dir(seed.join("real")).unwrap();
+                fs::write(seed.join("real/file"), "x").unwrap();
+                symlink("real", seed.join("docs")).unwrap();
+            });
+            f.assert_rejected("is a symbolic link").await;
+        }
+
+        #[tokio::test]
+        async fn rejects_regular_file_in_target_path() {
+            for subdir in ["docs", "docs/site"] {
+                let f = Fixture::new(subdir, |seed, _| {
+                    fs::write(seed.join("docs"), "file").unwrap();
+                });
+                f.assert_rejected("is not a directory").await;
+            }
+        }
+
+        #[tokio::test]
+        async fn unlinks_symlinks_nested_in_destination_without_following_them() {
+            for subdir in ["docs", ""] {
+                let f = Fixture::new(subdir, |seed, outside| {
+                    let dest = seed.join(subdir);
+                    fs::create_dir_all(dest.join("deep")).unwrap();
+                    symlink(outside, dest.join("linkdir")).unwrap();
+                    symlink(outside, dest.join("deep/linkdir")).unwrap();
+                    // Links at paths the site itself writes to.
+                    symlink(outside, dest.join("assets")).unwrap();
+                    symlink(outside.join("created-by-export"), dest.join("index.html")).unwrap();
+                    // A link elsewhere in the repository.
+                    symlink(outside, seed.join("elsewhere")).unwrap();
+                });
+                let result = f.publish().await;
+                f.assert_outside_untouched();
+                assert!(result.expect("publish").pushed_changes);
+
+                let tree = f.remote_tree();
+                let prefix = if subdir.is_empty() { "" } else { "docs/" };
+                assert!(!tree.contains("linkdir"), "{tree}");
+                for path in ["index.html", "assets/style.css"] {
+                    let line = tree
+                        .lines()
+                        .find(|l| l.ends_with(&format!("\t{prefix}{path}")))
+                        .unwrap_or_else(|| panic!("{path} missing: {tree}"));
+                    assert!(line.starts_with("100644 "), "{line}");
+                }
+                if !subdir.is_empty() {
+                    // Content outside the target is kept, links included.
+                    assert!(tree.contains("\tREADME.md"), "{tree}");
+                    let link = tree.lines().find(|l| l.ends_with("\telsewhere")).unwrap();
+                    assert!(link.starts_with("120000 "), "{link}");
+                }
+            }
+        }
+
+        #[test]
+        fn copying_never_writes_through_an_existing_link() {
+            let tmp = tempfile::tempdir().unwrap();
+            let (src, dest) = (tmp.path().join("src"), tmp.path().join("dest"));
+            fs::create_dir(&src).unwrap();
+            fs::create_dir(&dest).unwrap();
+            fs::write(src.join("page"), "new").unwrap();
+            fs::write(tmp.path().join("sentinel"), "keep").unwrap();
+            for target in ["sentinel", "missing"] {
+                symlink(tmp.path().join(target), dest.join("page")).unwrap();
+                assert!(copy_dir_contents(&src, &dest).is_err());
+                fs::remove_file(dest.join("page")).unwrap();
+            }
+            assert_eq!(
+                fs::read_to_string(tmp.path().join("sentinel")).unwrap(),
+                "keep"
+            );
+            assert!(!tmp.path().join("missing").exists());
+        }
     }
 
     #[tokio::test]

@@ -1309,10 +1309,14 @@ pub async fn test_github_pages_connection() -> Result<GitHubPagesActionResponse,
 
 pub async fn trigger_github_pages_export(
     allow_non_public: bool,
+    confirmation_token: Option<String>,
 ) -> Result<GitHubPagesActionResponse, String> {
     post_json(
         "/api/exports/github-pages/trigger",
-        &TriggerGitHubPagesExportRequest { allow_non_public },
+        &TriggerGitHubPagesExportRequest {
+            allow_non_public,
+            confirmation_token,
+        },
     )
     .await
 }

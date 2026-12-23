@@ -1,4 +1,5 @@
 pub mod crypto;
+pub mod dataset;
 pub mod git_publisher;
 pub mod site_builder;
 
@@ -11,9 +12,10 @@ use chrono::{NaiveDateTime, Utc};
 use koillection_shared::{
     GitHubPagesConfigDto, GitHubPagesExportStatsDto, GitHubPagesVisibilityCheckResponse,
     UpdateGitHubPagesConfigRequest, VisibilityWarningItemDto,
+    GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION,
 };
 use serde_json::Value;
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgExecutor, PgPool, Postgres, Transaction};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -21,14 +23,16 @@ use uuid::Uuid;
 use crate::api::error::ApiError;
 use crate::config::AppConfig;
 use crate::services::github_pages::crypto::{decrypt_secret, encrypt_secret};
+use crate::services::github_pages::dataset::{
+    assemble, confirmation_set, decide_manual_export, load_raw_rows, needs_confirmation_message,
+    non_public_elements, parse_confirmed, unconfirmed_elements, AssembledExport, ExportSelection,
+    ManualExportDecision,
+};
 use crate::services::github_pages::git_publisher::{
     is_git_available, normalize_target_subdir, publish_site_to_git, test_git_connection,
     validate_branch_name, validate_repo_url, GitAuth, GitPublishOptions,
 };
-use crate::services::github_pages::site_builder::{
-    build_static_site, ExportAlbum, ExportCollection, ExportDataset, ExportDatum, ExportItem,
-    ExportPhoto, ExportTag, ExportWish, ExportWishlist, ImageMode, SiteBuildOptions,
-};
+use crate::services::github_pages::site_builder::{build_static_site, ImageMode, SiteBuildOptions};
 
 #[derive(Debug, Clone)]
 pub enum GitHubPagesJobMessage {
@@ -62,6 +66,8 @@ pub struct GitHubPagesConfigRow {
     pub last_export_commit: Option<String>,
     pub last_export_error: Option<String>,
     pub last_export_stats: Option<Value>,
+    /// Non-public elements the user agreed to publish; see [`dataset::ConfirmedElement`].
+    pub confirmed_non_public: Value,
 }
 
 impl GitHubPagesConfigRow {
@@ -75,6 +81,15 @@ impl GitHubPagesConfigRow {
 
     pub fn album_ids(&self) -> Vec<String> {
         parse_string_array(&self.selected_album_ids)
+    }
+
+    pub fn selection(&self) -> ExportSelection {
+        ExportSelection {
+            collection_ids: self.collection_ids(),
+            wishlist_ids: self.wishlist_ids(),
+            album_ids: self.album_ids(),
+            public_only: self.respect_public_visibility_only,
+        }
     }
 
     pub fn to_dto(&self) -> GitHubPagesConfigDto {
@@ -136,7 +151,7 @@ pub fn default_config_dto() -> GitHubPagesConfigDto {
         selected_collection_ids: vec![],
         selected_wishlist_ids: vec![],
         selected_album_ids: vec![],
-        respect_public_visibility_only: false,
+        respect_public_visibility_only: true,
         image_mode: "full".to_string(),
         interactive_js: true,
         debounce_seconds: 30,
@@ -161,7 +176,7 @@ fn parse_string_array(val: &Value) -> Vec<String> {
 }
 
 pub async fn get_config_row(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     owner_id: &str,
 ) -> Result<Option<GitHubPagesConfigRow>, ApiError> {
     sqlx::query_as::<_, GitHubPagesConfigRow>(
@@ -169,11 +184,12 @@ pub async fn get_config_row(
          pat_token, ssh_private_key, ssh_public_key, site_title, custom_domain, \
          selected_collection_ids, selected_wishlist_ids, selected_album_ids, \
          respect_public_visibility_only, image_mode, interactive_js, debounce_seconds, \
-         last_export_status, last_export_at, last_export_commit, last_export_error, last_export_stats \
+         last_export_status, last_export_at, last_export_commit, last_export_error, last_export_stats, \
+         confirmed_non_public \
          FROM koi_github_pages_config WHERE owner_id = $1",
     )
     .bind(owner_id)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
     .map_err(|e| ApiError::internal(format!("Failed to load GitHub Pages config: {e}")))
 }
@@ -260,8 +276,12 @@ pub async fn upsert_config(
 
     let now = Utc::now().naive_utc();
     if let Some(row) = existing {
+        // Confirmations were given for one repository, and only matter while non-public content is
+        // exported: drop them when either changes.
         sqlx::query(
             "UPDATE koi_github_pages_config SET \
+             confirmed_non_public = CASE WHEN $14 OR repo_url <> $2 \
+             THEN '[]'::jsonb ELSE confirmed_non_public END, \
              enabled = $1, repo_url = $2, branch = $3, target_subdir = $4, auth_method = $5, \
              pat_token = $6, ssh_private_key = $7, ssh_public_key = $8, site_title = $9, \
              custom_domain = $10, selected_collection_ids = $11, selected_wishlist_ids = $12, \
@@ -420,778 +440,175 @@ pub async fn test_user_connection(
         .map_err(ApiError::bad_request)
 }
 
-/// Checks the selected collections, wishlists, and albums (and their nested descendants)
-/// for non-public visibility.
+/// Opens a transaction in which every query sees the same snapshot of the database, so the
+/// configuration, the confirmations and the exported data are consistent with each other.
+async fn begin_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Lists the non-public elements an export of `selection` would publish. In public-only mode
+/// nothing non-public is published, so it lists the selected roots that would be skipped instead.
 pub async fn check_visibility_warnings(
     pool: &PgPool,
     owner_id: &str,
-    selected_collection_ids: &[String],
-    selected_wishlist_ids: &[String],
-    selected_album_ids: &[String],
-    respect_public_visibility_only: bool,
+    selection: &ExportSelection,
 ) -> Result<GitHubPagesVisibilityCheckResponse, ApiError> {
-    let mut warnings: Vec<VisibilityWarningItemDto> = Vec::new();
-    let mut non_public_root_count = 0usize;
-    let mut non_public_nested_count = 0usize;
-
-    // 1. Collections subtree
-    if !selected_collection_ids.is_empty() {
-        let root_set: HashSet<&str> = selected_collection_ids.iter().map(String::as_str).collect();
-        let all_cols: Vec<(String, Option<String>, String, String)> = sqlx::query_as(
-            "SELECT id, parent_id, title, final_visibility FROM koi_collection WHERE owner_id = $1",
-        )
-        .bind(owner_id)
-        .fetch_all(pool)
+    let mut tx = begin_snapshot(pool)
         .await
-        .map_err(|e| ApiError::internal(format!("DB error loading collections: {e}")))?;
-
-        let included_col_ids = collect_subtree_ids(
-            &all_cols
-                .iter()
-                .map(|(id, p, _, _)| {
-                    (
-                        id.trim().to_string(),
-                        p.as_deref().map(|s| s.trim().to_string()),
-                    )
-                })
-                .collect::<Vec<_>>(),
-            selected_collection_ids,
-        );
-
-        for (id, _, title, vis) in &all_cols {
-            let tid = id.trim();
-            if !included_col_ids.contains(tid) || vis == "public" {
-                continue;
-            }
-            let is_root = root_set.contains(tid);
-            if is_root {
-                non_public_root_count += 1;
-                warnings.push(VisibilityWarningItemDto {
-                    kind: "collection".to_string(),
-                    id: tid.to_string(),
-                    name: title.clone(),
-                    visibility: vis.clone(),
-                    is_root_selection: true,
-                });
-            } else if !respect_public_visibility_only {
-                non_public_nested_count += 1;
-                warnings.push(VisibilityWarningItemDto {
-                    kind: "collection".to_string(),
-                    id: tid.to_string(),
-                    name: title.clone(),
-                    visibility: vis.clone(),
-                    is_root_selection: false,
-                });
-            }
-        }
-
-        if !respect_public_visibility_only && !included_col_ids.is_empty() {
-            let items: Vec<(String, Option<String>, String, String)> = sqlx::query_as(
-                "SELECT id, collection_id, name, final_visibility FROM koi_item WHERE owner_id = $1",
-            )
-            .bind(owner_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| ApiError::internal(format!("DB error loading items: {e}")))?;
-
-            for (id, col_id, name, vis) in items {
-                let cid = col_id.as_deref().map(str::trim).unwrap_or("");
-                if included_col_ids.contains(cid) && vis != "public" {
-                    non_public_nested_count += 1;
-                    warnings.push(VisibilityWarningItemDto {
-                        kind: "item".to_string(),
-                        id: id.trim().to_string(),
-                        name,
-                        visibility: vis,
-                        is_root_selection: false,
-                    });
-                }
-            }
-        }
-    }
-
-    // 2. Wishlists subtree
-    if !selected_wishlist_ids.is_empty() {
-        let root_set: HashSet<&str> = selected_wishlist_ids.iter().map(String::as_str).collect();
-        let all_wls: Vec<(String, Option<String>, String, String)> = sqlx::query_as(
-            "SELECT id, parent_id, name, final_visibility FROM koi_wishlist WHERE owner_id = $1",
-        )
-        .bind(owner_id)
-        .fetch_all(pool)
+        .map_err(|e| ApiError::internal(format!("Database error: {e}")))?;
+    let raw = load_raw_rows(&mut tx, owner_id, selection)
         .await
-        .map_err(|e| ApiError::internal(format!("DB error loading wishlists: {e}")))?;
+        .map_err(ApiError::internal)?;
+    drop(tx);
 
-        let included_wl_ids = collect_subtree_ids(
-            &all_wls
-                .iter()
-                .map(|(id, p, _, _)| {
-                    (
-                        id.trim().to_string(),
-                        p.as_deref().map(|s| s.trim().to_string()),
-                    )
-                })
-                .collect::<Vec<_>>(),
-            selected_wishlist_ids,
-        );
+    let assembled = assemble(raw, selection);
+    let mut warnings = non_public_elements(&assembled.dataset, selection);
+    warnings.extend(assembled.skipped_roots);
 
-        for (id, _, name, vis) in &all_wls {
-            let tid = id.trim();
-            if !included_wl_ids.contains(tid) || vis == "public" {
-                continue;
-            }
-            let is_root = root_set.contains(tid);
-            if is_root {
-                non_public_root_count += 1;
-                warnings.push(VisibilityWarningItemDto {
-                    kind: "wishlist".to_string(),
-                    id: tid.to_string(),
-                    name: name.clone(),
-                    visibility: vis.clone(),
-                    is_root_selection: true,
-                });
-            } else if !respect_public_visibility_only {
-                non_public_nested_count += 1;
-                warnings.push(VisibilityWarningItemDto {
-                    kind: "wishlist".to_string(),
-                    id: tid.to_string(),
-                    name: name.clone(),
-                    visibility: vis.clone(),
-                    is_root_selection: false,
-                });
-            }
-        }
-
-        if !respect_public_visibility_only && !included_wl_ids.is_empty() {
-            let wishes: Vec<(String, Option<String>, String, String)> = sqlx::query_as(
-                "SELECT id, wishlist_id, name, final_visibility FROM koi_wish WHERE owner_id = $1",
-            )
-            .bind(owner_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| ApiError::internal(format!("DB error loading wishes: {e}")))?;
-
-            for (id, wl_id, name, vis) in wishes {
-                let wid = wl_id.as_deref().map(str::trim).unwrap_or("");
-                if included_wl_ids.contains(wid) && vis != "public" {
-                    non_public_nested_count += 1;
-                    warnings.push(VisibilityWarningItemDto {
-                        kind: "wish".to_string(),
-                        id: id.trim().to_string(),
-                        name,
-                        visibility: vis,
-                        is_root_selection: false,
-                    });
-                }
-            }
-        }
-    }
-
-    // 3. Albums subtree
-    if !selected_album_ids.is_empty() {
-        let root_set: HashSet<&str> = selected_album_ids.iter().map(String::as_str).collect();
-        let all_albums: Vec<(String, Option<String>, String, String)> = sqlx::query_as(
-            "SELECT id, parent_id, title, final_visibility FROM koi_album WHERE owner_id = $1",
-        )
-        .bind(owner_id)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ApiError::internal(format!("DB error loading albums: {e}")))?;
-
-        let included_album_ids = collect_subtree_ids(
-            &all_albums
-                .iter()
-                .map(|(id, p, _, _)| {
-                    (
-                        id.trim().to_string(),
-                        p.as_deref().map(|s| s.trim().to_string()),
-                    )
-                })
-                .collect::<Vec<_>>(),
-            selected_album_ids,
-        );
-
-        for (id, _, title, vis) in &all_albums {
-            let tid = id.trim();
-            if !included_album_ids.contains(tid) || vis == "public" {
-                continue;
-            }
-            let is_root = root_set.contains(tid);
-            if is_root {
-                non_public_root_count += 1;
-                warnings.push(VisibilityWarningItemDto {
-                    kind: "album".to_string(),
-                    id: tid.to_string(),
-                    name: title.clone(),
-                    visibility: vis.clone(),
-                    is_root_selection: true,
-                });
-            } else if !respect_public_visibility_only {
-                non_public_nested_count += 1;
-                warnings.push(VisibilityWarningItemDto {
-                    kind: "album".to_string(),
-                    id: tid.to_string(),
-                    name: title.clone(),
-                    visibility: vis.clone(),
-                    is_root_selection: false,
-                });
-            }
-        }
-
-        if !respect_public_visibility_only && !included_album_ids.is_empty() {
-            let photos: Vec<(String, Option<String>, String, String)> = sqlx::query_as(
-                "SELECT id, album_id, title, final_visibility FROM koi_photo WHERE owner_id = $1",
-            )
-            .bind(owner_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| ApiError::internal(format!("DB error loading photos: {e}")))?;
-
-            for (id, album_id, title, vis) in photos {
-                let aid = album_id.as_deref().map(str::trim).unwrap_or("");
-                if included_album_ids.contains(aid) && vis != "public" {
-                    non_public_nested_count += 1;
-                    warnings.push(VisibilityWarningItemDto {
-                        kind: "photo".to_string(),
-                        id: id.trim().to_string(),
-                        name: title,
-                        visibility: vis,
-                        is_root_selection: false,
-                    });
-                }
-            }
-        }
-    }
-
+    let non_public_root_count = warnings.iter().filter(|w| w.is_root_selection).count();
+    let non_public_nested_count = warnings.len() - non_public_root_count;
     // Cap the returned detail list to keep payloads tidy while keeping accurate counts
     warnings.truncate(100);
 
     Ok(GitHubPagesVisibilityCheckResponse {
-        has_warnings: non_public_root_count > 0 || non_public_nested_count > 0,
+        has_warnings: !warnings.is_empty(),
         non_public_root_count,
         non_public_nested_count,
         warnings,
     })
 }
 
-fn collect_subtree_ids(
-    nodes: &[(String, Option<String>)],
-    selected_roots: &[String],
-) -> HashSet<String> {
-    let mut children_by_parent: HashMap<&str, Vec<&str>> = HashMap::new();
-    let mut existing: HashSet<&str> = HashSet::new();
-    for (id, parent) in nodes {
-        existing.insert(id.as_str());
-        if let Some(ref pid) = parent {
-            children_by_parent
-                .entry(pid.as_str())
-                .or_default()
-                .push(id.as_str());
-        }
-    }
-
-    let mut result: HashSet<String> = HashSet::new();
-    let mut stack: Vec<&str> = selected_roots
-        .iter()
-        .map(|s| s.trim())
-        .filter(|id| existing.contains(id))
-        .collect();
-
-    while let Some(curr) = stack.pop() {
-        if !result.insert(curr.to_string()) {
-            continue;
-        }
-        if let Some(children) = children_by_parent.get(curr) {
-            for child in children {
-                stack.push(*child);
-            }
-        }
-    }
-    result
+/// Outcome of [`authorize_manual_export`].
+pub enum ManualExportAuthorization {
+    Granted,
+    NeedsConfirmation {
+        unconfirmed: Vec<VisibilityWarningItemDto>,
+        token: String,
+    },
 }
 
-/// Loads all selected entities (and their nested descendants) for static site generation.
-async fn load_export_dataset(
+/// Checks whether a manual export may be queued, and stores the user's confirmation when the
+/// request carries one. The worker checks again against the data it actually publishes.
+pub async fn authorize_manual_export(
     pool: &PgPool,
     owner_id: &str,
-    row: &GitHubPagesConfigRow,
-) -> Result<(ExportDataset, usize), String> {
-    let public_only = row.respect_public_visibility_only;
-    let mut skipped_non_public = 0usize;
-    let mut dataset = ExportDataset::default();
+    allow_non_public: bool,
+    token: Option<&str>,
+) -> Result<ManualExportAuthorization, ApiError> {
+    let db_error = |e: sqlx::Error| ApiError::internal(format!("Database error: {e}"));
 
-    type ExportContainerRow = (
-        String,
-        Option<String>,
-        String,
-        String,
-        Option<String>,
-        String,
-    );
-    type ExportItemRow = (
-        String,
-        Option<String>,
-        String,
-        i32,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        String,
-    );
-    type ExportDatumRow = (
-        Option<String>,
-        Option<String>,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        String,
-    );
-    type ExportWishRow = (
-        String,
-        Option<String>,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        String,
-    );
-    type ExportPhotoRow = (
-        String,
-        Option<String>,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<NaiveDateTime>,
-        String,
-    );
-
-    // 1. Collections & Items
-    let selected_cols = row.collection_ids();
-    if !selected_cols.is_empty() {
-        let all_cols: Vec<ExportContainerRow> = sqlx::query_as(
-            "SELECT id, parent_id, title, color, image, final_visibility \
-                 FROM koi_collection WHERE owner_id = $1 ORDER BY title ASC",
-        )
-        .bind(owner_id)
-        .fetch_all(pool)
+    let mut tx = begin_snapshot(pool).await.map_err(db_error)?;
+    let row = get_config_row(&mut *tx, owner_id)
+        .await?
+        .ok_or_else(|| ApiError::bad_request("Save your GitHub Pages configuration first"))?;
+    if row.repo_url.trim().is_empty() {
+        return Err(ApiError::bad_request("Repository URL is not configured"));
+    }
+    let selection = row.selection();
+    let raw = load_raw_rows(&mut tx, owner_id, &selection)
         .await
-        .map_err(|e| format!("DB error loading collections: {e}"))?;
+        .map_err(ApiError::internal)?;
+    drop(tx);
 
-        let subtree = collect_subtree_ids(
-            &all_cols
-                .iter()
-                .map(|(id, p, ..)| {
-                    (
-                        id.trim().to_string(),
-                        p.as_deref().map(|s| s.trim().to_string()),
-                    )
-                })
-                .collect::<Vec<_>>(),
-            &selected_cols,
-        );
-
-        let mut kept_col_ids: HashSet<String> = HashSet::new();
-        for (id, parent_id, title, color, image, vis) in all_cols {
-            let tid = id.trim().to_string();
-            if !subtree.contains(&tid) {
-                continue;
-            }
-            if public_only && vis != "public" {
-                skipped_non_public += 1;
-                continue;
-            }
-            kept_col_ids.insert(tid.clone());
-            dataset.collections.push(ExportCollection {
-                id: tid,
-                parent_id: parent_id.map(|s| s.trim().to_string()),
-                title,
-                color,
-                image,
-                data: vec![],
-            });
+    let non_public = non_public_elements(&assemble(raw, &selection).dataset, &selection);
+    match decide_manual_export(
+        &row.repo_url,
+        &non_public,
+        &parse_confirmed(&row.confirmed_non_public),
+        allow_non_public,
+        token,
+    ) {
+        ManualExportDecision::Proceed => Ok(ManualExportAuthorization::Granted),
+        ManualExportDecision::Ask { unconfirmed, token } => {
+            Ok(ManualExportAuthorization::NeedsConfirmation { unconfirmed, token })
         }
-
-        // Compute top-level roots within the exported set
-        dataset.root_collection_ids = dataset
-            .collections
-            .iter()
-            .filter(|c| {
-                c.parent_id
-                    .as_deref()
-                    .map(|p| !kept_col_ids.contains(p))
-                    .unwrap_or(true)
-            })
-            .map(|c| c.id.clone())
-            .collect();
-
-        if !kept_col_ids.is_empty() {
-            // Load items
-            let item_rows: Vec<ExportItemRow> = sqlx::query_as(
-                "SELECT id, collection_id, name, quantity, description, image, \
-                 image_small_thumbnail, image_large_thumbnail, final_visibility \
-                 FROM koi_item WHERE owner_id = $1 ORDER BY name ASC",
+        ManualExportDecision::Confirm(set) => {
+            let set_json = serde_json::to_value(&set)
+                .map_err(|e| ApiError::internal(format!("JSON error: {e}")))?;
+            // Guarded so that a confirmation never lands on a configuration saved meanwhile.
+            let updated = sqlx::query(
+                "UPDATE koi_github_pages_config SET confirmed_non_public = $1 \
+                 WHERE id = $2 AND repo_url = $3 AND NOT respect_public_visibility_only",
             )
-            .bind(owner_id)
-            .fetch_all(pool)
+            .bind(&set_json)
+            .bind(&row.id)
+            .bind(&row.repo_url)
+            .execute(pool)
             .await
-            .map_err(|e| format!("DB error loading items: {e}"))?;
-
-            let mut kept_item_ids: HashSet<String> = HashSet::new();
-            for (id, col_id, name, quantity, description, image, small, large, vis) in item_rows {
-                let Some(cid) = col_id.map(|s| s.trim().to_string()) else {
-                    continue;
-                };
-                if !kept_col_ids.contains(&cid) {
-                    continue;
-                }
-                if public_only && vis != "public" {
-                    skipped_non_public += 1;
-                    continue;
-                }
-                let tid = id.trim().to_string();
-                kept_item_ids.insert(tid.clone());
-                dataset.items.push(ExportItem {
-                    id: tid,
-                    collection_id: cid,
-                    name,
-                    quantity,
-                    description,
-                    image,
-                    image_small_thumbnail: small,
-                    image_large_thumbnail: large,
-                    tags: vec![],
-                    data: vec![],
-                    related_item_ids: vec![],
-                });
+            .map_err(db_error)?;
+            if updated.rows_affected() == 0 {
+                return Err(ApiError::conflict(
+                    "The GitHub Pages configuration changed in the meantime; please try again",
+                ));
             }
-
-            // Load tags for exported items
-            if !kept_item_ids.is_empty() {
-                let tag_rows: Vec<(String, String, String, Option<String>, String)> =
-                    sqlx::query_as(
-                        "SELECT it.item_id, t.id, t.label, tc.color, t.visibility \
-                         FROM koi_item_tag it \
-                         INNER JOIN koi_tag t ON t.id = it.tag_id \
-                         LEFT JOIN koi_tag_category tc ON tc.id = t.category_id \
-                         WHERE t.owner_id = $1 ORDER BY t.label ASC",
-                    )
-                    .bind(owner_id)
-                    .fetch_all(pool)
-                    .await
-                    .map_err(|e| format!("DB error loading tags: {e}"))?;
-
-                let mut tags_by_item: HashMap<String, Vec<ExportTag>> = HashMap::new();
-                for (item_id, tag_id, label, color, vis) in tag_rows {
-                    let iid = item_id.trim().to_string();
-                    if !kept_item_ids.contains(&iid) {
-                        continue;
-                    }
-                    if public_only && vis != "public" {
-                        continue;
-                    }
-                    tags_by_item.entry(iid).or_default().push(ExportTag {
-                        id: tag_id.trim().to_string(),
-                        label,
-                        color,
-                    });
-                }
-
-                // Load related items
-                let rel_rows: Vec<(String, String)> = sqlx::query_as(
-                    "SELECT r.item_id, r.related_item_id \
-                     FROM koi_item_related_item r \
-                     INNER JOIN koi_item i ON i.id = r.item_id \
-                     WHERE i.owner_id = $1",
-                )
-                .bind(owner_id)
-                .fetch_all(pool)
-                .await
-                .map_err(|e| format!("DB error loading related items: {e}"))?;
-
-                let mut rel_by_item: HashMap<String, Vec<String>> = HashMap::new();
-                for (iid, rid) in rel_rows {
-                    let i_trim = iid.trim().to_string();
-                    let r_trim = rid.trim().to_string();
-                    if kept_item_ids.contains(&i_trim) && kept_item_ids.contains(&r_trim) {
-                        rel_by_item.entry(i_trim).or_default().push(r_trim);
-                    }
-                }
-
-                for item in &mut dataset.items {
-                    if let Some(tags) = tags_by_item.remove(&item.id) {
-                        item.tags = tags;
-                    }
-                    if let Some(rels) = rel_by_item.remove(&item.id) {
-                        item.related_item_ids = rels;
-                    }
-                }
-            }
-
-            // Load custom data (collection data & item data)
-            let datum_rows: Vec<ExportDatumRow> = sqlx::query_as(
-                "SELECT item_id, collection_id, type, label, value, currency, image, \
-                 image_small_thumbnail, image_large_thumbnail, file, original_filename, final_visibility \
-                 FROM koi_datum WHERE owner_id = $1 ORDER BY position ASC NULLS LAST, created_at ASC",
-            )
-            .bind(owner_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| format!("DB error loading datum rows: {e}"))?;
-
-            let mut data_by_col: HashMap<String, Vec<ExportDatum>> = HashMap::new();
-            let mut data_by_item: HashMap<String, Vec<ExportDatum>> = HashMap::new();
-            for (
-                item_id,
-                col_id,
-                datum_type,
-                label,
-                value,
-                currency,
-                image,
-                small,
-                large,
-                file,
-                orig,
-                vis,
-            ) in datum_rows
-            {
-                if public_only && vis != "public" {
-                    continue;
-                }
-                let datum = ExportDatum {
-                    datum_type,
-                    label,
-                    value,
-                    currency,
-                    image,
-                    image_small_thumbnail: small,
-                    image_large_thumbnail: large,
-                    file,
-                    original_filename: orig,
-                };
-                if let Some(iid) = item_id.map(|s| s.trim().to_string()) {
-                    if kept_item_ids.contains(&iid) {
-                        data_by_item.entry(iid).or_default().push(datum);
-                    }
-                } else if let Some(cid) = col_id.map(|s| s.trim().to_string()) {
-                    if kept_col_ids.contains(&cid) {
-                        data_by_col.entry(cid).or_default().push(datum);
-                    }
-                }
-            }
-
-            for col in &mut dataset.collections {
-                if let Some(d) = data_by_col.remove(&col.id) {
-                    col.data = d;
-                }
-            }
-            for item in &mut dataset.items {
-                if let Some(d) = data_by_item.remove(&item.id) {
-                    item.data = d;
-                }
-            }
+            Ok(ManualExportAuthorization::Granted)
         }
     }
+}
 
-    // 2. Wishlists & Wishes
-    let selected_wls = row.wishlist_ids();
-    if !selected_wls.is_empty() {
-        let all_wls: Vec<ExportContainerRow> = sqlx::query_as(
-            "SELECT id, parent_id, name, color, image, final_visibility \
-                 FROM koi_wishlist WHERE owner_id = $1 ORDER BY name ASC",
-        )
-        .bind(owner_id)
-        .fetch_all(pool)
+/// Why an export run did not publish anything.
+enum ExportFailure {
+    NeedsConfirmation(String),
+    Failed(String),
+}
+
+impl From<String> for ExportFailure {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+/// Loads the configuration and the data to publish from one snapshot, and refuses if that data
+/// contains non-public elements the user has not confirmed. This is the check every export goes
+/// through, whatever triggered it.
+async fn load_confirmed_export(
+    pool: &PgPool,
+    owner_id: &str,
+) -> Result<(GitHubPagesConfigRow, AssembledExport), ExportFailure> {
+    let mut tx = begin_snapshot(pool)
         .await
-        .map_err(|e| format!("DB error loading wishlists: {e}"))?;
+        .map_err(|e| format!("Database error: {e}"))?;
+    let row = get_config_row(&mut *tx, owner_id)
+        .await
+        .map_err(|e| e.detail)?
+        .ok_or_else(|| "GitHub Pages export is not configured".to_string())?;
+    let selection = row.selection();
+    let raw = load_raw_rows(&mut tx, owner_id, &selection).await?;
+    drop(tx);
 
-        let subtree = collect_subtree_ids(
-            &all_wls
-                .iter()
-                .map(|(id, p, ..)| {
-                    (
-                        id.trim().to_string(),
-                        p.as_deref().map(|s| s.trim().to_string()),
-                    )
-                })
-                .collect::<Vec<_>>(),
-            &selected_wls,
-        );
-
-        let mut kept_wl_ids: HashSet<String> = HashSet::new();
-        for (id, parent_id, name, color, image, vis) in all_wls {
-            let tid = id.trim().to_string();
-            if !subtree.contains(&tid) {
-                continue;
-            }
-            if public_only && vis != "public" {
-                skipped_non_public += 1;
-                continue;
-            }
-            kept_wl_ids.insert(tid.clone());
-            dataset.wishlists.push(ExportWishlist {
-                id: tid,
-                parent_id: parent_id.map(|s| s.trim().to_string()),
-                name,
-                color,
-                image,
-            });
-        }
-
-        dataset.root_wishlist_ids = dataset
-            .wishlists
-            .iter()
-            .filter(|w| {
-                w.parent_id
-                    .as_deref()
-                    .map(|p| !kept_wl_ids.contains(p))
-                    .unwrap_or(true)
-            })
-            .map(|w| w.id.clone())
-            .collect();
-
-        if !kept_wl_ids.is_empty() {
-            let wish_rows: Vec<ExportWishRow> = sqlx::query_as(
-                "SELECT id, wishlist_id, name, url, price, currency, comment, image, \
-                 image_small_thumbnail, final_visibility \
-                 FROM koi_wish WHERE owner_id = $1 ORDER BY position ASC, name ASC",
-            )
-            .bind(owner_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| format!("DB error loading wishes: {e}"))?;
-
-            for (id, wl_id, name, url, price, currency, comment, image, small, vis) in wish_rows {
-                let Some(wid) = wl_id.map(|s| s.trim().to_string()) else {
-                    continue;
-                };
-                if !kept_wl_ids.contains(&wid) {
-                    continue;
-                }
-                if public_only && vis != "public" {
-                    skipped_non_public += 1;
-                    continue;
-                }
-                dataset.wishes.push(ExportWish {
-                    id: id.trim().to_string(),
-                    wishlist_id: wid,
-                    name,
-                    url,
-                    price,
-                    currency,
-                    comment,
-                    image,
-                    image_small_thumbnail: small,
-                });
-            }
-        }
+    let assembled = assemble(raw, &selection);
+    let non_public = non_public_elements(&assembled.dataset, &selection);
+    let unconfirmed =
+        unconfirmed_elements(&non_public, &parse_confirmed(&row.confirmed_non_public));
+    if !unconfirmed.is_empty() {
+        return Err(ExportFailure::NeedsConfirmation(
+            needs_confirmation_message(&unconfirmed),
+        ));
     }
 
-    // 3. Albums & Photos
-    let selected_albums = row.album_ids();
-    if !selected_albums.is_empty() {
-        let all_albums: Vec<ExportContainerRow> = sqlx::query_as(
-            "SELECT id, parent_id, title, color, image, final_visibility \
-                 FROM koi_album WHERE owner_id = $1 ORDER BY title ASC",
+    // Forget confirmations for elements that are no longer non-public or no longer exported: if one
+    // becomes private again after this export, it must be confirmed again. The comparison with the
+    // old value keeps a confirmation given since the snapshot.
+    let current = serde_json::to_value(confirmation_set(&non_public))
+        .map_err(|e| format!("JSON error: {e}"))?;
+    if current != row.confirmed_non_public {
+        sqlx::query(
+            "UPDATE koi_github_pages_config SET confirmed_non_public = $1 \
+             WHERE id = $2 AND confirmed_non_public = $3",
         )
-        .bind(owner_id)
-        .fetch_all(pool)
+        .bind(&current)
+        .bind(&row.id)
+        .bind(&row.confirmed_non_public)
+        .execute(pool)
         .await
-        .map_err(|e| format!("DB error loading albums: {e}"))?;
-
-        let subtree = collect_subtree_ids(
-            &all_albums
-                .iter()
-                .map(|(id, p, ..)| {
-                    (
-                        id.trim().to_string(),
-                        p.as_deref().map(|s| s.trim().to_string()),
-                    )
-                })
-                .collect::<Vec<_>>(),
-            &selected_albums,
-        );
-
-        let mut kept_album_ids: HashSet<String> = HashSet::new();
-        for (id, parent_id, title, color, image, vis) in all_albums {
-            let tid = id.trim().to_string();
-            if !subtree.contains(&tid) {
-                continue;
-            }
-            if public_only && vis != "public" {
-                skipped_non_public += 1;
-                continue;
-            }
-            kept_album_ids.insert(tid.clone());
-            dataset.albums.push(ExportAlbum {
-                id: tid,
-                parent_id: parent_id.map(|s| s.trim().to_string()),
-                title,
-                color,
-                image,
-            });
-        }
-
-        dataset.root_album_ids = dataset
-            .albums
-            .iter()
-            .filter(|a| {
-                a.parent_id
-                    .as_deref()
-                    .map(|p| !kept_album_ids.contains(p))
-                    .unwrap_or(true)
-            })
-            .map(|a| a.id.clone())
-            .collect();
-
-        if !kept_album_ids.is_empty() {
-            let photo_rows: Vec<ExportPhotoRow> = sqlx::query_as(
-                "SELECT id, album_id, title, comment, place, image, image_small_thumbnail, \
-                 taken_at, final_visibility \
-                 FROM koi_photo WHERE owner_id = $1 ORDER BY taken_at DESC NULLS LAST, title ASC",
-            )
-            .bind(owner_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| format!("DB error loading photos: {e}"))?;
-
-            for (id, album_id, title, comment, place, image, small, taken_at, vis) in photo_rows {
-                let Some(aid) = album_id.map(|s| s.trim().to_string()) else {
-                    continue;
-                };
-                if !kept_album_ids.contains(&aid) {
-                    continue;
-                }
-                if public_only && vis != "public" {
-                    skipped_non_public += 1;
-                    continue;
-                }
-                dataset.photos.push(ExportPhoto {
-                    id: id.trim().to_string(),
-                    album_id: aid,
-                    title,
-                    comment,
-                    place,
-                    image,
-                    image_small_thumbnail: small,
-                    taken_at,
-                });
-            }
-        }
+        .map_err(|e| format!("Failed to update export confirmations: {e}"))?;
     }
 
-    Ok((dataset, skipped_non_public))
+    Ok((row, assembled))
 }
 
 /// Runs a full static site build and git push for `owner_id`, updating DB status columns.
@@ -1220,6 +637,14 @@ pub async fn execute_export_for_user(
     .await;
 
     let run_result = async {
+        // Use the configuration from the same snapshot as the data from here on.
+        let (row, assembled) = load_confirmed_export(pool, owner_id).await?;
+        let AssembledExport {
+            dataset,
+            skipped_non_public,
+            ..
+        } = assembled;
+
         let auth = resolve_git_auth(&row, &config.app_secret)?;
 
         let username: String = sqlx::query_scalar("SELECT username FROM koi_user WHERE id = $1")
@@ -1228,8 +653,6 @@ pub async fn execute_export_for_user(
             .await
             .map_err(|e| format!("Failed to load user: {e}"))?
             .unwrap_or_else(|| "Koillection".to_string());
-
-        let (dataset, skipped_non_public) = load_export_dataset(pool, owner_id, &row).await?;
 
         let site_dir = std::env::temp_dir().join(format!("koillection-gh-site-{}", Uuid::now_v7()));
         fs::create_dir_all(&site_dir)
@@ -1269,7 +692,7 @@ pub async fn execute_export_for_user(
         let _ = fs::remove_dir_all(&site_dir);
         let publish_res = publish_res?;
 
-        Ok::<(GitHubPagesExportStatsDto, String), String>((stats, publish_res.commit_sha))
+        Ok::<(GitHubPagesExportStatsDto, String), ExportFailure>((stats, publish_res.commit_sha))
     }
     .await;
 
@@ -1299,19 +722,26 @@ pub async fn execute_export_for_user(
             );
             Ok(())
         }
-        Err(err) => {
+        Err(failure) => {
+            let (status, err) = match failure {
+                ExportFailure::NeedsConfirmation(msg) => {
+                    (GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION, msg)
+                }
+                ExportFailure::Failed(msg) => ("error", msg),
+            };
             let _ = sqlx::query(
                 "UPDATE koi_github_pages_config SET \
-                 last_export_status = 'error', last_export_at = $1, last_export_error = $2 \
-                 WHERE id = $3",
+                 last_export_status = $1, last_export_at = $2, last_export_error = $3 \
+                 WHERE id = $4",
             )
+            .bind(status)
             .bind(now)
             .bind(&err)
             .bind(&row.id)
             .execute(pool)
             .await;
 
-            tracing::warn!(owner_id = %owner_id, error = %err, "GitHub Pages export failed");
+            tracing::warn!(owner_id = %owner_id, status, error = %err, "GitHub Pages export did not run");
             Err(err)
         }
     }
@@ -1390,5 +820,26 @@ pub async fn run_github_pages_worker(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_configurations_default_to_public_only() {
+        assert!(default_config_dto().respect_public_visibility_only);
+
+        let req: UpdateGitHubPagesConfigRequest = serde_json::from_value(serde_json::json!({
+            "enabled": false,
+            "repoUrl": "",
+            "branch": "gh-pages",
+            "authMethod": "pat",
+            "imageMode": "full",
+            "interactiveJs": true
+        }))
+        .unwrap();
+        assert!(req.respect_public_visibility_only);
     }
 }

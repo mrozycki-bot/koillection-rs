@@ -4,10 +4,10 @@ use gloo_timers::future::TimeoutFuture;
 use koillection_shared::{
     AlbumDto, CollectionDto, GitHubPagesConfigDto, GitHubPagesVisibilityCheckRequest,
     GitHubPagesVisibilityCheckResponse, UpdateGitHubPagesConfigRequest, VisibilityWarningItemDto,
-    WishlistDto,
+    WishlistDto, GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION,
 };
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
+use web_sys::{Element, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
@@ -47,7 +47,7 @@ pub fn github_pages_export_page() -> Html {
     let selected_collections = use_state(HashSet::<String>::new);
     let selected_wishlists = use_state(HashSet::<String>::new);
     let selected_albums = use_state(HashSet::<String>::new);
-    let respect_public_only = use_state(|| false);
+    let respect_public_only = use_state(|| true);
     let image_mode = use_state(|| "full".to_string());
     let interactive_js = use_state(|| true);
     let debounce_seconds = use_state(|| 30i32);
@@ -56,6 +56,17 @@ pub fn github_pages_export_page() -> Html {
     let vis_check = use_state(|| Option::<GitHubPagesVisibilityCheckResponse>::None);
     let pending_confirm_warnings = use_state(|| Option::<Vec<VisibilityWarningItemDto>>::None);
     let pending_confirm_msg = use_state(|| Option::<String>::None);
+    let pending_confirm_token = use_state(|| Option::<String>::None);
+    let confirm_box = use_node_ref();
+    {
+        // The review button is at the top of the page, far from the confirmation box
+        let confirm_box = confirm_box.clone();
+        use_effect_with(pending_confirm_msg.is_some(), move |shown| {
+            if let Some(el) = confirm_box.cast::<Element>().filter(|_| *shown) {
+                el.scroll_into_view();
+            }
+        });
+    }
 
     // Initial load
     {
@@ -344,6 +355,7 @@ pub fn github_pages_export_page() -> Html {
         let config = config.clone();
         let pending_confirm_warnings = pending_confirm_warnings.clone();
         let pending_confirm_msg = pending_confirm_msg.clone();
+        let pending_confirm_token = pending_confirm_token.clone();
 
         Callback::from(move |allow_non_public: bool| {
             triggering.set(true);
@@ -356,23 +368,32 @@ pub fn github_pages_export_page() -> Html {
             let config = config.clone();
             let pending_confirm_warnings = pending_confirm_warnings.clone();
             let pending_confirm_msg = pending_confirm_msg.clone();
+            let pending_confirm_token = pending_confirm_token.clone();
+            // Confirm only the list that was shown
+            let token = (*pending_confirm_token)
+                .clone()
+                .filter(|_| allow_non_public);
+            let previous_export_at = config.as_ref().and_then(|c| c.last_export_at.clone());
 
             spawn_local(async move {
-                match api::trigger_github_pages_export(allow_non_public).await {
+                match api::trigger_github_pages_export(allow_non_public, token).await {
                     Ok(resp) if resp.requires_confirmation => {
                         pending_confirm_msg.set(Some(resp.message));
                         pending_confirm_warnings.set(Some(resp.warnings));
+                        pending_confirm_token.set(resp.confirmation_token);
                     }
                     Ok(resp) if resp.ok => {
                         pending_confirm_warnings.set(None);
                         pending_confirm_msg.set(None);
                         notice.set(Some(resp.message));
-                        // Poll a few times so the user sees the running -> success/error transition
+                        // Poll until this run has finished. The worker starts it with a short delay, so
+                        // an unchanged finish time means the status still describes the previous run.
                         for _ in 0..8 {
                             TimeoutFuture::new(1500).await;
                             if let Ok(cfg) = api::fetch_github_pages_config().await {
-                                let still_running =
-                                    cfg.last_export_status.as_deref() == Some("running");
+                                let still_running = cfg.last_export_status.as_deref()
+                                    == Some("running")
+                                    || cfg.last_export_at == previous_export_at;
                                 config.set(Some(cfg));
                                 if !still_running {
                                     break;
@@ -410,6 +431,14 @@ pub fn github_pages_export_page() -> Html {
         })
     };
 
+    let warning_total = vis_check
+        .as_ref()
+        .map(|vc| vc.non_public_root_count + vc.non_public_nested_count)
+        .unwrap_or(0);
+    let needs_confirmation = config.as_ref().is_some_and(|c| {
+        c.last_export_status.as_deref() == Some(GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION)
+            && !c.respect_public_visibility_only
+    });
     let git_available = config.as_ref().map(|c| c.git_available).unwrap_or(true);
     let has_pat_token = config.as_ref().map(|c| c.has_pat_token).unwrap_or(false);
     let has_ssh_key = config
@@ -445,6 +474,27 @@ pub fn github_pages_export_page() -> Html {
                 if let Some(ref msg) = *notice {
                     <div class="alert-success" style="margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: 6px; background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0;">
                         { msg }
+                    </div>
+                }
+
+                if needs_confirmation && pending_confirm_msg.is_none() {
+                    <div
+                        data-testid="gh-needs-confirmation"
+                        style="margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: #fffbeb; color: #92400e; border: 1px solid #f59e0b;"
+                    >
+                        <strong>{"The last export was stopped and needs your confirmation. "}</strong>
+                        {"It contains non-public content you have not confirmed, so nothing was published. See the details under Export Status."}
+                        <div class="page-actions" style="margin-top: 0.6rem;">
+                            <button
+                                type="button"
+                                class="btn btn-primary btn-sm"
+                                disabled={*triggering || !git_available}
+                                onclick={on_trigger_click.clone()}
+                                data-testid="gh-review-non-public-btn"
+                            >
+                                {"Review Non-Public Content"}
+                            </button>
+                        </div>
                     </div>
                 }
 
@@ -762,7 +812,7 @@ pub fn github_pages_export_page() -> Html {
                                     <strong>{"Respect public visibility only"}</strong>
                                 </label>
                                 <small class="text-muted">
-                                    {"When checked, any internal or private nested items, sub-collections, wishes, or photos are automatically skipped during export."}
+                                    {"When checked, any internal or private items, sub-collections, custom fields, tags, wishes, or photos are automatically skipped during export. When unchecked, you are asked to confirm non-public content before it is published, and automated exports stop until you confirm if new non-public content appears."}
                                 </small>
                             </div>
 
@@ -792,13 +842,11 @@ pub fn github_pages_export_page() -> Html {
                                             <ul style="margin: 0.5rem 0 0 1.2rem; font-size: 0.88rem;">
                                                 { for vc.warnings.iter().take(10).map(|w| {
                                                     html! {
-                                                        <li>
-                                                            { format!("[{}] {} ({})", w.kind, w.name, w.visibility) }
-                                                        </li>
+                                                        <li>{ warning_label(w) }</li>
                                                     }
                                                 }) }
-                                                if vc.warnings.len() > 10 {
-                                                    <li>{ format!("...and {} more", vc.warnings.len() - 10) }</li>
+                                                if warning_total > 10 {
+                                                    <li>{ format!("...and {} more", warning_total - 10) }</li>
                                                 }
                                             </ul>
                                         }
@@ -1064,18 +1112,18 @@ pub fn github_pages_export_page() -> Html {
                     // Confirmation banner if user clicked Export Now with non-public elements
                     if let Some(ref confirm_msg) = *pending_confirm_msg {
                         <div
+                            ref={confirm_box.clone()}
                             class="card"
                             data-testid="gh-confirm-non-public"
                             style="margin-bottom: 1.5rem; border: 2px solid #f59e0b; background: #fffbeb; color: #92400e;"
                         >
                             <h4>{"Confirm Non-Public Export"}</h4>
                             <p>{ confirm_msg }</p>
+                            <p>{"Your confirmation is remembered for these elements, so automated exports can publish them too."}</p>
                             if let Some(ref list) = *pending_confirm_warnings {
                                 if !list.is_empty() {
-                                    <ul style="margin: 0.5rem 0 1rem 1.2rem; font-size: 0.9rem;">
-                                        { for list.iter().take(15).map(|w| {
-                                            html! { <li>{ format!("[{}] {} ({})", w.kind, w.name, w.visibility) }</li> }
-                                        }) }
+                                    <ul style="margin: 0.5rem 0 1rem 0; padding-left: 1.2rem; font-size: 0.9rem; max-height: 260px; overflow-y: auto;">
+                                        { for list.iter().map(|w| html! { <li>{ warning_label(w) }</li> }) }
                                     </ul>
                                 }
                             }
@@ -1119,7 +1167,7 @@ pub fn github_pages_export_page() -> Html {
                             <dl style="margin-top: 0.75rem; display:grid; grid-template-columns: 160px 1fr; gap: 0.4rem 1rem;">
                                 <dt class="text-muted">{"Status"}</dt>
                                 <dd>
-                                    <strong>{ cfg.last_export_status.as_deref().unwrap_or("Never run") }</strong>
+                                    <strong>{ status_label(cfg.last_export_status.as_deref()) }</strong>
                                 </dd>
                                 <dt class="text-muted">{"Last Export"}</dt>
                                 <dd>{ cfg.last_export_at.as_deref().unwrap_or("—") }</dd>
@@ -1148,6 +1196,22 @@ pub fn github_pages_export_page() -> Html {
             </div>
         </AppLayout>
     }
+}
+
+fn status_label(status: Option<&str>) -> &str {
+    match status {
+        None => "Never run",
+        Some(GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION) => "Needs your confirmation",
+        Some(other) => other,
+    }
+}
+
+fn warning_label(w: &VisibilityWarningItemDto) -> String {
+    let kind = match w.kind.as_str() {
+        "datum" => "custom field",
+        other => other,
+    };
+    format!("[{kind}] {} ({})", w.name, w.visibility)
 }
 
 fn visibility_badge_style(vis: &str) -> &'static str {

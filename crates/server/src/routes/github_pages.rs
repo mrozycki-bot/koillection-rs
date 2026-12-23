@@ -9,10 +9,12 @@ use koillection_shared::{
 
 use crate::api::error::ApiError;
 use crate::auth::extractor::AuthUser;
+use crate::services::github_pages::dataset::ExportSelection;
 use crate::services::github_pages::git_publisher::generate_ssh_deploy_keypair;
 use crate::services::github_pages::{
-    check_visibility_warnings, default_config_dto, get_config_row, save_generated_ssh_keypair,
-    test_user_connection, upsert_config, GitHubPagesJobMessage,
+    authorize_manual_export, check_visibility_warnings, default_config_dto, get_config_row,
+    save_generated_ssh_keypair, test_user_connection, upsert_config, GitHubPagesJobMessage,
+    ManualExportAuthorization,
 };
 use crate::state::AppState;
 
@@ -77,10 +79,12 @@ pub async fn check_visibility(
     let res = check_visibility_warnings(
         &state.pool,
         owner_id,
-        &req.selected_collection_ids,
-        &req.selected_wishlist_ids,
-        &req.selected_album_ids,
-        req.respect_public_visibility_only,
+        &ExportSelection {
+            collection_ids: req.selected_collection_ids,
+            wishlist_ids: req.selected_wishlist_ids,
+            album_ids: req.selected_album_ids,
+            public_only: req.respect_public_visibility_only,
+        },
     )
     .await?;
     Ok((StatusCode::OK, Json(res)))
@@ -100,6 +104,7 @@ pub async fn test_connection(
                 message,
                 requires_confirmation: false,
                 warnings: vec![],
+                confirmation_token: None,
             }),
         )),
         Err(err) => Ok((
@@ -109,6 +114,7 @@ pub async fn test_connection(
                 message: err.detail,
                 requires_confirmation: false,
                 warnings: vec![],
+                confirmation_token: None,
             }),
         )),
     }
@@ -121,35 +127,26 @@ pub async fn trigger_export(
     Json(req): Json<TriggerGitHubPagesExportRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
-    let row = get_config_row(&state.pool, &owner_id)
-        .await?
-        .ok_or_else(|| ApiError::bad_request("Save your GitHub Pages configuration first"))?;
-
-    if row.repo_url.trim().is_empty() {
-        return Err(ApiError::bad_request("Repository URL is not configured"));
-    }
-
-    let vis = check_visibility_warnings(
+    let authorization = authorize_manual_export(
         &state.pool,
         &owner_id,
-        &row.collection_ids(),
-        &row.wishlist_ids(),
-        &row.album_ids(),
-        row.respect_public_visibility_only,
+        req.allow_non_public,
+        req.confirmation_token.as_deref(),
     )
     .await?;
 
-    if vis.has_warnings && !req.allow_non_public {
-        let total = vis.non_public_root_count + vis.non_public_nested_count;
+    if let ManualExportAuthorization::NeedsConfirmation { unconfirmed, token } = authorization {
         return Ok((
             StatusCode::OK,
             Json(GitHubPagesActionResponse {
                 ok: false,
                 message: format!(
-                    "Your selection includes {total} non-public element(s) that would be published to GitHub Pages. Confirm to export anyway, or enable 'Respect public visibility only'."
+                    "Your selection includes {} non-public element(s) you have not confirmed yet that would be published to GitHub Pages. Confirm to export anyway, or enable 'Respect public visibility only'.",
+                    unconfirmed.len()
                 ),
                 requires_confirmation: true,
-                warnings: vis.warnings,
+                warnings: unconfirmed,
+                confirmation_token: Some(token),
             }),
         ));
     }
@@ -166,6 +163,7 @@ pub async fn trigger_export(
             message: "GitHub Pages export queued. Status will update shortly.".to_string(),
             requires_confirmation: false,
             warnings: vec![],
+            confirmation_token: None,
         }),
     ))
 }

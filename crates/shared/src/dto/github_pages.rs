@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+/// `lastExportStatus` of an export that published nothing because it contains non-public elements
+/// the user has not confirmed.
+pub const GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION: &str = "needs_confirmation";
+
 /// Summary of the most recent GitHub Pages static export run.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +45,7 @@ pub struct GitHubPagesConfigDto {
     /// `true` = HTML/CSS + lightweight JS (search, tag filters, lightbox), `false` = pure HTML/CSS
     pub interactive_js: bool,
     pub debounce_seconds: i32,
+    /// `"running"`, `"success"`, `"error"` or [`GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION`]
     pub last_export_status: Option<String>,
     pub last_export_at: Option<String>,
     pub last_export_commit: Option<String>,
@@ -75,12 +80,17 @@ pub struct UpdateGitHubPagesConfigRequest {
     pub selected_wishlist_ids: Vec<String>,
     #[serde(default)]
     pub selected_album_ids: Vec<String>,
-    #[serde(default)]
+    /// Defaults to `true` when omitted, so non-public content is only exported when asked for.
+    #[serde(default = "default_respect_public_visibility_only")]
     pub respect_public_visibility_only: bool,
     pub image_mode: String,
     pub interactive_js: bool,
     #[serde(default = "default_debounce_seconds")]
     pub debounce_seconds: i32,
+}
+
+fn default_respect_public_visibility_only() -> bool {
+    true
 }
 
 fn default_debounce_seconds() -> i32 {
@@ -112,7 +122,8 @@ pub struct GitHubPagesVisibilityCheckRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct VisibilityWarningItemDto {
-    /// `"collection"`, `"item"`, `"wishlist"`, `"wish"`, `"album"`, `"photo"`
+    /// `"collection"`, `"item"`, `"wishlist"`, `"wish"`, `"album"`, `"photo"`,
+    /// `"datum"` (custom field of an item or collection), `"tag"`
     pub kind: String,
     pub id: String,
     pub name: String,
@@ -139,6 +150,11 @@ pub struct TriggerGitHubPagesExportRequest {
     /// Must be `true` if non-public content would be exported and the user confirmed proceeding anyway.
     #[serde(default)]
     pub allow_non_public: bool,
+    /// The `confirmationToken` of the response whose warnings the user confirmed. If the non-public
+    /// content changed since, the export is not started and the new list is returned. When omitted,
+    /// `allowNonPublic` confirms whatever is non-public at the time of the request.
+    #[serde(default)]
+    pub confirmation_token: Option<String>,
 }
 
 /// Response from triggering a manual export or testing connection.
@@ -149,6 +165,10 @@ pub struct GitHubPagesActionResponse {
     pub message: String,
     #[serde(default)]
     pub requires_confirmation: bool,
+    /// With `requires_confirmation`: every non-public element that is not confirmed yet.
     #[serde(default)]
     pub warnings: Vec<VisibilityWarningItemDto>,
+    /// With `requires_confirmation`: send back with `allowNonPublic` to confirm these warnings.
+    #[serde(default)]
+    pub confirmation_token: Option<String>,
 }
