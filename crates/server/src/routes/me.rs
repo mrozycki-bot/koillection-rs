@@ -10,7 +10,7 @@ use crate::api::content_negotiation::MergePatchJson;
 use crate::api::error::ApiError;
 use crate::auth::cookie::LoginCookies;
 use crate::auth::extractor::AuthUser;
-use crate::auth::password::{hash_password, verify_password};
+use crate::auth::password::{hash_password, password_problem, verify_password};
 use crate::models::user::{format_utc_datetime, UserRow};
 use crate::routes::auth::issue_token;
 use crate::services::configuration::{
@@ -118,27 +118,13 @@ pub async fn update_me(
         None => None,
     };
 
-    let new_password_hash =
-        match payload.password.as_deref() {
-            Some(pw) if !pw.is_empty() => {
-                if pw.len() < 8 {
-                    violations.push(violation(
-                        "password",
-                        "Password must be at least 8 characters long.",
-                    ));
-                    None
-                } else {
-                    Some(hash_password(pw).map_err(|err| {
-                        ApiError::internal(format!("Password hashing error: {err}"))
-                    })?)
-                }
-            }
-            _ => None,
-        };
+    let new_password = payload.password.as_deref().filter(|pw| !pw.is_empty());
+    if let Some(problem) = new_password.and_then(password_problem) {
+        violations.push(violation("password", problem));
+    }
 
     // A session left open must not be enough to take over the account
-    let changes_credentials =
-        new_email.is_some() || payload.password.as_deref().is_some_and(|pw| !pw.is_empty());
+    let changes_credentials = new_email.is_some() || new_password.is_some();
     if changes_credentials {
         let current_password = payload.current_password.as_deref().unwrap_or_default();
         if current_password.is_empty() {
@@ -146,7 +132,7 @@ pub async fn update_me(
                 "currentPassword",
                 "Enter your current password to change your password or email.",
             ));
-        } else if !verify_password(current_password, &auth.user.password) {
+        } else if !verify_password(current_password, &auth.user.password).await {
             violations.push(violation(
                 "currentPassword",
                 "The current password is incorrect.",
@@ -271,6 +257,14 @@ pub async fn update_me(
         .map(ToString::to_string)
         .unwrap_or_else(|| auth.user.date_format.clone());
 
+    let new_password_hash = match new_password {
+        Some(pw) => Some(
+            hash_password(pw)
+                .await
+                .map_err(|err| ApiError::internal(format!("Password hashing error: {err}")))?,
+        ),
+        None => None,
+    };
     let now = Utc::now().naive_utc();
 
     // The password and email are written only when they change, so that a request running at the

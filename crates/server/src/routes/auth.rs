@@ -15,7 +15,7 @@ use crate::api::error::ApiError;
 use crate::auth::cookie::LoginCookies;
 use crate::auth::extractor::{AuthUser, OptionalAuthUser};
 use crate::auth::jwt::JwtManager;
-use crate::auth::password::{hash_password, verify_password};
+use crate::auth::password::{hash_password, password_problem, verify_password};
 use crate::models::user::UserRow;
 use crate::services::features::effective_features;
 use crate::state::AppState;
@@ -61,7 +61,7 @@ pub async fn authentication_token(
     };
 
     // A disabled user gets the same answer as for a wrong password
-    if !verify_password(&payload.password, &user.password) || !user.enabled {
+    if !verify_password(&payload.password, &user.password).await || !user.enabled {
         return Err(ApiError::unauthorized("Invalid credentials."));
     }
 
@@ -94,7 +94,7 @@ pub async fn spa_login(
         return Err(ApiError::unauthorized("Invalid credentials."));
     };
 
-    if !verify_password(&payload.password, &user.password) {
+    if !verify_password(&payload.password, &user.password).await {
         return Err(ApiError::unauthorized("Invalid credentials."));
     }
 
@@ -141,9 +141,6 @@ pub async fn first_connection(
         return Err(ApiError::unprocessable(detail, violations));
     }
 
-    let password_hash = hash_password(&payload.password)
-        .map_err(|err| ApiError::internal(format!("Password hashing error: {err}")))?;
-
     let mut tx = state
         .pool
         .begin()
@@ -160,6 +157,11 @@ pub async fn first_connection(
             "First connection setup is no longer available.",
         ));
     }
+
+    // After the check above, so that visitors cannot keep the server busy with hashing
+    let password_hash = hash_password(&payload.password)
+        .await
+        .map_err(|err| ApiError::internal(format!("Password hashing error: {err}")))?;
 
     let user_id = Uuid::now_v7().to_string();
     let col_dc_id = Uuid::now_v7().to_string();
@@ -333,10 +335,10 @@ pub fn validate_first_connection(payload: &FirstConnectionRequest) -> Vec<Constr
         });
     }
 
-    if password.len() < 8 {
+    if let Some(problem) = password_problem(password) {
         violations.push(ConstraintViolation {
             property_path: "password".to_string(),
-            message: "Password must be at least 8 characters long.".to_string(),
+            message: problem.to_string(),
             code: None,
         });
     }

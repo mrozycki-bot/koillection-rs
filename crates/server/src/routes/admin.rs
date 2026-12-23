@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::api::content_negotiation::MergePatchJson;
 use crate::api::error::ApiError;
 use crate::auth::extractor::AdminUser;
-use crate::auth::password::hash_password;
+use crate::auth::password::{hash_password, password_problem};
 use crate::models::user::{format_utc_datetime, UserRow};
 use crate::services::cached_values::{
     recompute_user_albums_cached_values, recompute_user_collections_cached_values,
@@ -206,11 +206,8 @@ pub async fn create_user(
     if !is_valid_email(email) {
         violations.push(violation("email", "Please provide a valid email address."));
     }
-    if password.len() < 8 {
-        violations.push(violation(
-            "password",
-            "Password must be at least 8 characters long.",
-        ));
+    if let Some(problem) = password_problem(password) {
+        violations.push(violation("password", problem));
     }
     if let Some(quota) = payload.disk_space_allowed {
         if quota < 0 {
@@ -249,6 +246,7 @@ pub async fn create_user(
     }
 
     let password_hash = hash_password(password)
+        .await
         .map_err(|err| ApiError::internal(format!("Password hashing error: {err}")))?;
 
     let mut roles = payload.roles.unwrap_or_default();
@@ -361,6 +359,18 @@ pub async fn update_user(
 ) -> Result<impl IntoResponse, ApiError> {
     let target_id = id.trim().to_string();
 
+    // Hashing takes a while, so it happens before other requests have to wait for the lock
+    let new_password = payload.password.as_deref().filter(|pw| !pw.is_empty());
+    let password_problem = new_password.and_then(password_problem);
+    let new_password_hash = match new_password {
+        Some(pw) if password_problem.is_none() => Some(
+            hash_password(pw)
+                .await
+                .map_err(|err| ApiError::internal(format!("Password hashing error: {err}")))?,
+        ),
+        _ => None,
+    };
+
     // Lock the target together with all admins, so that requests changing who is an enabled admin
     // run one after the other. The fixed order keeps them from deadlocking.
     let mut tx = state
@@ -414,23 +424,9 @@ pub async fn update_user(
         None => existing.email.clone(),
     };
 
-    let new_password_hash =
-        match payload.password.as_deref() {
-            Some(pw) if !pw.is_empty() => {
-                if pw.len() < 8 {
-                    violations.push(violation(
-                        "password",
-                        "Password must be at least 8 characters long.",
-                    ));
-                    None
-                } else {
-                    Some(hash_password(pw).map_err(|err| {
-                        ApiError::internal(format!("Password hashing error: {err}"))
-                    })?)
-                }
-            }
-            _ => None,
-        };
+    if let Some(problem) = password_problem {
+        violations.push(violation("password", problem));
+    }
 
     let disk_space_allowed = match payload.disk_space_allowed {
         Some(q) => {
