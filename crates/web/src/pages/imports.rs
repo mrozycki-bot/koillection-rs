@@ -577,7 +577,7 @@ pub fn import_preview_page(props: &CollectionImportDraftProps) -> Html {
                                                 <td>{ row.line }</td>
                                                 <td>
                                                     if let Some(ref img_url) = row.image_preview_url {
-                                                        <img src={img_url.clone()} alt={row.name.clone()} style="width:32px;height:32px;object-fit:cover;margin-right:0.5rem;vertical-align:middle;" />
+                                                        <img loading="lazy" src={img_url.clone()} alt={row.name.clone()} style="width:32px;height:32px;object-fit:cover;margin-right:0.5rem;vertical-align:middle;" />
                                                     }
                                                     { &row.name }
                                                 </td>

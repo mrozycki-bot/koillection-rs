@@ -1269,7 +1269,7 @@ pub async fn list_collection_common_fields(
          WHERE i.collection_id = $1 AND d.owner_id = $2 \
            AND d.label IS NOT NULL AND d.label != '' \
          GROUP BY d.label, d.type, d.choice_list_id, d.visibility \
-         ORDER BY COUNT(*) DESC, d.label ASC \
+         ORDER BY COUNT(*) DESC, d.label ASC, d.type ASC, d.choice_list_id ASC, d.visibility ASC \
          LIMIT 50",
     )
     .bind(&collection_id)
