@@ -41,11 +41,7 @@ let
     exec ${lib.getExe cfg.package} serve
   '';
 
-  useLocalSocket =
-    cfg.database.createLocally
-    && cfg.database.passwordFile == null
-    && cfg.database.urlFile == null
-    && cfg.environmentFile == null;
+  useLocalSocket = cfg.database.useSocket;
 in
 {
   options.services.koillection-rs = {
@@ -171,6 +167,25 @@ in
         description = "Whether to enable `services.postgresql` and automatically provision the local database and user.";
       };
 
+      useSocket = lib.mkOption {
+        type = lib.types.bool;
+        default =
+          cfg.database.createLocally
+          && cfg.database.passwordFile == null
+          && cfg.database.urlFile == null;
+        defaultText = lib.literalExpression ''
+          config.services.koillection-rs.database.createLocally
+          && config.services.koillection-rs.database.passwordFile == null
+          && config.services.koillection-rs.database.urlFile == null
+        '';
+        description = ''
+          Connect to local PostgreSQL over the Unix domain socket (`/run/postgresql`) using peer authentication
+          (`DATABASE_URL=postgresql:///<name>?host=/run/postgresql`). Defaults to `true` when `createLocally`
+          is enabled and neither `passwordFile` nor `urlFile` is set (even if `environmentFile` is used for
+          `APP_SECRET` / `JWT_PASSPHRASE`; a `DATABASE_URL` inside `environmentFile` will still override it).
+        '';
+      };
+
       host = lib.mkOption {
         type = lib.types.str;
         default = "127.0.0.1";
@@ -246,8 +261,8 @@ in
         message = "services.koillection-rs.nginx.hostName must be set when services.koillection-rs.nginx.enable is true.";
       }
       {
-        assertion = !cfg.database.createLocally || cfg.database.user == cfg.user || cfg.database.passwordFile != null || cfg.environmentFile != null;
-        message = "When services.koillection-rs.database.createLocally is true without a passwordFile/environmentFile, database.user must match services.koillection-rs.user for PostgreSQL peer authentication.";
+        assertion = !useLocalSocket || cfg.database.user == cfg.user;
+        message = "When services.koillection-rs.database.useSocket is true, database.user must match services.koillection-rs.user for PostgreSQL peer authentication.";
       }
     ];
 
@@ -287,7 +302,10 @@ in
       wants = [ "network-online.target" ];
       requires = lib.optional cfg.database.createLocally "postgresql.service";
 
-      path = lib.optional cfg.enableChromium pkgs.chromium;
+      path = [
+        pkgs.git
+        pkgs.openssh
+      ] ++ lib.optional cfg.enableChromium pkgs.chromium;
 
       environment =
         {
