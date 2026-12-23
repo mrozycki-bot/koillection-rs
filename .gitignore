@@ -15,3 +15,8 @@
 .DS_Store
 .idea/
 .vscode/
+
+# Internal planning notes
+/docs/future_improvements.md
+/docs/minor-issues.md
+/docs/parity_fix_plan.md
