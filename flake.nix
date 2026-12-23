@@ -113,6 +113,12 @@
               cargoArtifacts = wasmCargoArtifacts;
               trunkIndexPath = "crates/web/index.html";
               wasm-bindgen-cli = pkgs.wasm-bindgen-cli;
+              buildPhaseCargoCommand = ''
+                (
+                  cd crates/web
+                  trunk build --release=true index.html
+                )
+              '';
             }
           );
 
