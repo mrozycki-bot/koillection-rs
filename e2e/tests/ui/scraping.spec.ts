@@ -40,8 +40,18 @@ if (process.env.TARGET === 'rust-yew') {
       await app.login(user.username, user.password);
       await app.expectLoggedIn();
       collection = await create('/api/collections', { title: 'Books' });
-      for (const type of ['item', 'collection', 'wish']) {
-        const image = (name: string, path: string) => ({ name, type: 'image', path });
+      const pages = { name: 'Pages', type: 'text', path: '#//i#' };
+      const dataPaths = {
+        item: [
+          pages,
+          { name: 'Back', type: 'image', path: '/scraped-back.png' },
+          { name: 'Spine', type: 'image', path: '/scraped-page.png' },
+        ],
+        // Only items can have scraped image fields
+        collection: [pages],
+        wish: [],
+      };
+      for (const [type, paths] of Object.entries(dataPaths)) {
         await create('/api/scrapers', {
           name: `Shop ${type}`,
           type,
@@ -49,14 +59,7 @@ if (process.env.TARGET === 'rust-yew') {
           namePath: '#//h1#',
           imagePath: '#//img/@src#',
           pricePath: type === 'wish' ? '#//b#' : null,
-          dataPaths:
-            type === 'wish'
-              ? []
-              : [
-                  { name: 'Pages', type: 'text', path: '#//i#' },
-                  image('Back', '/scraped-back.png'),
-                  image('Spine', '/scraped-page.png'),
-                ],
+          dataPaths: paths,
         });
       }
     });
