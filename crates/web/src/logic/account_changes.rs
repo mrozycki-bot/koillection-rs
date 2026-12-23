@@ -82,6 +82,7 @@ pub fn configuration_changes(
         enable_metrics: changed(&saved.enable_metrics, &now.enable_metrics),
         enable_scraping: changed(&saved.enable_scraping, &now.enable_scraping),
         enable_import: changed(&saved.enable_import, &now.enable_import),
+        git_export_servers: changed(&saved.git_export_servers, &now.git_export_servers),
     }
 }
 
@@ -136,6 +137,7 @@ pub fn roles_with_admin(roles: &[String], is_admin: bool) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use koillection_shared::{GitExportServersDto, LocalGitServers};
     use serde_json::json;
 
     fn user() -> AdminUserDto {
@@ -208,6 +210,7 @@ mod tests {
             enable_metrics: false,
             enable_scraping: false,
             enable_import: true,
+            git_export_servers: GitExportServersDto::default(),
         };
         let mut now = saved.clone();
         now.thumbnails_format = Some(String::new());
@@ -220,6 +223,17 @@ mod tests {
         assert_eq!(
             serde_json::to_value(configuration_changes(&saved, &now)).unwrap(),
             json!({"customLightThemeCss": "", "enableImport": false})
+        );
+
+        // The server lists belong together, so they are sent as a whole
+        let mut now = saved.clone();
+        now.git_export_servers.local = LocalGitServers::Listed;
+        now.git_export_servers.local_list = vec!["nas.lan".to_string()];
+        assert_eq!(
+            serde_json::to_value(configuration_changes(&saved, &now)).unwrap(),
+            json!({"gitExportServers": {
+                "public": "all", "publicList": [], "local": "listed", "localList": ["nas.lan"]
+            }})
         );
     }
 }

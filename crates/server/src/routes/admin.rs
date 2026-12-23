@@ -27,9 +27,11 @@ use crate::services::configuration::{
     build_admin_config, load_all_configuration, remove_app_logo_files, save_app_logo_files,
     upsert_configuration, ALLOWED_THUMBNAIL_FORMATS, CONFIG_APP_LOGO, CONFIG_APP_NAME,
     CONFIG_CUSTOM_DARK_THEME_CSS, CONFIG_CUSTOM_LIGHT_THEME_CSS, CONFIG_ENABLE_IMPORT,
-    CONFIG_ENABLE_METRICS, CONFIG_ENABLE_SCRAPING, CONFIG_THUMBNAILS_FORMAT,
+    CONFIG_ENABLE_METRICS, CONFIG_ENABLE_SCRAPING, CONFIG_GIT_EXPORT_SERVERS,
+    CONFIG_THUMBNAILS_FORMAT,
 };
 use crate::services::export::build_all_images_zip;
+use crate::services::github_pages::git_server_rules::GitServerRules;
 use crate::services::latest_release::is_newer_version;
 use crate::services::upload::user_used_disk_space;
 use crate::state::AppState;
@@ -663,6 +665,21 @@ pub async fn update_configuration(
         }
     }
 
+    let git_export_servers = match &payload.git_export_servers {
+        Some(servers) => {
+            let rules = GitServerRules::from_dto(servers).map_err(|errors| {
+                violations_error(
+                    errors
+                        .iter()
+                        .map(|error| violation(error.field, &error.message))
+                        .collect(),
+                )
+            })?;
+            Some(rules.to_stored())
+        }
+        None => None,
+    };
+
     if let Some(ref app_name) = payload.app_name {
         let trimmed = app_name.trim();
         upsert_configuration(
@@ -744,6 +761,10 @@ pub async fn update_configuration(
             Some(if enable_import { "1" } else { "0" }),
         )
         .await?;
+    }
+
+    if let Some(stored) = &git_export_servers {
+        upsert_configuration(&state.pool, CONFIG_GIT_EXPORT_SERVERS, Some(stored)).await?;
     }
 
     let map = load_all_configuration(&state.pool).await?;

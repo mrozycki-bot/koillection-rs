@@ -3,9 +3,11 @@
 //!
 //! - [`resolve_host`] looks up any host and port, checks all answers and returns the addresses to
 //!   connect to. Callers must connect to those addresses and not look the name up again.
+//! - [`resolve_checked`] does the same with the caller's own rules for the other addresses.
 //! - [`ssrf_safe_get`] downloads a URL on top of it, within [`DownloadLimits`].
 //!
-//! Only public addresses are allowed, plus the servers in [`AllowedLocalServers`].
+//! Apart from [`resolve_checked`], only public addresses are allowed, plus the servers in
+//! [`AllowedLocalServers`].
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -161,7 +163,7 @@ impl AllowedLocalServers {
 
 /// Parses a host the way URLs do, so that forms like `0x7f.1` or `LOCALHOST.` cannot be used to
 /// spell an address differently. Brackets around IPv6 addresses are optional.
-fn parse_host(raw: &str) -> Option<Host> {
+pub fn parse_host(raw: &str) -> Option<Host> {
     if let Ok(ip) = raw.parse::<Ipv6Addr>() {
         return Some(Host::Ipv6(ip));
     }
@@ -184,29 +186,51 @@ pub async fn resolve_host(
     allowed_local: &AllowedLocalServers,
 ) -> Result<Vec<SocketAddr>, FetchError> {
     let host = parse_host(host).ok_or(FetchError::HostNotFound)?;
-    let addresses = match &host {
+    let addresses = look_up(&host, port).await?;
+    check_addresses(&addresses, allowed_local.contains(&host, port))?;
+    Ok(addresses)
+}
+
+/// Like [`resolve_host`], but `allows` decides about each address. It is not asked about
+/// [`AddressClass::Forbidden`] addresses, which are always refused.
+pub async fn resolve_checked(
+    host: &Host,
+    port: u16,
+    allows: impl Fn(IpAddr) -> bool,
+) -> Result<Vec<SocketAddr>, FetchError> {
+    let addresses = look_up(host, port).await?;
+    check_each_address(&addresses, allows)?;
+    Ok(addresses)
+}
+
+async fn look_up(host: &Host, port: u16) -> Result<Vec<SocketAddr>, FetchError> {
+    Ok(match host {
         Host::Ipv4(ip) => vec![SocketAddr::from((*ip, port))],
         Host::Ipv6(ip) => vec![SocketAddr::from((*ip, port))],
         Host::Domain(name) => tokio::net::lookup_host((name.as_str(), port))
             .await
             .map_err(|_| FetchError::HostNotFound)?
             .collect(),
-    };
-    check_addresses(&addresses, allowed_local.contains(&host, port))?;
-    Ok(addresses)
+    })
 }
 
 fn check_addresses(addresses: &[SocketAddr], local_allowed: bool) -> Result<(), FetchError> {
+    check_each_address(addresses, |ip| {
+        local_allowed || classify_address(ip) == AddressClass::Public
+    })
+}
+
+/// The check of [`resolve_checked`]: one bad address refuses them all.
+pub fn check_each_address(
+    addresses: &[SocketAddr],
+    allows: impl Fn(IpAddr) -> bool,
+) -> Result<(), FetchError> {
     if addresses.is_empty() {
         return Err(FetchError::HostNotFound);
     }
-    let all_allowed = addresses
-        .iter()
-        .all(|address| match classify_address(address.ip()) {
-            AddressClass::Public => true,
-            AddressClass::Local => local_allowed,
-            AddressClass::Forbidden => false,
-        });
+    let all_allowed = addresses.iter().all(|address| {
+        classify_address(address.ip()) != AddressClass::Forbidden && allows(address.ip())
+    });
     if all_allowed {
         Ok(())
     } else {

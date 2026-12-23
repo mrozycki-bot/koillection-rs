@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 pub use super::git_runner::is_git_available;
 use super::git_runner::{run_ssh_keygen, GitRunner, RunOptions, WorkDir};
+use super::git_server_rules::GitServerRules;
+use super::git_target::{CheckedTarget, GitTarget, Protocol};
 
 #[derive(Debug, Clone)]
 pub enum GitAuth {
@@ -26,29 +28,10 @@ pub struct GitPublishResult {
     pub pushed_changes: bool,
 }
 
-/// Validates a repository URL before passing it to `git`.
+/// Checks the form of a repository URL and returns it without surrounding spaces. Whether its
+/// server may be used is checked before each run, as the rules and the DNS records can change.
 pub fn validate_repo_url(url: &str) -> Result<String, String> {
-    let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return Err("Repository URL is required".to_string());
-    }
-    if trimmed.starts_with('-') {
-        return Err("Repository URL must not start with '-'".to_string());
-    }
-    if trimmed.contains('\n') || trimmed.contains('\r') || trimmed.contains('\0') {
-        return Err("Repository URL contains invalid characters".to_string());
-    }
-    let valid_scheme = trimmed.starts_with("https://")
-        || trimmed.starts_with("http://")
-        || trimmed.starts_with("ssh://")
-        || trimmed.starts_with("git@");
-    if !valid_scheme {
-        return Err(
-            "Repository URL must start with https://, ssh://, or git@ (e.g. https://github.com/user/repo.git or git@github.com:user/repo.git)"
-                .to_string(),
-        );
-    }
-    Ok(trimmed.to_string())
+    GitTarget::parse(url).map(|_| url.trim().to_string())
 }
 
 /// Validates a git branch name.
@@ -123,29 +106,57 @@ pub async fn generate_ssh_deploy_keypair() -> Result<(String, String), String> {
     Ok((private_key, public_key))
 }
 
-/// Checks the repository URL and returns it with the transports git may use for it. A login only
-/// works with its own kind of URL: git would otherwise try the keys of the server's own account.
-fn check_target(
-    url: &str,
-    auth: &GitAuth,
-    strict_url: bool,
-) -> Result<(String, &'static str), String> {
-    if !strict_url {
-        return Ok((url.trim().to_string(), "file:http:https:ssh"));
+/// The repository of a run. Nothing connects to a server without a [`CheckedTarget`].
+enum Remote {
+    Server(CheckedTarget),
+    /// A repository on disk
+    #[cfg(test)]
+    Directory(PathBuf),
+}
+
+impl Remote {
+    /// Checks the repository URL. A login only works with its own kind of URL: git would otherwise
+    /// try the keys of the server's own account.
+    async fn check(url: &str, auth: &GitAuth, rules: &GitServerRules) -> Result<Self, String> {
+        let target = GitTarget::parse(url)?;
+        match (auth, target.protocol()) {
+            (GitAuth::Pat(_), Protocol::Ssh) => Err(
+                "An access token only works with a repository URL that starts with https://. Change the URL or use an SSH key."
+                    .to_string(),
+            ),
+            (GitAuth::SshPrivateKey(_), Protocol::Http | Protocol::Https) => Err(
+                "An SSH key only works with a repository URL that starts with ssh:// or git@. Change the URL or use an access token."
+                    .to_string(),
+            ),
+            _ => Ok(Self::Server(target.check(rules).await?)),
+        }
     }
-    let url = validate_repo_url(url)?;
-    let is_http = url.starts_with("https://") || url.starts_with("http://");
-    match (auth, is_http) {
-        (GitAuth::Pat(_), true) => Ok((url, "http:https")),
-        (GitAuth::SshPrivateKey(_), false) => Ok((url, "ssh")),
-        (GitAuth::Pat(_), false) => Err(
-            "An access token only works with a repository URL that starts with https://. Change the URL or use an SSH key."
-                .to_string(),
-        ),
-        (GitAuth::SshPrivateKey(_), true) => Err(
-            "An SSH key only works with a repository URL that starts with ssh:// or git@. Change the URL or use an access token."
-                .to_string(),
-        ),
+
+    fn url(&self) -> String {
+        match self {
+            Self::Server(checked) => checked.target().to_string(),
+            #[cfg(test)]
+            Self::Directory(path) => path.to_string_lossy().to_string(),
+        }
+    }
+
+    async fn runner(
+        &self,
+        work_dir: WorkDir,
+        auth: &GitAuth,
+        options: RunOptions,
+    ) -> Result<GitRunner, String> {
+        match self {
+            Self::Server(checked) => GitRunner::connect(work_dir, auth, checked, options).await,
+            #[cfg(test)]
+            Self::Directory(_) => GitRunner::new(
+                work_dir,
+                auth,
+                "file",
+                &super::git_runner::Pin::None,
+                options,
+            ),
+        }
     }
 }
 
@@ -154,28 +165,24 @@ fn check_target(
 /// Uses `git ls-remote` to verify repository reachability, followed by a `git push --dry-run`
 /// against `git-receive-pack` so read-only / mis-scoped credentials on public repositories
 /// are rejected instead of falsely passing.
-pub async fn test_git_connection(repo_url: &str, auth: &GitAuth) -> Result<String, String> {
-    test_git_connection_internal(repo_url, auth, true).await
-}
-
-async fn test_git_connection_internal(
+pub async fn test_git_connection(
     repo_url: &str,
     auth: &GitAuth,
-    strict_url: bool,
+    rules: &GitServerRules,
 ) -> Result<String, String> {
-    test_git_connection_with(repo_url, auth, strict_url, RunOptions::default()).await
+    let remote = Remote::check(repo_url, auth, rules).await?;
+    test_remote(&remote, auth, RunOptions::default()).await
 }
 
-async fn test_git_connection_with(
-    repo_url: &str,
+async fn test_remote(
+    remote: &Remote,
     auth: &GitAuth,
-    strict_url: bool,
     options: RunOptions,
 ) -> Result<String, String> {
-    let (repo_url, protocols) = check_target(repo_url, auth, strict_url)?;
+    let repo_url = remote.url();
     let work_dir = WorkDir::create(&options.temp_root)?;
     let probe_dir = work_dir.path().join("probe");
-    let runner = GitRunner::new(work_dir.clone(), auth, protocols, options)?;
+    let runner = remote.runner(work_dir.clone(), auth, options).await?;
 
     let ls_out = runner
         .git(work_dir.path(), &["ls-remote", "--heads", "--", &repo_url])
@@ -240,31 +247,27 @@ async fn test_git_connection_with(
 pub async fn publish_site_to_git(
     site_dir: &Path,
     options: &GitPublishOptions,
+    rules: &GitServerRules,
 ) -> Result<GitPublishResult, String> {
-    publish_site_to_git_internal(site_dir, options, true).await
+    let remote = Remote::check(&options.repo_url, &options.auth, rules).await?;
+    publish_to_remote(site_dir, options, &remote, RunOptions::default()).await
 }
 
-async fn publish_site_to_git_internal(
+async fn publish_to_remote(
     site_dir: &Path,
     options: &GitPublishOptions,
-    strict_url: bool,
-) -> Result<GitPublishResult, String> {
-    publish_site_to_git_with(site_dir, options, strict_url, RunOptions::default()).await
-}
-
-async fn publish_site_to_git_with(
-    site_dir: &Path,
-    options: &GitPublishOptions,
-    strict_url: bool,
+    remote: &Remote,
     run_options: RunOptions,
 ) -> Result<GitPublishResult, String> {
-    let (repo_url, protocols) = check_target(&options.repo_url, &options.auth, strict_url)?;
+    let repo_url = remote.url();
     let branch = validate_branch_name(&options.branch)?;
     let target_subdir = normalize_target_subdir(&options.target_subdir)?;
 
     let work_dir = WorkDir::create(&run_options.temp_root)?;
     let repo_dir = work_dir.path().join("repo");
-    let runner = GitRunner::new(work_dir.clone(), &options.auth, protocols, run_options)?;
+    let runner = remote
+        .runner(work_dir.clone(), &options.auth, run_options)
+        .await?;
 
     // Check if target branch already exists on remote
     let ls_out = runner
@@ -479,6 +482,25 @@ mod tests {
     use super::*;
     use base64::engine::general_purpose::STANDARD as BASE64;
     use base64::Engine;
+    use koillection_shared::{GitExportServersDto, LocalGitServers};
+
+    /// Rules that allow the test servers of this module, as an admin would.
+    fn loopback_rules() -> GitServerRules {
+        GitServerRules::from_dto(&GitExportServersDto {
+            local: LocalGitServers::Listed,
+            local_list: vec!["127.0.0.1".to_string()],
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    async fn publish_to_directory(
+        site_dir: &Path,
+        options: &GitPublishOptions,
+    ) -> Result<GitPublishResult, String> {
+        let remote = Remote::Directory(PathBuf::from(&options.repo_url));
+        publish_to_remote(site_dir, options, &remote, RunOptions::default()).await
+    }
 
     #[test]
     fn validates_repo_urls_and_branches() {
@@ -554,7 +576,7 @@ mod tests {
             }
 
             async fn publish(&self) -> Result<GitPublishResult, String> {
-                publish_site_to_git_internal(&self.tmp.path().join("site"), &self.opts, false).await
+                publish_to_directory(&self.tmp.path().join("site"), &self.opts).await
             }
 
             /// `git ls-tree -r` of the remote branch.
@@ -769,7 +791,7 @@ mod tests {
             );
             let first = HttpServer::start(http_response(status, &location, ""));
 
-            let err = test_git_connection(&first.url, &auth)
+            let err = test_git_connection(&first.url, &auth, &loopback_rules())
                 .await
                 .expect_err("a redirect must be refused");
 
@@ -777,6 +799,67 @@ mod tests {
             assert_eq!(first.requests().len(), 1);
             assert!(err.contains("redirects to another address"), "{err}");
             assert_no_token(&err);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_is_not_allowed_gets_no_request() {
+        let server = HttpServer::start(http_response("404 Not Found", "", ""));
+        let site = tempfile::tempdir().unwrap();
+        let options = GitPublishOptions {
+            repo_url: server.url.clone(),
+            branch: "gh-pages".to_string(),
+            target_subdir: String::new(),
+            auth: GitAuth::Pat(TOKEN.to_string()),
+            commit_message: "Export".to_string(),
+        };
+        let all_local = GitServerRules::from_dto(&GitExportServersDto {
+            local: LocalGitServers::All,
+            ..Default::default()
+        })
+        .unwrap();
+        for rules in [GitServerRules::default(), all_local] {
+            let export = publish_site_to_git(site.path(), &options, &rules).await;
+            let test = test_git_connection(&server.url, &options.auth, &rules).await;
+            for err in [export.unwrap_err(), test.unwrap_err()] {
+                assert!(err.contains("git server cannot be used"), "{err}");
+                assert!(!err.contains("127.0.0.1"), "{err}");
+            }
+        }
+        assert_eq!(server.requests(), Vec::<String>::new());
+    }
+
+    /// The name cannot be resolved, so git reaches the server only through the checked addresses.
+    #[tokio::test]
+    async fn git_connects_to_the_checked_addresses_and_keeps_the_name() {
+        let server = HttpServer::start(http_response("404 Not Found", "", ""));
+        let address = server.url.strip_prefix("http://").unwrap();
+        let address = address.split('/').next().unwrap();
+        let port = address.rsplit(':').next().unwrap();
+        let auth = GitAuth::Pat(TOKEN.to_string());
+        // Nothing listens on the first of the two addresses
+        for addresses in [
+            vec![address.to_string()],
+            vec![format!("[::1]:{port}"), address.to_string()],
+        ] {
+            let seen = server.requests().len();
+            let remote = Remote::Server(CheckedTarget::new(
+                GitTarget::parse(&format!("http://git.invalid:{port}/a/b.git")).unwrap(),
+                addresses.iter().map(|a| a.parse().unwrap()).collect(),
+            ));
+            let err = test_remote(&remote, &auth, RunOptions::default())
+                .await
+                .unwrap_err();
+            assert!(
+                err.contains("repository was not found"),
+                "{addresses:?}: {err}"
+            );
+            let requests = server.requests();
+            assert_eq!(requests.len(), seen + 1);
+            assert!(
+                requests[seen].contains(&format!("Host: git.invalid:{port}\r\n")),
+                "{requests:?}"
+            );
         }
     }
 
@@ -793,9 +876,13 @@ mod tests {
             "500 SERVER-REPLY",
         ] {
             let server = HttpServer::start(http_response(status, plain, &reply));
-            let err = test_git_connection(&server.url, &GitAuth::Pat(TOKEN.to_string()))
-                .await
-                .expect_err("the server refuses");
+            let err = test_git_connection(
+                &server.url,
+                &GitAuth::Pat(TOKEN.to_string()),
+                &loopback_rules(),
+            )
+            .await
+            .expect_err("the server refuses");
             assert!(
                 server.requests()[0].contains(&encoded),
                 "token was not sent"
@@ -814,9 +901,13 @@ mod tests {
         );
         let advert = "Content-Type: application/x-git-upload-pack-advertisement\r\n";
         let server = HttpServer::start(http_response("200 OK", advert, &body));
-        let err = test_git_connection(&server.url, &GitAuth::Pat(TOKEN.to_string()))
-            .await
-            .expect_err("the server refuses");
+        let err = test_git_connection(
+            &server.url,
+            &GitAuth::Pat(TOKEN.to_string()),
+            &loopback_rules(),
+        )
+        .await
+        .expect_err("the server refuses");
         assert!(!err.contains("SERVER-REPLY"), "{err}");
         assert_no_token(&err);
     }
@@ -851,10 +942,13 @@ mod tests {
             auth: GitAuth::Pat(TOKEN.to_string()),
             commit_message: "Export".to_string(),
         };
-        let export = publish_site_to_git_with(site.path(), &options, true, limits.clone())
+        let remote = Remote::check(&url, &options.auth, &loopback_rules())
+            .await
+            .unwrap();
+        let export = publish_to_remote(site.path(), &options, &remote, limits.clone())
             .await
             .expect_err("the export must time out");
-        let test = test_git_connection_with(&url, &options.auth, true, limits)
+        let test = test_remote(&remote, &options.auth, limits)
             .await
             .expect_err("the connection test must time out");
         for err in [export, test] {
@@ -872,11 +966,15 @@ mod tests {
         let pat = GitAuth::Pat(TOKEN.to_string());
         let key = GitAuth::SshPrivateKey("key".to_string());
         for url in ["git@localhost:a/b.git", "ssh://git@localhost/a/b.git"] {
-            let err = test_git_connection(url, &pat).await.unwrap_err();
+            let err = test_git_connection(url, &pat, &loopback_rules())
+                .await
+                .unwrap_err();
             assert!(err.contains("access token only works"), "{err}");
         }
         for url in ["https://localhost/a/b.git", "http://localhost/a/b.git"] {
-            let err = test_git_connection(url, &key).await.unwrap_err();
+            let err = test_git_connection(url, &key, &loopback_rules())
+                .await
+                .unwrap_err();
             assert!(err.contains("SSH key only works"), "{err}");
         }
     }
@@ -903,14 +1001,14 @@ mod tests {
             commit_message: "Export v1".to_string(),
         };
 
-        let first = publish_site_to_git_internal(&site_dir, &opts, false)
+        let first = publish_to_directory(&site_dir, &opts)
             .await
             .expect("first publish");
         assert!(first.pushed_changes);
         assert!(!first.commit_sha.is_empty());
 
         // Second publish with identical content should be a no-op
-        let second = publish_site_to_git_internal(&site_dir, &opts, false)
+        let second = publish_to_directory(&site_dir, &opts)
             .await
             .expect("second publish");
         assert!(!second.pushed_changes);
@@ -918,7 +1016,7 @@ mod tests {
 
         // Third publish with updated content should create a new commit
         fs::write(site_dir.join("index.html"), "<h1>Hello v2</h1>").unwrap();
-        let third = publish_site_to_git_internal(&site_dir, &opts, false)
+        let third = publish_to_directory(&site_dir, &opts)
             .await
             .expect("third publish");
         assert!(third.pushed_changes);
@@ -934,12 +1032,15 @@ mod tests {
         let bare_repo = tmp.path().join("remote.git");
         test_git(tmp.path(), &["init", "--bare", "remote.git"]);
 
-        let repo_url = bare_repo.to_string_lossy().to_string();
         let auth = GitAuth::Pat("dummy-token".to_string());
 
-        let msg = test_git_connection_internal(&repo_url, &auth, false)
-            .await
-            .expect("dry-run write test should succeed on writable bare repo");
+        let msg = test_remote(
+            &Remote::Directory(bare_repo.clone()),
+            &auth,
+            RunOptions::default(),
+        )
+        .await
+        .expect("dry-run write test should succeed on writable bare repo");
         assert!(msg.contains("write/push access"));
 
         // Confirm dry-run did not create any branches on the remote

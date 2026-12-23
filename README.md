@@ -36,6 +36,8 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 
 Unlike the PHP version, scraping from a URL does not run the JavaScript of the page, so content that a page loads with JavaScript is not found. As a workaround, open the page in your browser, save it as a complete web page and choose "From File" in the scrape panel. Images and links that have a relative address in the saved file are left empty.
 
+`ALLOWED_LOCAL_SERVERS` does not apply to the GitHub Pages export. Which git servers it may use is a setting on the admin configuration page. By default all public servers are allowed, over `https` on port 443 or `ssh` on port 22 or 443, and no local ones. Exports to a local git server stop until an admin allows it there. Access tokens that were used over `http://` were sent unencrypted and should be replaced. Exports over `https` need git 2.37 or later on the server.
+
 Outgoing requests for scraping do not use a proxy: `HTTP_PROXY` and similar variables are ignored, because the address checks cannot hold when a proxy makes the connection.
 
 ### Application secret

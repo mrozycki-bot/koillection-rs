@@ -3,6 +3,8 @@ pub mod crypto;
 pub mod dataset;
 pub mod git_publisher;
 mod git_runner;
+pub mod git_server_rules;
+mod git_target;
 pub mod site_builder;
 
 use std::collections::{HashMap, HashSet};
@@ -39,6 +41,7 @@ use crate::services::github_pages::git_publisher::{
     validate_branch_name, validate_repo_url, GitAuth, GitPublishOptions,
 };
 use crate::services::github_pages::git_runner::{remove_stale_work_dirs, WorkDir};
+use crate::services::github_pages::git_server_rules::GitServerRules;
 use crate::services::github_pages::site_builder::{build_static_site, ImageMode, SiteBuildOptions};
 
 #[derive(Debug, Clone)]
@@ -442,7 +445,10 @@ pub async fn test_user_connection(
         .await?
         .ok_or_else(|| ApiError::bad_request("Save your GitHub Pages configuration first"))?;
     let auth = resolve_git_auth(&row, app_secret).map_err(ApiError::bad_request)?;
-    test_git_connection(&row.repo_url, &auth)
+    let rules = GitServerRules::load(pool)
+        .await
+        .map_err(ApiError::internal)?;
+    test_git_connection(&row.repo_url, &auth, &rules)
         .await
         .map_err(ApiError::bad_request)
 }
@@ -772,7 +778,9 @@ pub async fn execute_export_for_user(
             commit_message: commit_msg,
         };
 
-        let publish_res = publish_site_to_git(site_dir.path(), &publish_opts).await?;
+        // Read as late as possible, so that a change by an admin also applies to waiting exports.
+        let rules = GitServerRules::load(pool).await?;
+        let publish_res = publish_site_to_git(site_dir.path(), &publish_opts, &rules).await?;
 
         Ok((stats, publish_res.commit_sha))
     })

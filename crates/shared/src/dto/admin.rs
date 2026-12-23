@@ -128,7 +128,42 @@ pub struct AdminUserUpdateRequest {
     pub roles: Option<Vec<String>>,
 }
 
-/// Admin view of all 8 `koi_configuration` keys (`GET /api/admin/configuration`).
+/// Public servers the GitHub Pages export may push to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PublicGitServers {
+    #[default]
+    All,
+    Listed,
+}
+
+/// Local servers the GitHub Pages export may push to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LocalGitServers {
+    #[default]
+    None,
+    /// All but the server's own loopback address, which must be in the list
+    All,
+    Listed,
+}
+
+/// Which git servers the GitHub Pages export of all users may use. The lists hold hosts such as
+/// `git.example.com`, `*.example.com`, `192.168.1.5` or `[fd00::5]`, each with an optional port.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitExportServersDto {
+    pub public: PublicGitServers,
+    /// Used only with [`PublicGitServers::Listed`]
+    #[serde(default)]
+    pub public_list: Vec<String>,
+    pub local: LocalGitServers,
+    /// Not used with [`LocalGitServers::None`]
+    #[serde(default)]
+    pub local_list: Vec<String>,
+}
+
+/// Admin view of the `koi_configuration` keys (`GET /api/admin/configuration`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminConfigurationDto {
@@ -140,6 +175,7 @@ pub struct AdminConfigurationDto {
     pub enable_metrics: bool,
     pub enable_scraping: bool,
     pub enable_import: bool,
+    pub git_export_servers: GitExportServersDto,
 }
 
 /// Request payload for `PUT /api/admin/configuration`.
@@ -160,6 +196,9 @@ pub struct AdminConfigurationUpdateRequest {
     pub enable_scraping: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enable_import: Option<bool>,
+    /// Replaces the whole setting
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_export_servers: Option<GitExportServersDto>,
 }
 
 /// Deduplicated server error entry (`GET /api/admin/errors`).

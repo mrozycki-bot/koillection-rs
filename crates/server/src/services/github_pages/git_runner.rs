@@ -4,6 +4,7 @@
 //! - has a time limit that also covers the helpers git starts (`git-remote-https`, `ssh`),
 //! - sees neither the server's environment nor any git or ssh configuration of the machine,
 //! - reports failures as a fixed [`GitError`], never as text that came from the other server,
+//! - connects only to addresses that were checked before, see [`Pin`],
 //! - leaves no process or file behind, also when the calling task is cancelled or panics.
 //!
 //! Options that depend on the repository or on the login belong in [`connection_options`].
@@ -11,6 +12,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
+use std::net::IpAddr;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -31,6 +33,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 
 use super::git_publisher::GitAuth;
+use super::git_target::{CheckedTarget, Protocol};
 
 /// Start of the name of every temporary directory, followed by the process ID of the server.
 const WORK_DIR_PREFIX: &str = "koillection-git-";
@@ -60,6 +63,8 @@ static QUOTED_NAME: LazyLock<Regex> =
 pub enum GitError {
     #[error("{0} could not be started. Is it installed on the server?")]
     NotStarted(&'static str),
+    #[error("The git installed on the server is too old. Exports over https and http need git 2.37 or later. Update git, or use an SSH key.")]
+    TooOld,
     #[error("The git server did not answer in time.")]
     TimedOut,
     #[error("The git server redirects to another address, which is not followed. Enter the repository's current address, exactly as its host shows it for cloning.")]
@@ -219,13 +224,32 @@ pub struct GitRunner {
     protocols: String,
 }
 
+/// The checked addresses that git or ssh must use instead of looking up the name of the server.
+/// Certificates and host keys are still checked against the name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pin {
+    /// Nothing to look up
+    None,
+    /// For `http.curloptResolve`
+    Curl(String),
+    Ssh {
+        address: IpAddr,
+        /// The name to use in `known_hosts`
+        known_hosts_name: String,
+    },
+}
+
 struct ConnectionOptions {
     git_config: Vec<(&'static str, String)>,
     ssh_command: Option<String>,
 }
 
-/// Builds the git settings and the ssh command line for a login.
-fn connection_options(work_dir: &Path, auth: &GitAuth) -> Result<ConnectionOptions, String> {
+/// Builds the git settings and the ssh command line for a login and a server.
+fn connection_options(
+    work_dir: &Path,
+    auth: &GitAuth,
+    pin: &Pin,
+) -> Result<ConnectionOptions, String> {
     let mut git_config = vec![
         // Otherwise the login is sent to whatever server the redirect names.
         ("http.followRedirects", "false".to_string()),
@@ -237,6 +261,9 @@ fn connection_options(work_dir: &Path, auth: &GitAuth) -> Result<ConnectionOptio
         ("gc.auto", "0".to_string()),
         ("maintenance.auto", "false".to_string()),
     ];
+    if let Pin::Curl(resolve) = pin {
+        git_config.push(("http.curloptResolve", resolve.clone()));
+    }
 
     match auth {
         GitAuth::Pat(token) => {
@@ -267,13 +294,21 @@ fn connection_options(work_dir: &Path, auth: &GitAuth) -> Result<ConnectionOptio
                 .map_err(|e| format!("Failed to write temporary SSH key: {e}"))?;
 
             let known_hosts = work_dir.join("known_hosts");
-            let ssh_options = [
+            let mut ssh_options = vec![
                 "IdentitiesOnly=yes".to_string(),
                 "IdentityAgent=none".to_string(),
                 "BatchMode=yes".to_string(),
                 "StrictHostKeyChecking=accept-new".to_string(),
                 format!("UserKnownHostsFile=\"{}\"", known_hosts.display()),
             ];
+            if let Pin::Ssh {
+                address,
+                known_hosts_name,
+            } = pin
+            {
+                ssh_options.push(format!("HostName={address}"));
+                ssh_options.push(format!("HostKeyAlias={known_hosts_name}"));
+            }
             // `-F /dev/null` ignores the ssh configuration of the machine and of the account.
             let mut ssh_command = format!(
                 "ssh -F /dev/null -i {}",
@@ -296,14 +331,42 @@ fn shell_quote(text: &str) -> String {
 }
 
 impl GitRunner {
+    /// Prepares runs that can connect to `remote` and to no other server.
+    pub async fn connect(
+        work_dir: WorkDir,
+        auth: &GitAuth,
+        remote: &CheckedTarget,
+        options: RunOptions,
+    ) -> Result<Self, String> {
+        let protocol = remote.target().protocol();
+        let pin = if protocol == Protocol::Ssh {
+            Pin::Ssh {
+                address: remote.ssh_address().await?,
+                known_hosts_name: remote.known_hosts_name(),
+            }
+        } else {
+            remote.curl_resolve().map_or(Pin::None, Pin::Curl)
+        };
+        let runner = Self::new(work_dir, auth, protocol.name(), &pin, options)?;
+        if protocol != Protocol::Ssh {
+            // An older git ignores the setting without a word, and looks the name up again
+            let version = runner.git(runner.work_dir.path(), &["--version"]).await?;
+            if !can_pin_http(&version) {
+                return Err(GitError::TooOld.into());
+            }
+        }
+        Ok(runner)
+    }
+
     /// `protocols` lists the transports git may use, separated by colons.
     pub fn new(
         work_dir: WorkDir,
         auth: &GitAuth,
         protocols: &str,
+        pin: &Pin,
         options: RunOptions,
     ) -> Result<Self, String> {
-        let connection = connection_options(work_dir.path(), auth)?;
+        let connection = connection_options(work_dir.path(), auth, pin)?;
         Ok(Self {
             work_dir,
             options,
@@ -341,6 +404,20 @@ impl GitRunner {
                 .env("GIT_SSH_VARIANT", "ssh");
         }
         run(cmd, "git", &self.work_dir, limit).await
+    }
+}
+
+/// Whether git knows `http.curloptResolve`, from the output of `git --version`.
+fn can_pin_http(version: &str) -> bool {
+    let mut numbers = version
+        .trim()
+        .strip_prefix("git version ")
+        .unwrap_or_default()
+        .split('.')
+        .map_while(|part| part.parse::<u32>().ok());
+    match (numbers.next(), numbers.next()) {
+        (Some(major), Some(minor)) => (major, minor) >= (2, 37),
+        _ => false,
     }
 }
 
@@ -551,6 +628,7 @@ fn reap(group: Pid) -> rustix::io::Result<Option<(Pid, WaitStatus)>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::git_target::GitTarget;
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -599,7 +677,14 @@ mod tests {
 
         fn runner(&self, auth: &GitAuth) -> GitRunner {
             let work_dir = WorkDir::create(&self.options.temp_root).unwrap();
-            GitRunner::new(work_dir, auth, "ssh", self.options.clone()).unwrap()
+            let pin = match auth {
+                GitAuth::Pat(_) => Pin::None,
+                GitAuth::SshPrivateKey(_) => Pin::Ssh {
+                    address: "192.0.2.7".parse().unwrap(),
+                    known_hosts_name: "[git.invalid]:2222".to_string(),
+                },
+            };
+            GitRunner::new(work_dir, auth, "ssh", &pin, self.options.clone()).unwrap()
         }
 
         fn output(&self, name: &str) -> String {
@@ -876,7 +961,14 @@ mod tests {
         assert_eq!(args[..3], ["-F", "/dev/null", "-i"]);
         assert_eq!(args[3], format!("{work_dir}/deploy_key"));
         let known_hosts = format!("UserKnownHostsFile=\"{work_dir}/known_hosts\"");
-        for option in ["IdentitiesOnly=yes", "IdentityAgent=none", &known_hosts] {
+        for option in [
+            "IdentitiesOnly=yes",
+            "IdentityAgent=none",
+            &known_hosts,
+            // Connects to the checked address, and checks the key under the name
+            "HostName=192.0.2.7",
+            "HostKeyAlias=[git.invalid]:2222",
+        ] {
             assert!(args.contains(&option), "{option}: {args:?}");
         }
         let env = f.output("env");
@@ -885,6 +977,48 @@ mod tests {
                 !name.starts_with("CARGO") && !name.starts_with("SSH_"),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn http_exports_need_a_git_that_can_use_the_checked_address() {
+        for (version, enough) in [
+            ("git version 2.37.0\n", true),
+            ("git version 2.54.0 (Apple Git-157)\n", true),
+            ("git version 2.47.3\n", true),
+            ("git version 2.38.1.windows.1\n", true),
+            ("git version 2.45.GIT\n", true),
+            ("git version 3.0.0\n", true),
+            ("git version 2.36.9\n", false),
+            ("git version 1.99.0\n", false),
+            ("git version 2\n", false),
+            ("", false),
+        ] {
+            assert_eq!(can_pin_http(version), enough, "{version}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_old_git_is_refused_for_http_but_not_for_ssh() {
+        let f = Fixture::new();
+        f.program("git", "echo 'git version 2.36.1'");
+        for (url, auth, refused) in [
+            ("https://git.invalid/a", token(), true),
+            ("http://git.invalid/a", token(), true),
+            (
+                "git@git.invalid:a",
+                GitAuth::SshPrivateKey("KEY".to_string()),
+                false,
+            ),
+        ] {
+            let remote = CheckedTarget::new(
+                GitTarget::parse(url).unwrap(),
+                vec!["192.0.2.7:443".parse().unwrap()],
+            );
+            let work_dir = WorkDir::create(&f.options.temp_root).unwrap();
+            let result = GitRunner::connect(work_dir, &auth, &remote, f.options.clone()).await;
+            let expected = refused.then(|| GitError::TooOld.to_string());
+            assert_eq!(result.err(), expected, "{url}");
         }
     }
 

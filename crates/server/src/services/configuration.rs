@@ -12,6 +12,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::api::error::ApiError;
+use crate::services::github_pages::git_server_rules::GitServerRules;
 use crate::services::upload::{
     apply_exif_orientation, generate_random_stem, read_exif_orientation, resolve_upload_disk_path,
     safe_extension,
@@ -25,6 +26,10 @@ pub const CONFIG_CUSTOM_DARK_THEME_CSS: &str = "custom-dark-theme-css";
 pub const CONFIG_ENABLE_METRICS: &str = "enable-metrics";
 pub const CONFIG_ENABLE_SCRAPING: &str = "enable-scraping";
 pub const CONFIG_ENABLE_IMPORT: &str = "enable-import";
+
+/// JSON of a [`koillection_shared::GitExportServersDto`]. The PHP version does not know this key
+/// and ignores it.
+pub const CONFIG_GIT_EXPORT_SERVERS: &str = "git-export-servers";
 
 pub const DEFAULT_APP_NAME: &str = "Koillection";
 
@@ -203,6 +208,11 @@ pub fn build_admin_config(map: &HashMap<String, Option<String>>) -> AdminConfigu
         enable_metrics: config_bool(map, CONFIG_ENABLE_METRICS, false),
         enable_scraping: config_bool(map, CONFIG_ENABLE_SCRAPING, true),
         enable_import: config_bool(map, CONFIG_ENABLE_IMPORT, true),
+        git_export_servers: GitServerRules::from_stored(
+            map.get(CONFIG_GIT_EXPORT_SERVERS)
+                .and_then(|v| v.as_deref()),
+        )
+        .to_dto(),
     }
 }
 
