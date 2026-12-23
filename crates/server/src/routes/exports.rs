@@ -10,6 +10,7 @@ use koillection_shared::{PrintableCollectionDto, PrintableItemDto, PrintableList
 
 use crate::api::error::ApiError;
 use crate::auth::extractor::AuthUser;
+use crate::models::user::UserRow;
 use crate::services::export::{build_csv_export, build_images_zip, render_printable_list_html};
 use crate::state::AppState;
 
@@ -91,7 +92,7 @@ pub async fn export_printable_list_json(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> Result<impl IntoResponse, ApiError> {
-    let list = fetch_printable_list(&state, auth.user.id.trim()).await?;
+    let list = fetch_printable_list(&state, &auth.user).await?;
     Ok((StatusCode::OK, Json(list)))
 }
 
@@ -100,15 +101,16 @@ pub async fn export_printable_list_html(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> Result<impl IntoResponse, ApiError> {
-    let list = fetch_printable_list(&state, auth.user.id.trim()).await?;
+    let list = fetch_printable_list(&state, &auth.user).await?;
     let html = render_printable_list_html(&list);
     Ok((StatusCode::OK, Html(html)))
 }
 
 async fn fetch_printable_list(
     state: &AppState,
-    owner_id: &str,
+    owner: &UserRow,
 ) -> Result<PrintableListDto, ApiError> {
+    let owner_id = owner.id.trim();
     let col_rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT id, title, parent_id \
          FROM koi_collection \
@@ -131,17 +133,21 @@ async fn fetch_printable_list(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let tag_rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT it.item_id, t.label \
-         FROM koi_item_tag it \
-         INNER JOIN koi_tag t ON t.id = it.tag_id \
-         WHERE t.owner_id = $1 \
-         ORDER BY t.label ASC",
-    )
-    .bind(owner_id)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    let tag_rows: Vec<(String, String)> = if owner.tags_feature_enabled {
+        sqlx::query_as(
+            "SELECT it.item_id, t.label \
+             FROM koi_item_tag it \
+             INNER JOIN koi_tag t ON t.id = it.tag_id \
+             WHERE t.owner_id = $1 \
+             ORDER BY t.label ASC",
+        )
+        .bind(owner_id)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
+    } else {
+        Vec::new()
+    };
 
     let mut tags_by_item: HashMap<String, Vec<String>> = HashMap::new();
     for (item_id, label) in tag_rows {

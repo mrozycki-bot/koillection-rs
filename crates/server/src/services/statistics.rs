@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, HashMap};
 
 use chrono::{Datelike, NaiveDateTime, Timelike};
 use koillection_shared::{
-    CalendarDayDto, CalendarYearDto, ChartBucketDto, CollectionTreeNodeDto, ItemEvolutionPointDto,
-    StatisticsCountersDto, StatisticsDto,
+    CalendarDayDto, CalendarYearDto, ChartBucketDto, CollectionTreeNodeDto, FeaturesDto,
+    ItemEvolutionPointDto, StatisticsCountersDto, StatisticsDto,
 };
 use sqlx::PgPool;
 
 use crate::api::error::ApiError;
+use crate::models::user::UserRow;
 use crate::services::logging::CLASS_ITEM;
 
 const WEEK_DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -19,10 +20,11 @@ const MONTHS: [&str; 12] = [
 /// by `final_visibility` / `visibility` for shared views.
 pub async fn compute_statistics(
     pool: &PgPool,
-    owner_id: &str,
+    owner: &UserRow,
     visibilities: Option<&[String]>,
 ) -> Result<StatisticsDto, ApiError> {
-    let counters = fetch_counters(pool, owner_id, visibilities).await?;
+    let owner_id = owner.id.trim();
+    let counters = fetch_counters(pool, owner_id, owner.features(), visibilities).await?;
     let item_dates = fetch_item_creation_dates(pool, owner_id, visibilities).await?;
     let collection_rows = fetch_collection_tree_rows(pool, owner_id, visibilities).await?;
     let log_events = fetch_item_log_events(pool, owner_id, visibilities).await?;
@@ -42,6 +44,7 @@ pub async fn compute_statistics(
 async fn fetch_counters(
     pool: &PgPool,
     owner_id: &str,
+    features: FeaturesDto,
     visibilities: Option<&[String]>,
 ) -> Result<StatisticsCountersDto, ApiError> {
     let row: (i64, i64, i64, i64, i64, i64, i64, i64) = if let Some(vis) = visibilities {
@@ -83,12 +86,12 @@ async fn fetch_counters(
     Ok(StatisticsCountersDto {
         collections: row.0,
         items: row.1,
-        tags: row.2,
-        signs: row.3,
-        wishlists: row.4,
-        wishes: row.5,
-        albums: row.6,
-        photos: row.7,
+        tags: features.tags.then_some(row.2),
+        signs: features.signs.then_some(row.3),
+        wishlists: features.wishlists.then_some(row.4),
+        wishes: features.wishlists.then_some(row.5),
+        albums: features.albums.then_some(row.6),
+        photos: features.albums.then_some(row.7),
     })
 }
 

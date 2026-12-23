@@ -9,8 +9,8 @@ use http::StatusCode;
 use koillection_shared::{
     extract_id_from_iri, item_iri, tag_category_iri, tag_iri, BatchTaggingRequest,
     BatchTaggingResponse, ConstraintViolation, DeleteUnusedTagsResponse,
-    DisplayConfigurationSpaDto, SearchNormalizer, TagAutocompleteItem, TagCreateRequest, TagDto,
-    TagUpdateRequest, UnusedTagsDto, Visibility,
+    DisplayConfigurationSpaDto, Feature, SearchNormalizer, TagAutocompleteItem, TagCreateRequest,
+    TagDto, TagUpdateRequest, UnusedTagsDto, Visibility,
 };
 use serde::Deserialize;
 use sqlx::{Postgres, QueryBuilder, Transaction};
@@ -29,6 +29,7 @@ use crate::routes::display_configurations::{
 };
 use crate::routes::items::{push_item_order_clause, ITEM_SELECT_COLUMNS_ALIASED};
 use crate::routes::tag_categories::TAG_CATEGORY_SELECT_COLUMNS;
+use crate::services::features::require_feature;
 use crate::services::logging::{log_create, log_delete, CLASS_TAG};
 use crate::services::upload::{save_image_with_small_thumbnail, unlink_upload};
 use crate::state::AppState;
@@ -787,6 +788,7 @@ pub async fn get_tag_display_configuration(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<DisplayConfigurationSpaDto>, ApiError> {
+    require_feature(&auth.user, Feature::Tags)?;
     let owner_id = auth.user.id.trim().to_string();
     let trimmed_id = id.trim().to_string();
 
@@ -820,6 +822,7 @@ pub async fn get_unused_tags(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> Result<Json<UnusedTagsDto>, ApiError> {
+    require_feature(&auth.user, Feature::Tags)?;
     let sql = format!("SELECT COUNT(*) FROM koi_tag t WHERE {UNUSED_TAGS_CONDITION}");
     let count: i64 = sqlx::query_scalar(&sql)
         .bind(auth.user.id.trim())
@@ -835,6 +838,7 @@ pub async fn delete_unused_tags(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> Result<Json<DeleteUnusedTagsResponse>, ApiError> {
+    require_feature(&auth.user, Feature::Tags)?;
     let owner_id = auth.user.id.trim().to_string();
 
     let mut tx = state
@@ -900,6 +904,7 @@ pub async fn autocomplete_tags(
     auth: AuthUser,
     Query(query): Query<AutocompleteQuery>,
 ) -> Result<Json<Vec<TagAutocompleteItem>>, ApiError> {
+    require_feature(&auth.user, Feature::Tags)?;
     let owner_id = auth.user.id.trim().to_string();
     let normalized = query
         .q
@@ -962,6 +967,7 @@ pub async fn batch_tag_collection(
     Path(id): Path<String>,
     MergePatchJson(payload): MergePatchJson<BatchTaggingRequest>,
 ) -> Result<Json<BatchTaggingResponse>, ApiError> {
+    require_feature(&auth.user, Feature::Tags)?;
     let owner_id = auth.user.id.trim().to_string();
     let collection_id = id.trim().to_string();
 

@@ -7,7 +7,7 @@ use chrono::Utc;
 use http::StatusCode;
 use koillection_shared::{
     choice_list_iri, collection_iri, datum_iri, extract_id_from_iri, item_iri, ConstraintViolation,
-    DatumCreateRequest, DatumType, DatumUpdateRequest, SignatureDto, SuggestedFieldDto,
+    DatumCreateRequest, DatumType, DatumUpdateRequest, Feature, SignatureDto, SuggestedFieldDto,
 };
 use serde::Deserialize;
 use sqlx::{Postgres, QueryBuilder, Transaction};
@@ -30,6 +30,7 @@ use crate::services::cached_values::recompute_user_collections_cached_values;
 use crate::services::datum_validation::{
     compute_normalized_value, validate_datum, DatumValidationInput,
 };
+use crate::services::features::require_feature;
 use crate::services::upload::{save_item_image, save_raw_file, unlink_upload, VIDEO_MIME_TYPES};
 use crate::services::visibility::compute_final_visibility;
 use crate::state::AppState;
@@ -1159,6 +1160,7 @@ pub async fn list_signatures(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> Result<Json<Vec<SignatureDto>>, ApiError> {
+    require_feature(&auth.user, Feature::Signs)?;
     let owner_id = auth.user.id.trim().to_string();
 
     #[derive(sqlx::FromRow)]

@@ -1,17 +1,17 @@
 use serde::{Deserialize, Serialize};
 
-/// Entity counters displayed on the Statistics dashboard.
+/// Entity counters displayed on the Statistics dashboard. Counters of switched-off features are `None`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatisticsCountersDto {
     pub collections: i64,
     pub items: i64,
-    pub tags: i64,
-    pub signs: i64,
-    pub wishlists: i64,
-    pub wishes: i64,
-    pub albums: i64,
-    pub photos: i64,
+    pub tags: Option<i64>,
+    pub signs: Option<i64>,
+    pub wishlists: Option<i64>,
+    pub wishes: Option<i64>,
+    pub albums: Option<i64>,
+    pub photos: Option<i64>,
 }
 
 /// Single day count in the item-creation calendar heatmap.

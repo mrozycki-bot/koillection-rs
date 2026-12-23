@@ -8,7 +8,7 @@ use chrono::Utc;
 use http::StatusCode;
 use koillection_shared::{
     album_iri, extract_id_from_iri, photo_iri, AlbumCreateRequest, AlbumDeleteImpactDto,
-    AlbumUpdateRequest, BreadcrumbItem, ConstraintViolation, PhotoDto, ReservedLabel,
+    AlbumUpdateRequest, BreadcrumbItem, ConstraintViolation, Feature, PhotoDto, ReservedLabel,
     SearchNormalizer, SortingDirection, Visibility,
 };
 use serde::Deserialize;
@@ -28,6 +28,7 @@ use crate::services::cached_values::{
     empty_counter_cached_values, recompute_user_albums_cached_values,
 };
 use crate::services::color_picker::ColorPicker;
+use crate::services::features::require_feature;
 use crate::services::logging::{log_create, log_delete, CLASS_ALBUM, CLASS_PHOTO};
 use crate::services::subtree::{collect_subtree, fetch_owned_subtree, TreeTable};
 use crate::services::upload::{save_collection_image, unlink_upload};
@@ -460,6 +461,7 @@ pub async fn get_album_delete_impact(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<AlbumDeleteImpactDto>, ApiError> {
+    require_feature(&auth.user, Feature::Albums)?;
     let owner_id = auth.user.id.trim().to_string();
     let subtree_ids =
         fetch_owned_subtree(&state.pool, TreeTable::Album, &owner_id, id.trim()).await?;
@@ -862,6 +864,7 @@ pub async fn get_album_breadcrumbs(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<BreadcrumbItem>>, ApiError> {
+    require_feature(&auth.user, Feature::Albums)?;
     let owner_id = auth.user.id.trim().to_string();
     let trimmed_id = id.trim().to_string();
 

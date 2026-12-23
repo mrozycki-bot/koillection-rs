@@ -501,6 +501,10 @@ pub fn build_router(state: AppState) -> Router {
         // Public / Internal Shared endpoints
         .route("/api/shared/{username}", get(shared::get_shared_profile))
         .route(
+            "/api/shared/{username}/features",
+            get(shared::get_shared_features),
+        )
+        .route(
             "/api/shared/{username}/collections",
             get(shared::list_shared_collections),
         )

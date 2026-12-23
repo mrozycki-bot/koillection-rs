@@ -222,6 +222,28 @@ export async function setUserVisibility(
   ]);
 }
 
+export type UserFeature =
+  | 'wishlists'
+  | 'tags'
+  | 'signs'
+  | 'albums'
+  | 'loans'
+  | 'templates'
+  | 'history'
+  | 'statistics'
+  | 'scraping'
+  | 'import';
+
+/** Switches the given features of a user on or off, as their settings page does. */
+export async function setUserFeatures(
+  username: string,
+  features: UserFeature[],
+  enabled: boolean
+): Promise<void> {
+  const columns = features.map((feature) => `${feature}_feature_enabled = $1`).join(', ');
+  await getPool().query(`UPDATE koi_user SET ${columns} WHERE username = $2`, [enabled, username]);
+}
+
 export async function setUserEnabled(username: string, enabled: boolean): Promise<void> {
   await getPool().query(`UPDATE koi_user SET enabled = $1 WHERE username = $2`, [
     enabled,

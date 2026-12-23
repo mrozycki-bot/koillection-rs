@@ -1,4 +1,4 @@
-use koillection_shared::{MeDto, MeUpdateRequest, UserSummary};
+use koillection_shared::{MeDto, MeUpdateRequest};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
@@ -43,20 +43,6 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.1} KiB", bytes as f64 / 1024.0)
     } else {
         format!("{bytes} B")
-    }
-}
-
-fn me_to_summary(me: &MeDto) -> UserSummary {
-    UserSummary {
-        id: me.id.clone(),
-        username: me.username.clone(),
-        email: me.email.clone(),
-        roles: me.roles.clone(),
-        avatar: me.avatar.clone(),
-        theme: me.theme.clone(),
-        locale: me.locale.clone(),
-        currency: me.currency.clone(),
-        visibility: me.visibility.clone(),
     }
 }
 
@@ -134,7 +120,7 @@ fn profile_form(props: &ProfileFormProps) -> Html {
             spawn_local(async move {
                 match api::update_me(&payload).await {
                     Ok(updated) => {
-                        auth.dispatch(AuthAction::SetUser(me_to_summary(&updated)));
+                        auth.dispatch(AuthAction::SetUser((&updated).into()));
                         saved.edit(|saved| *saved = now);
                         set_avatar(&saved, updated);
                         password.set(String::new());
@@ -170,7 +156,7 @@ fn profile_form(props: &ProfileFormProps) -> Html {
             spawn_local(async move {
                 match api::upload_me_avatar(&file).await {
                     Ok(updated) => {
-                        auth.dispatch(AuthAction::SetUser(me_to_summary(&updated)));
+                        auth.dispatch(AuthAction::SetUser((&updated).into()));
                         set_avatar(&saved, updated);
                         success.set(Some("Avatar updated.".to_string()));
                     }
@@ -204,7 +190,7 @@ fn profile_form(props: &ProfileFormProps) -> Html {
                         error.set(None);
                         success.set(None);
                         let updated = api::delete_me_avatar().await?;
-                        auth.dispatch(AuthAction::SetUser(me_to_summary(&updated)));
+                        auth.dispatch(AuthAction::SetUser((&updated).into()));
                         set_avatar(&saved, updated);
                         success.set(Some("Avatar removed.".to_string()));
                         Ok(())

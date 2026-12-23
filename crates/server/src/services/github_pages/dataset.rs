@@ -121,14 +121,23 @@ pub struct RawRows {
     pub photos: Vec<PhotoRow>,
 }
 
-/// Loads the rows needed for `selection`. Run it inside a repeatable-read transaction so that all
-/// tables come from one snapshot.
+/// Loads the rows needed for `selection`, without tags, wishlists and albums while the owner has
+/// switched them off. They are then neither published nor listed for confirmation. Run it inside a
+/// repeatable-read transaction so that all tables come from one snapshot.
 pub async fn load_raw_rows(
     conn: &mut PgConnection,
     owner_id: &str,
     selection: &ExportSelection,
 ) -> Result<RawRows, String> {
     let mut raw = RawRows::default();
+    let (tags_enabled, wishlists_enabled, albums_enabled): (bool, bool, bool) = sqlx::query_as(
+        "SELECT tags_feature_enabled, wishlists_feature_enabled, albums_feature_enabled \
+         FROM koi_user WHERE id = $1",
+    )
+    .bind(owner_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|e| format!("DB error loading the settings of the owner: {e}"))?;
 
     if !selection.collection_ids.is_empty() {
         raw.collections = sqlx::query_as(
@@ -150,17 +159,19 @@ pub async fn load_raw_rows(
         .await
         .map_err(|e| format!("DB error loading items: {e}"))?;
 
-        raw.tags = sqlx::query_as(
-            "SELECT it.item_id, t.id, t.label, tc.color, t.visibility \
-             FROM koi_item_tag it \
-             INNER JOIN koi_tag t ON t.id = it.tag_id \
-             LEFT JOIN koi_tag_category tc ON tc.id = t.category_id \
-             WHERE t.owner_id = $1 ORDER BY t.label ASC",
-        )
-        .bind(owner_id)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(|e| format!("DB error loading tags: {e}"))?;
+        if tags_enabled {
+            raw.tags = sqlx::query_as(
+                "SELECT it.item_id, t.id, t.label, tc.color, t.visibility \
+                 FROM koi_item_tag it \
+                 INNER JOIN koi_tag t ON t.id = it.tag_id \
+                 LEFT JOIN koi_tag_category tc ON tc.id = t.category_id \
+                 WHERE t.owner_id = $1 ORDER BY t.label ASC",
+            )
+            .bind(owner_id)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|e| format!("DB error loading tags: {e}"))?;
+        }
 
         raw.related = sqlx::query_as(
             "SELECT r.item_id, r.related_item_id \
@@ -184,7 +195,7 @@ pub async fn load_raw_rows(
         .map_err(|e| format!("DB error loading datum rows: {e}"))?;
     }
 
-    if !selection.wishlist_ids.is_empty() {
+    if wishlists_enabled && !selection.wishlist_ids.is_empty() {
         raw.wishlists = sqlx::query_as(
             "SELECT id, parent_id, name AS title, color, image, final_visibility \
              FROM koi_wishlist WHERE owner_id = $1 ORDER BY name ASC",
@@ -205,7 +216,7 @@ pub async fn load_raw_rows(
         .map_err(|e| format!("DB error loading wishes: {e}"))?;
     }
 
-    if !selection.album_ids.is_empty() {
+    if albums_enabled && !selection.album_ids.is_empty() {
         raw.albums = sqlx::query_as(
             "SELECT id, parent_id, title, color, image, final_visibility \
              FROM koi_album WHERE owner_id = $1 ORDER BY title ASC",

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::dto::{FeaturesDto, MeDto};
+
 /// Legacy API Platform JWT login request (`POST /api/authentication_token`, username only).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthTokenRequest {
@@ -41,6 +43,24 @@ pub struct UserSummary {
     pub locale: String,
     pub currency: String,
     pub visibility: String,
+    pub features: FeaturesDto,
+}
+
+impl From<&MeDto> for UserSummary {
+    fn from(me: &MeDto) -> Self {
+        Self {
+            id: me.id.clone(),
+            username: me.username.clone(),
+            email: me.email.clone(),
+            roles: me.roles.clone(),
+            avatar: me.avatar.clone(),
+            theme: me.theme.clone(),
+            locale: me.locale.clone(),
+            currency: me.currency.clone(),
+            visibility: me.visibility.clone(),
+            features: me.features(),
+        }
+    }
 }
 
 /// Response returned by `/api/auth/login`, `/api/auth/first-connection`, and `/api/auth/refresh`.

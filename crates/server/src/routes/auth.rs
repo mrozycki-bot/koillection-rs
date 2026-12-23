@@ -17,6 +17,7 @@ use crate::auth::extractor::{AuthUser, OptionalAuthUser, AUTH_COOKIE_NAME};
 use crate::auth::jwt::JwtManager;
 use crate::auth::password::{hash_password, verify_password};
 use crate::models::user::UserRow;
+use crate::services::features::effective_features;
 use crate::state::AppState;
 
 /// Issues a token for `user`, bound to their current password. All tokens are issued here, so a
@@ -133,7 +134,7 @@ pub async fn spa_login(
         [(SET_COOKIE, cookie)],
         Json(AuthSessionResponse {
             token,
-            user: user.to_summary(),
+            user: user.to_summary(effective_features(&state.pool, &user).await?),
         }),
     ))
 }
@@ -260,7 +261,7 @@ pub async fn first_connection(
         [(SET_COOKIE, cookie)],
         Json(AuthSessionResponse {
             token,
-            user: user.to_summary(),
+            user: user.to_summary(effective_features(&state.pool, &user).await?),
         }),
     ))
 }
@@ -285,7 +286,9 @@ pub async fn refresh(
         [(SET_COOKIE, cookie)],
         Json(AuthSessionResponse {
             token,
-            user: auth.user.to_summary(),
+            user: auth
+                .user
+                .to_summary(effective_features(&state.pool, &auth.user).await?),
         }),
     ))
 }
@@ -311,7 +314,10 @@ pub async fn status(
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     let authenticated = user.is_some();
-    let summary = user.map(|u| u.to_summary());
+    let summary = match user {
+        Some(user) => Some(user.to_summary(effective_features(&state.pool, &user).await?)),
+        None => None,
+    };
 
     Ok((
         StatusCode::OK,

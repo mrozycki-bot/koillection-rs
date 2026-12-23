@@ -7,7 +7,7 @@ use axum::Json;
 use chrono::Utc;
 use http::StatusCode;
 use koillection_shared::{
-    extract_id_from_iri, wish_iri, wishlist_iri, BreadcrumbItem, ConstraintViolation,
+    extract_id_from_iri, wish_iri, wishlist_iri, BreadcrumbItem, ConstraintViolation, Feature,
     ReservedLabel, SearchNormalizer, SortWishesRequest, SortingDirection, Visibility, WishDto,
     WishlistCreateRequest, WishlistDeleteImpactDto, WishlistUpdateRequest,
 };
@@ -28,6 +28,7 @@ use crate::services::cached_values::{
     empty_counter_cached_values, recompute_user_wishlists_cached_values,
 };
 use crate::services::color_picker::ColorPicker;
+use crate::services::features::require_feature;
 use crate::services::logging::{log_create, log_delete, CLASS_WISH, CLASS_WISHLIST};
 use crate::services::subtree::{collect_subtree, fetch_owned_subtree, TreeTable};
 use crate::services::upload::{save_collection_image, unlink_upload};
@@ -497,6 +498,7 @@ pub async fn get_wishlist_delete_impact(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<WishlistDeleteImpactDto>, ApiError> {
+    require_feature(&auth.user, Feature::Wishlists)?;
     let owner_id = auth.user.id.trim().to_string();
     let subtree_ids =
         fetch_owned_subtree(&state.pool, TreeTable::Wishlist, &owner_id, id.trim()).await?;
@@ -907,6 +909,7 @@ pub async fn get_wishlist_breadcrumbs(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<BreadcrumbItem>>, ApiError> {
+    require_feature(&auth.user, Feature::Wishlists)?;
     let owner_id = auth.user.id.trim().to_string();
     let trimmed_id = id.trim().to_string();
 
@@ -960,6 +963,7 @@ pub async fn sort_wishlist_wishes(
     Path(id): Path<String>,
     Json(payload): Json<SortWishesRequest>,
 ) -> Result<Json<Vec<WishDto>>, ApiError> {
+    require_feature(&auth.user, Feature::Wishlists)?;
     let owner_id = auth.user.id.trim().to_string();
     let trimmed_id = id.trim().to_string();
 

@@ -1,5 +1,5 @@
 use chrono::{NaiveDate, NaiveDateTime};
-use koillection_shared::{UserDto, UserSummary};
+use koillection_shared::{FeaturesDto, UserDto, UserSummary};
 use sqlx::types::Json;
 use sqlx::PgPool;
 
@@ -51,7 +51,24 @@ impl UserRow {
         roles
     }
 
-    pub fn to_summary(&self) -> UserSummary {
+    /// The settings of the user. An administrator can still switch off scraping and imports for
+    /// everyone, see `effective_features`.
+    pub fn features(&self) -> FeaturesDto {
+        FeaturesDto {
+            wishlists: self.wishlists_feature_enabled,
+            tags: self.tags_feature_enabled,
+            signs: self.signs_feature_enabled,
+            albums: self.albums_feature_enabled,
+            loans: self.loans_feature_enabled,
+            templates: self.templates_feature_enabled,
+            history: self.history_feature_enabled,
+            statistics: self.statistics_feature_enabled,
+            scraping: self.scraping_feature_enabled,
+            import: self.import_feature_enabled,
+        }
+    }
+
+    pub fn to_summary(&self, features: FeaturesDto) -> UserSummary {
         UserSummary {
             id: self.id.trim().to_string(),
             username: self.username.clone(),
@@ -62,6 +79,7 @@ impl UserRow {
             locale: self.locale.clone(),
             currency: self.currency.clone(),
             visibility: self.visibility.clone(),
+            features,
         }
     }
 

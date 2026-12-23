@@ -1,4 +1,4 @@
-use koillection_shared::{MeDto, UserSummary};
+use koillection_shared::MeDto;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
@@ -9,20 +9,6 @@ use crate::components::form_state::{unlisted_option, use_edited, use_load};
 use crate::components::layout::AppLayout;
 use crate::i18n::SUPPORTED_LOCALES;
 use crate::logic::account_changes::me_changes;
-
-fn me_to_summary(me: &MeDto) -> UserSummary {
-    UserSummary {
-        id: me.id.clone(),
-        username: me.username.clone(),
-        email: me.email.clone(),
-        roles: me.roles.clone(),
-        avatar: me.avatar.clone(),
-        theme: me.theme.clone(),
-        locale: me.locale.clone(),
-        currency: me.currency.clone(),
-        visibility: me.visibility.clone(),
-    }
-}
 
 #[function_component(SettingsPage)]
 pub fn settings_page() -> Html {
@@ -78,7 +64,7 @@ fn settings_form(props: &SettingsFormProps) -> Html {
             spawn_local(async move {
                 match api::update_me(&payload).await {
                     Ok(updated) => {
-                        auth.dispatch(AuthAction::SetUser(me_to_summary(&updated)));
+                        auth.dispatch(AuthAction::SetUser((&updated).into()));
                         saved.set(now);
                         success.set(Some("Settings saved successfully.".to_string()));
                     }

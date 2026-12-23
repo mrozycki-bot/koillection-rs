@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { APIResponse, test, expect } from '@playwright/test';
-import { resetDatabase, seedUser, getPool, closePool } from '../../fixtures/db';
+import { resetDatabase, seedUser, setUserFeatures, getPool, closePool } from '../../fixtures/db';
 import { ApiClient } from '../../fixtures/api-client';
 
 const UPLOADS_DIR = process.env.UPLOADS_DIR ?? '';
@@ -132,7 +132,13 @@ if (process.env.TARGET === 'rust-yew') {
 
     async function configure(
       repo: RemoteRepo,
-      options: { targetSubdir?: string; publicOnly?: boolean; automatic?: boolean } = {}
+      options: {
+        targetSubdir?: string;
+        publicOnly?: boolean;
+        automatic?: boolean;
+        wishlists?: string[];
+        albums?: string[];
+      } = {}
     ): Promise<void> {
       const res = await client.put(`${API}/config`, {
         enabled: options.automatic ?? false,
@@ -142,6 +148,8 @@ if (process.env.TARGET === 'rust-yew') {
         authMethod: 'ssh',
         siteTitle: 'Export',
         selectedCollectionIds: [collectionId],
+        selectedWishlistIds: options.wishlists ?? [],
+        selectedAlbumIds: options.albums ?? [],
         respectPublicVisibilityOnly: options.publicOnly ?? true,
         imageMode: 'full',
         interactiveJs: true,
@@ -367,6 +375,86 @@ if (process.env.TARGET === 'rust-yew') {
       expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
       expect(repo.content()).toContain('Dune');
       expect(repo.content()).not.toContain('SECRET');
+    });
+
+    /** Adds public content of every kind that can be switched off, named after its kind. */
+    async function addOptionalContent(visibility = 'public') {
+      const tag = await created(client.post('/api/tags', { label: 'KIND-TAG', visibility }));
+      const tags = { tags: [`/api/tags/${tag.id}`] };
+      expect((await client.patch(`/api/items/${itemId}`, tags)).status()).toBe(200);
+      const wishlist = await created(
+        client.post('/api/wishlists', { name: 'KIND-WISHLIST', visibility })
+      );
+      const album = await created(client.post('/api/albums', { title: 'KIND-ALBUM', visibility }));
+      return { wishlists: [wishlist.id], albums: [album.id] };
+    }
+
+    test('leaves out tags, wishlists and albums while they are switched off @api-github-export', async () => {
+      const selected = await addOptionalContent();
+      const repo = new RemoteRepo('site');
+      allowKey(await generateKey());
+      await configure(repo, selected);
+
+      const kinds = ['KIND-TAG', 'KIND-WISHLIST', 'KIND-ALBUM'];
+      expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
+      for (const kind of kinds) {
+        expect(repo.content()).toContain(kind);
+      }
+
+      for (const [i, feature] of (['tags', 'wishlists', 'albums'] as const).entries()) {
+        await setUserFeatures('alice', [feature], false);
+        expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
+        const content = repo.content();
+        expect(content).toContain('Dune');
+        for (const [k, kind] of kinds.entries()) {
+          expect(content.includes(kind), `${kind} without ${feature}`).toBe(k !== i);
+        }
+        await setUserFeatures('alice', [feature], true);
+      }
+      // The selection is kept for when they are switched on again
+      expect(await (await client.get(`${API}/config`)).json()).toMatchObject({
+        selectedWishlistIds: selected.wishlists,
+        selectedAlbumIds: selected.albums,
+      });
+    });
+
+    test('switched-off private content needs no confirmation @api-github-export', async () => {
+      const { wishlists, albums } = await addOptionalContent('private');
+      await setUserFeatures('alice', ['tags', 'wishlists', 'albums'], false);
+      const repo = new RemoteRepo('site');
+      allowKey(await generateKey());
+      await configure(repo, { publicOnly: false, wishlists, albums });
+
+      const check = await client.post(`${API}/check-visibility`, {
+        selectedCollectionIds: [collectionId],
+        selectedWishlistIds: wishlists,
+        selectedAlbumIds: albums,
+        respectPublicVisibilityOnly: false,
+      });
+      expect(await check.json()).toMatchObject({ hasWarnings: false });
+      expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
+      expect(repo.content()).not.toContain('KIND-');
+
+      await setUserFeatures('alice', ['tags', 'wishlists', 'albums'], true);
+      const { requiresConfirmation, warnings } = await trigger();
+      expect(requiresConfirmation).toBe(true);
+      expect(warnings.map((warning) => warning.kind).sort()).toEqual(['album', 'tag', 'wishlist']);
+    });
+
+    test('switching a feature off updates an automatic export @api-github-export', async () => {
+      const selected = await addOptionalContent();
+      const repo = new RemoteRepo('site');
+      allowKey(await generateKey());
+      await configure(repo, { ...selected, automatic: true });
+      expect(await renameItem('Dune 2')).toMatchObject({ lastExportStatus: 'success' });
+      expect(repo.content()).toContain('KIND-TAG');
+
+      const switchOff = async () => {
+        const res = await client.patch('/api/me', { tagsFeatureEnabled: false });
+        expect(res.status()).toBe(200);
+      };
+      expect(await exportAfter(switchOff)).toMatchObject({ lastExportStatus: 'success' });
+      expect(repo.content()).not.toContain('KIND-TAG');
     });
   });
 }

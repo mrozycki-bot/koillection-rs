@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::dto::FeaturesDto;
+
 /// API Platform 5 `User` representation (`user:read` normalization group, `skip_null_values: false`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +72,23 @@ pub struct MeDto {
     pub search_results_display_mode: String,
     pub created_at: String,
     pub updated_at: Option<String>,
+}
+
+impl MeDto {
+    pub fn features(&self) -> FeaturesDto {
+        FeaturesDto {
+            wishlists: self.wishlists_feature_enabled,
+            tags: self.tags_feature_enabled,
+            signs: self.signs_feature_enabled,
+            albums: self.albums_feature_enabled,
+            loans: self.loans_feature_enabled,
+            templates: self.templates_feature_enabled,
+            history: self.history_feature_enabled,
+            statistics: self.statistics_feature_enabled,
+            scraping: self.scraping_feature_enabled && self.instance_scraping_enabled,
+            import: self.import_feature_enabled && self.instance_import_enabled,
+        }
+    }
 }
 
 /// Request payload for `PATCH /api/me` (profile & settings updates).

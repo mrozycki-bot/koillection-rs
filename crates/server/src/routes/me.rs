@@ -16,6 +16,7 @@ use crate::routes::auth::{auth_cookie_header, issue_token};
 use crate::services::configuration::{
     config_bool, load_all_configuration, CONFIG_ENABLE_IMPORT, CONFIG_ENABLE_SCRAPING,
 };
+use crate::services::github_pages::notify_content_changed;
 use crate::services::upload::{save_collection_image, unlink_upload, user_used_disk_space};
 use crate::state::AppState;
 
@@ -368,6 +369,15 @@ pub async fn update_me(
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
         .ok_or_else(|| ApiError::unauthorized("Invalid JWT Token"))?;
+
+    // An export leaves out what is switched off, so the published site may have to change
+    let exported = |user: &UserRow| {
+        let features = user.features();
+        (features.tags, features.wishlists, features.albums)
+    };
+    if exported(&updated) != exported(&auth.user) {
+        notify_content_changed(&state.github_pages_tx, &user_id);
+    }
 
     // The new password ended every login of this user; keep the one that made the change
     let mut headers = HeaderMap::new();

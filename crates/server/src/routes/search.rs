@@ -14,6 +14,7 @@ use crate::models::album::AlbumRow;
 use crate::models::collection::CollectionRow;
 use crate::models::item::ItemRow;
 use crate::models::tag::TagRow;
+use crate::models::user::UserRow;
 use crate::models::wishlist::WishlistRow;
 use crate::routes::albums::ALBUM_SELECT_COLUMNS;
 use crate::routes::collections::{hydrate_collection_dtos, COLLECTION_SELECT_COLUMNS};
@@ -61,7 +62,7 @@ pub async fn quick_search(
 
     let results = run_quick_search(
         &state.pool,
-        auth.user.id.trim(),
+        &auth.user,
         &query.term,
         search_in_data,
         query.created_at.as_deref(),
@@ -80,7 +81,7 @@ pub async fn autocomplete(
 ) -> Result<Json<AutocompleteResultDto>, ApiError> {
     let results = run_autocomplete(
         &state.pool,
-        auth.user.id.trim(),
+        &auth.user,
         &query.term,
         auth.user.search_in_data_by_default_enabled,
         None,
@@ -107,7 +108,7 @@ pub async fn shared_quick_search(
 
     let results = run_quick_search(
         &state.pool,
-        owner.id.trim(),
+        &owner,
         &query.term,
         search_in_data,
         query.created_at.as_deref(),
@@ -131,7 +132,7 @@ pub async fn shared_autocomplete(
 
     let results = run_autocomplete(
         &state.pool,
-        owner.id.trim(),
+        &owner,
         &query.term,
         owner.search_in_data_by_default_enabled,
         Some(&vis),
@@ -144,12 +145,14 @@ pub async fn shared_autocomplete(
 
 async fn run_quick_search(
     pool: &PgPool,
-    owner_id: &str,
+    owner: &UserRow,
     raw_term: &str,
     search_in_data: bool,
     created_at_str: Option<&str>,
     visibilities: Option<&[String]>,
 ) -> Result<SearchResultsDto, ApiError> {
+    let owner_id = owner.id.trim();
+    let features = owner.features();
     let trimmed = raw_term.trim();
     let created_date = created_at_str
         .map(str::trim)
@@ -202,34 +205,46 @@ async fn run_quick_search(
     )
     .await?;
 
-    let tags = search_tags(
-        pool,
-        owner_id,
-        !trimmed.is_empty(),
-        &like_pattern,
-        visibilities,
-    )
-    .await?;
+    let tags = if features.tags {
+        search_tags(
+            pool,
+            owner_id,
+            !trimmed.is_empty(),
+            &like_pattern,
+            visibilities,
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
 
-    let albums = search_albums(
-        pool,
-        owner_id,
-        !trimmed.is_empty(),
-        &like_pattern,
-        created_date,
-        visibilities,
-    )
-    .await?;
+    let albums = if features.albums {
+        search_albums(
+            pool,
+            owner_id,
+            !trimmed.is_empty(),
+            &like_pattern,
+            created_date,
+            visibilities,
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
 
-    let wishlists = search_wishlists(
-        pool,
-        owner_id,
-        !trimmed.is_empty(),
-        &like_pattern,
-        created_date,
-        visibilities,
-    )
-    .await?;
+    let wishlists = if features.wishlists {
+        search_wishlists(
+            pool,
+            owner_id,
+            !trimmed.is_empty(),
+            &like_pattern,
+            created_date,
+            visibilities,
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
 
     Ok(SearchResultsDto {
         term: trimmed.to_string(),
@@ -512,12 +527,14 @@ struct RankedCandidate {
 
 async fn run_autocomplete(
     pool: &PgPool,
-    owner_id: &str,
+    owner: &UserRow,
     raw_term: &str,
     search_in_data: bool,
     visibilities: Option<&[String]>,
     shared_username: Option<&str>,
 ) -> Result<AutocompleteResultDto, ApiError> {
+    let owner_id = owner.id.trim();
+    let features = owner.features();
     let trimmed = raw_term.trim();
     if trimmed.is_empty() {
         return Ok(AutocompleteResultDto {
@@ -575,107 +592,112 @@ async fn run_autocomplete(
     .await?;
     candidates.extend(item_rows);
 
-    // Tags
-    let tag_rows: Vec<(String, String, Option<String>, i32)> = if let Some(vis) = visibilities {
-        sqlx::query_as(
-            "SELECT id, label, normalized_label, seen_counter FROM koi_tag \
-             WHERE owner_id = $1 AND visibility = ANY($2) AND normalized_label LIKE $3",
-        )
-        .bind(owner_id)
-        .bind(vis)
-        .bind(&like_pattern)
-        .fetch_all(pool)
-        .await
-    } else {
-        sqlx::query_as(
-            "SELECT id, label, normalized_label, seen_counter FROM koi_tag \
-             WHERE owner_id = $1 AND normalized_label LIKE $2",
-        )
-        .bind(owner_id)
-        .bind(&like_pattern)
-        .fetch_all(pool)
-        .await
-    }
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    if features.tags {
+        let tag_rows: Vec<(String, String, Option<String>, i32)> =
+            if let Some(vis) = visibilities {
+                sqlx::query_as(
+                    "SELECT id, label, normalized_label, seen_counter FROM koi_tag \
+                     WHERE owner_id = $1 AND visibility = ANY($2) AND normalized_label LIKE $3",
+                )
+                .bind(owner_id)
+                .bind(vis)
+                .bind(&like_pattern)
+                .fetch_all(pool)
+                .await
+            } else {
+                sqlx::query_as(
+                    "SELECT id, label, normalized_label, seen_counter FROM koi_tag \
+                     WHERE owner_id = $1 AND normalized_label LIKE $2",
+                )
+                .bind(owner_id)
+                .bind(&like_pattern)
+                .fetch_all(pool)
+                .await
+            }
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    for (id, label, norm, seen_counter) in tag_rows {
-        let relevance = score_match(norm.as_deref(), &normalized, 4, 3);
-        candidates.push(RankedCandidate {
-            id: id.trim().to_string(),
-            label,
-            kind: "tag",
-            seen_counter,
-            relevance,
-        });
-    }
-
-    // Albums
-    let album_rows: Vec<(String, String, Option<String>, i32)> = if let Some(vis) = visibilities {
-        sqlx::query_as(
-            "SELECT id, title, normalized_title, seen_counter FROM koi_album \
-             WHERE owner_id = $1 AND final_visibility = ANY($2) AND normalized_title LIKE $3",
-        )
-        .bind(owner_id)
-        .bind(vis)
-        .bind(&like_pattern)
-        .fetch_all(pool)
-        .await
-    } else {
-        sqlx::query_as(
-            "SELECT id, title, normalized_title, seen_counter FROM koi_album \
-             WHERE owner_id = $1 AND normalized_title LIKE $2",
-        )
-        .bind(owner_id)
-        .bind(&like_pattern)
-        .fetch_all(pool)
-        .await
-    }
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    for (id, label, norm, seen_counter) in album_rows {
-        let relevance = score_match(norm.as_deref(), &normalized, 4, 3);
-        candidates.push(RankedCandidate {
-            id: id.trim().to_string(),
-            label,
-            kind: "album",
-            seen_counter,
-            relevance,
-        });
+        for (id, label, norm, seen_counter) in tag_rows {
+            let relevance = score_match(norm.as_deref(), &normalized, 4, 3);
+            candidates.push(RankedCandidate {
+                id: id.trim().to_string(),
+                label,
+                kind: "tag",
+                seen_counter,
+                relevance,
+            });
+        }
     }
 
-    // Wishlists
-    let wishlist_rows: Vec<(String, String, Option<String>, i32)> = if let Some(vis) = visibilities
-    {
-        sqlx::query_as(
-            "SELECT id, name, normalized_name, seen_counter FROM koi_wishlist \
-             WHERE owner_id = $1 AND final_visibility = ANY($2) AND normalized_name LIKE $3",
-        )
-        .bind(owner_id)
-        .bind(vis)
-        .bind(&like_pattern)
-        .fetch_all(pool)
-        .await
-    } else {
-        sqlx::query_as(
-            "SELECT id, name, normalized_name, seen_counter FROM koi_wishlist \
-             WHERE owner_id = $1 AND normalized_name LIKE $2",
-        )
-        .bind(owner_id)
-        .bind(&like_pattern)
-        .fetch_all(pool)
-        .await
-    }
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    if features.albums {
+        let album_rows: Vec<(String, String, Option<String>, i32)> =
+            if let Some(vis) = visibilities {
+                sqlx::query_as(
+                    "SELECT id, title, normalized_title, seen_counter FROM koi_album \
+                     WHERE owner_id = $1 AND final_visibility = ANY($2) AND normalized_title LIKE $3",
+                )
+                .bind(owner_id)
+                .bind(vis)
+                .bind(&like_pattern)
+                .fetch_all(pool)
+                .await
+            } else {
+                sqlx::query_as(
+                    "SELECT id, title, normalized_title, seen_counter FROM koi_album \
+                     WHERE owner_id = $1 AND normalized_title LIKE $2",
+                )
+                .bind(owner_id)
+                .bind(&like_pattern)
+                .fetch_all(pool)
+                .await
+            }
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    for (id, label, norm, seen_counter) in wishlist_rows {
-        let relevance = score_match(norm.as_deref(), &normalized, 4, 3);
-        candidates.push(RankedCandidate {
-            id: id.trim().to_string(),
-            label,
-            kind: "wishlist",
-            seen_counter,
-            relevance,
-        });
+        for (id, label, norm, seen_counter) in album_rows {
+            let relevance = score_match(norm.as_deref(), &normalized, 4, 3);
+            candidates.push(RankedCandidate {
+                id: id.trim().to_string(),
+                label,
+                kind: "album",
+                seen_counter,
+                relevance,
+            });
+        }
+    }
+
+    if features.wishlists {
+        let wishlist_rows: Vec<(String, String, Option<String>, i32)> =
+            if let Some(vis) = visibilities {
+                sqlx::query_as(
+                    "SELECT id, name, normalized_name, seen_counter FROM koi_wishlist \
+                     WHERE owner_id = $1 AND final_visibility = ANY($2) AND normalized_name LIKE $3",
+                )
+                .bind(owner_id)
+                .bind(vis)
+                .bind(&like_pattern)
+                .fetch_all(pool)
+                .await
+            } else {
+                sqlx::query_as(
+                    "SELECT id, name, normalized_name, seen_counter FROM koi_wishlist \
+                     WHERE owner_id = $1 AND normalized_name LIKE $2",
+                )
+                .bind(owner_id)
+                .bind(&like_pattern)
+                .fetch_all(pool)
+                .await
+            }
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+        for (id, label, norm, seen_counter) in wishlist_rows {
+            let relevance = score_match(norm.as_deref(), &normalized, 4, 3);
+            candidates.push(RankedCandidate {
+                id: id.trim().to_string(),
+                label,
+                kind: "wishlist",
+                seen_counter,
+                relevance,
+            });
+        }
     }
 
     let total_results_counter = candidates.len() as i64;

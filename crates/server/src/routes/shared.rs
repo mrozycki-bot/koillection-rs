@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 use axum::extract::{Path, State};
 use axum::Json;
 use koillection_shared::{
-    AlbumDto, BreadcrumbItem, CollectionDto, ItemDto, SharedAlbumDetailDto,
-    SharedCollectionDetailDto, SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto,
-    SharedWishlistDetailDto, SignatureDto, TagDto, WishlistDto,
+    AlbumDto, BreadcrumbItem, CollectionDto, Feature, ItemDto, SharedAlbumDetailDto,
+    SharedCollectionDetailDto, SharedFeaturesDto, SharedItemDetailDto, SharedProfileDto,
+    SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, TagDto, WishlistDto,
 };
 use serde_json::{Map, Value};
 use sqlx::PgPool;
@@ -27,6 +27,7 @@ use crate::routes::photos::PHOTO_SELECT_COLUMNS;
 use crate::routes::tags::{TAG_SELECT_COLUMNS, TAG_SELECT_COLUMNS_ALIASED};
 use crate::routes::wishes::WISH_SELECT_COLUMNS;
 use crate::routes::wishlists::WISHLIST_SELECT_COLUMNS;
+use crate::services::features::require_feature;
 use crate::state::AppState;
 
 /// Pure visibility gate matching Legacy PHP `VisibilityFilter` on `User`:
@@ -256,6 +257,15 @@ async fn build_visible_album_breadcrumbs(
     Ok(chain)
 }
 
+/// A count on the shared profile, or 0 while its feature is switched off.
+fn count_if(enabled: bool, count: i64) -> u64 {
+    if enabled {
+        count.max(0) as u64
+    } else {
+        0
+    }
+}
+
 /// `GET /api/shared/{username}`
 pub async fn get_shared_profile(
     State(state): State<AppState>,
@@ -347,10 +357,27 @@ pub async fn get_shared_profile(
         collections,
         collections_count: collections_count.max(0) as u64,
         items_count: items_count.max(0) as u64,
-        tags_count: tags_count.max(0) as u64,
-        wishlists_count: wishlists_count.max(0) as u64,
-        albums_count: albums_count.max(0) as u64,
-        signatures_count: signatures_count.max(0) as u64,
+        tags_count: count_if(user.tags_feature_enabled, tags_count),
+        wishlists_count: count_if(user.wishlists_feature_enabled, wishlists_count),
+        albums_count: count_if(user.albums_feature_enabled, albums_count),
+        signatures_count: count_if(user.signs_feature_enabled, signatures_count),
+    }))
+}
+
+/// `GET /api/shared/{username}/features`: the pages that the menu of the shared user links to.
+pub async fn get_shared_features(
+    State(state): State<AppState>,
+    viewer: OptionalAuthUser,
+    Path(username): Path<String>,
+) -> Result<Json<SharedFeaturesDto>, ApiError> {
+    let (user, _) = resolve_shared_user(&state.pool, &username, &viewer).await?;
+    let features = user.features();
+    Ok(Json(SharedFeaturesDto {
+        wishlists: features.wishlists,
+        tags: features.tags,
+        signs: features.signs,
+        albums: features.albums,
+        statistics: features.statistics,
     }))
 }
 
@@ -500,10 +527,11 @@ pub async fn list_shared_collection_items(
 
 async fn load_shared_item_detail(
     pool: &PgPool,
-    owner_id: &str,
+    owner: &UserRow,
     item_id: &str,
     vis: &[String],
 ) -> Result<SharedItemDetailDto, ApiError> {
+    let owner_id = owner.id.trim();
     let item_row = sqlx::query_as::<_, ItemRow>(&format!(
         "SELECT {ITEM_SELECT_COLUMNS} FROM koi_item \
          WHERE id = $1 AND owner_id = $2 AND final_visibility = ANY($3)"
@@ -552,18 +580,22 @@ async fn load_shared_item_detail(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let tag_rows: Vec<TagRow> = sqlx::query_as(&format!(
-        "SELECT {TAG_SELECT_COLUMNS_ALIASED} FROM koi_tag t \
-         INNER JOIN koi_item_tag it ON it.tag_id = t.id \
-         WHERE it.item_id = $1 AND t.owner_id = $2 AND t.visibility = ANY($3) \
-         ORDER BY LOWER(t.label) ASC, t.id ASC"
-    ))
-    .bind(item_id)
-    .bind(owner_id)
-    .bind(vis)
-    .fetch_all(pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    let tag_rows: Vec<TagRow> = if owner.tags_feature_enabled {
+        sqlx::query_as(&format!(
+            "SELECT {TAG_SELECT_COLUMNS_ALIASED} FROM koi_tag t \
+             INNER JOIN koi_item_tag it ON it.tag_id = t.id \
+             WHERE it.item_id = $1 AND t.owner_id = $2 AND t.visibility = ANY($3) \
+             ORDER BY LOWER(t.label) ASC, t.id ASC"
+        ))
+        .bind(item_id)
+        .bind(owner_id)
+        .bind(vis)
+        .fetch_all(pool)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
+    } else {
+        Vec::new()
+    };
 
     let related_rows: Vec<ItemRow> = sqlx::query_as(&format!(
         "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i \
@@ -598,9 +630,8 @@ pub async fn get_shared_item(
     Path((username, id)): Path<(String, String)>,
 ) -> Result<Json<SharedItemDetailDto>, ApiError> {
     let (user, viewer_auth) = resolve_shared_user(&state.pool, &username, &viewer).await?;
-    let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
-    let detail = load_shared_item_detail(&state.pool, &owner_id, id.trim(), &vis).await?;
+    let detail = load_shared_item_detail(&state.pool, &user, id.trim(), &vis).await?;
     Ok(Json(detail))
 }
 
@@ -611,6 +642,7 @@ pub async fn list_shared_tags(
     Path(username): Path<String>,
 ) -> Result<Json<Vec<TagDto>>, ApiError> {
     let (user, viewer_auth) = resolve_shared_user(&state.pool, &username, &viewer).await?;
+    require_feature(&user, Feature::Tags)?;
     let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
 
@@ -635,6 +667,7 @@ pub async fn get_shared_tag(
     Path((username, id)): Path<(String, String)>,
 ) -> Result<Json<SharedTagDetailDto>, ApiError> {
     let (user, viewer_auth) = resolve_shared_user(&state.pool, &username, &viewer).await?;
+    require_feature(&user, Feature::Tags)?;
     let owner_id = user.id.trim().to_string();
     let tag_id = id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
@@ -677,6 +710,7 @@ pub async fn get_shared_tag_item(
     Path((username, tag_id, item_id)): Path<(String, String, String)>,
 ) -> Result<Json<SharedItemDetailDto>, ApiError> {
     let (user, viewer_auth) = resolve_shared_user(&state.pool, &username, &viewer).await?;
+    require_feature(&user, Feature::Tags)?;
     let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
 
@@ -706,7 +740,7 @@ pub async fn get_shared_tag_item(
         return Err(ApiError::not_found("Not Found"));
     }
 
-    let detail = load_shared_item_detail(&state.pool, &owner_id, item_id.trim(), &vis).await?;
+    let detail = load_shared_item_detail(&state.pool, &user, item_id.trim(), &vis).await?;
     Ok(Json(detail))
 }
 
@@ -717,6 +751,7 @@ pub async fn list_shared_wishlists(
     Path(username): Path<String>,
 ) -> Result<Json<Vec<WishlistDto>>, ApiError> {
     let (user, viewer_auth) = resolve_shared_user(&state.pool, &username, &viewer).await?;
+    require_feature(&user, Feature::Wishlists)?;
     let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
 
@@ -741,6 +776,7 @@ pub async fn get_shared_wishlist(
     Path((username, id)): Path<(String, String)>,
 ) -> Result<Json<SharedWishlistDetailDto>, ApiError> {
     let (user, viewer_auth) = resolve_shared_user(&state.pool, &username, &viewer).await?;
+    require_feature(&user, Feature::Wishlists)?;
     let owner_id = user.id.trim().to_string();
     let wl_id = id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
@@ -799,6 +835,7 @@ pub async fn list_shared_albums(
     Path(username): Path<String>,
 ) -> Result<Json<Vec<AlbumDto>>, ApiError> {
     let (user, viewer_auth) = resolve_shared_user(&state.pool, &username, &viewer).await?;
+    require_feature(&user, Feature::Albums)?;
     let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
 
@@ -823,6 +860,7 @@ pub async fn get_shared_album(
     Path((username, id)): Path<(String, String)>,
 ) -> Result<Json<SharedAlbumDetailDto>, ApiError> {
     let (user, viewer_auth) = resolve_shared_user(&state.pool, &username, &viewer).await?;
+    require_feature(&user, Feature::Albums)?;
     let owner_id = user.id.trim().to_string();
     let album_id = id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
@@ -894,6 +932,7 @@ pub async fn list_shared_signatures(
     Path(username): Path<String>,
 ) -> Result<Json<Vec<SignatureDto>>, ApiError> {
     let (user, viewer_auth) = resolve_shared_user(&state.pool, &username, &viewer).await?;
+    require_feature(&user, Feature::Signs)?;
     let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
 

@@ -5,6 +5,7 @@ pub mod configuration;
 pub mod datum_validation;
 pub mod error_logger;
 pub mod export;
+pub mod features;
 pub mod github_pages;
 pub mod image_download;
 pub mod import_archive;

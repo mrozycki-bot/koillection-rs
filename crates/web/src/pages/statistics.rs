@@ -87,41 +87,29 @@ pub fn shared_statistics_page(props: &SharedStatisticsProps) -> Html {
 
 fn render_statistics_dashboard(stats: &StatisticsDto, shared_username: Option<&str>) -> Html {
     let c = &stats.counters;
+    let counters = [
+        ("collections", "Collections", Some(c.collections)),
+        ("items", "Items", Some(c.items)),
+        ("tags", "Tags", c.tags),
+        ("signs", "Signatures", c.signs),
+        ("wishlists", "Wishlists", c.wishlists),
+        ("wishes", "Wishes", c.wishes),
+        ("albums", "Albums", c.albums),
+        ("photos", "Photos", c.photos),
+    ];
     html! {
         <>
             <section class="stats-counters" data-testid="statistics-counters">
-                <div class="stat-card">
-                    <div class="stat-value">{ c.collections }</div>
-                    <div class="stat-label">{"Collections"}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-value">{ c.items }</div>
-                    <div class="stat-label">{"Items"}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-value">{ c.tags }</div>
-                    <div class="stat-label">{"Tags"}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-value">{ c.signs }</div>
-                    <div class="stat-label">{"Signatures"}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-value">{ c.wishlists }</div>
-                    <div class="stat-label">{"Wishlists"}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-value">{ c.wishes }</div>
-                    <div class="stat-label">{"Wishes"}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-value">{ c.albums }</div>
-                    <div class="stat-label">{"Albums"}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-value">{ c.photos }</div>
-                    <div class="stat-label">{"Photos"}</div>
-                </div>
+                { for counters.iter().filter_map(|(key, label, count)| {
+                    // Counters of switched-off features are missing
+                    let count = (*count)?;
+                    Some(html! {
+                        <div class="stat-card" data-testid={format!("statistics-{key}")}>
+                            <div class="stat-value">{ count }</div>
+                            <div class="stat-label">{ *label }</div>
+                        </div>
+                    })
+                }) }
             </section>
 
             <div class="stats-grid">

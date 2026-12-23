@@ -4,7 +4,7 @@ use axum::Json;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use http::StatusCode;
 use koillection_shared::{
-    extract_id_from_iri, item_iri, loan_iri, ConstraintViolation, LoanCreateRequest,
+    extract_id_from_iri, item_iri, loan_iri, ConstraintViolation, Feature, LoanCreateRequest,
     LoanUpdateRequest,
 };
 use serde::Deserialize;
@@ -19,6 +19,7 @@ use crate::auth::extractor::AuthUser;
 use crate::models::item::ItemRow;
 use crate::models::loan::LoanRow;
 use crate::routes::items::ITEM_SELECT_COLUMNS;
+use crate::services::features::require_feature;
 use crate::state::AppState;
 
 pub const LOAN_SELECT_COLUMNS: &str = "id, item_id, owner_id, lent_to, lent_at, returned_at";
@@ -438,6 +439,7 @@ pub async fn return_loan(
     format: ResponseFormat,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
+    require_feature(&auth.user, Feature::Loans)?;
     let owner_id = auth.user.id.trim().to_string();
     let trimmed_id = id.trim().to_string();
     let now = Utc::now().naive_utc();

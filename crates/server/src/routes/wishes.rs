@@ -6,8 +6,8 @@ use axum::Json;
 use chrono::Utc;
 use http::StatusCode;
 use koillection_shared::{
-    extract_id_from_iri, item_iri, wish_iri, wishlist_iri, ConstraintViolation, SearchNormalizer,
-    TransferWishRequest, Visibility, WishCreateRequest, WishUpdateRequest,
+    extract_id_from_iri, item_iri, wish_iri, wishlist_iri, ConstraintViolation, Feature,
+    SearchNormalizer, TransferWishRequest, Visibility, WishCreateRequest, WishUpdateRequest,
 };
 use uuid::Uuid;
 
@@ -23,6 +23,7 @@ use crate::routes::wishlists::WISHLIST_SELECT_COLUMNS;
 use crate::services::cached_values::{
     recompute_user_collections_cached_values, recompute_user_wishlists_cached_values,
 };
+use crate::services::features::require_feature;
 use crate::services::logging::{log_create, log_delete, CLASS_ITEM, CLASS_WISH};
 use crate::services::upload::{save_image_with_small_thumbnail, unlink_upload};
 use crate::services::visibility::compute_final_visibility;
@@ -697,6 +698,7 @@ pub async fn transfer_wish(
     Path(id): Path<String>,
     Json(payload): Json<TransferWishRequest>,
 ) -> Result<Response, ApiError> {
+    require_feature(&auth.user, Feature::Wishlists)?;
     let owner_id = auth.user.id.trim().to_string();
     let trimmed_id = id.trim().to_string();
     let collection_id = extract_id_from_iri(payload.collection.trim()).to_string();
