@@ -1,231 +1,149 @@
-use std::collections::HashSet;
-
 use koillection_shared::{
-    choice_list_iri, collection_iri, extract_id_from_iri, item_iri, ChoiceListDto,
-    DatumCreateRequest, DatumDto, DatumType, DatumUpdateRequest, TemplateDto,
+    collection_iri, entries_to_value, item_iri, list_entries, ChoiceListDto, DatumDto, DatumType,
+    ScrapeResultDto, TemplateDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::api;
-use crate::logic::datum_value::{input_to_value, value_to_input};
+use crate::components::form_state::{
+    list_or_warning, unlisted_option, use_edited, use_load, view_warnings, Edited, UNLISTED_ENTRY,
+};
+use crate::logic::changes::{linked_id, non_blank};
+use crate::logic::datum_draft::{self, NewField};
+use crate::logic::datum_value::{choice_options, toggle_choice};
 
-/// Editable in-memory representation of a `Datum` row in Item/Collection forms.
-#[derive(Clone, PartialEq)]
-pub struct DraftDatum {
-    pub id: Option<String>,
-    pub datum_type: String,
-    pub label: String,
-    pub value: String,
-    pub currency: String,
-    pub choice_list_id: String,
-    pub visibility: String,
-    pub pending_file: Option<File>,
-    pub existing_media: Option<String>,
+pub type DraftDatum = datum_draft::DraftDatum<File>;
+pub type DraftList = datum_draft::DraftList<File>;
+
+/// Applies scraped values to the form of an item or a collection.
+pub fn apply_scraped(
+    result: ScrapeResultDto,
+    name: &UseStateHandle<String>,
+    drafts: &Edited<DraftList>,
+) {
+    if let Some(scraped_name) = result.name.as_deref().and_then(non_blank) {
+        name.set(scraped_name);
+    }
+    let data = result.data;
+    drafts.edit(move |list| list.apply_scraped(data));
 }
 
-impl DraftDatum {
-    pub fn from_dto(dto: &DatumDto) -> Self {
-        let existing_media = dto
-            .image
-            .clone()
-            .or_else(|| dto.file.clone())
-            .or_else(|| dto.video.clone());
+/// Lists to choose from in the editor.
+struct EditorLists {
+    templates: Vec<TemplateDto>,
+    choice_lists: Vec<ChoiceListDto>,
+    warnings: Vec<String>,
+}
 
-        Self {
-            id: Some(dto.id.clone()),
-            datum_type: dto.datum_type.clone(),
-            label: dto.label.clone().unwrap_or_default(),
-            value: value_to_input(&dto.datum_type, dto.value.as_deref()),
-            currency: dto.currency.clone().unwrap_or_default(),
-            choice_list_id: dto
-                .choice_list
-                .as_deref()
-                .map(extract_id_from_iri)
-                .unwrap_or("")
-                .to_string(),
-            visibility: dto.visibility.clone(),
-            pending_file: None,
-            existing_media,
-        }
-    }
-
-    pub fn new_empty(datum_type: &str) -> Self {
-        Self {
-            id: None,
-            datum_type: datum_type.to_string(),
-            label: String::new(),
-            value: if datum_type == "checkbox" {
-                "0".to_string()
-            } else {
-                String::new()
-            },
-            currency: String::new(),
-            choice_list_id: String::new(),
-            visibility: "public".to_string(),
-            pending_file: None,
-            existing_media: None,
-        }
-    }
+async fn load_editor_lists() -> Result<EditorLists, String> {
+    let mut warnings = Vec::new();
+    Ok(EditorLists {
+        templates: list_or_warning(api::fetch_templates().await, "templates", &mut warnings),
+        choice_lists: list_or_warning(
+            api::fetch_choice_lists().await,
+            "choice lists",
+            &mut warnings,
+        ),
+        warnings,
+    })
 }
 
 #[derive(Properties, PartialEq)]
 pub struct DatumEditorProps {
-    pub drafts: Vec<DraftDatum>,
-    pub on_change: Callback<Vec<DraftDatum>>,
+    pub drafts: Edited<DraftList>,
     #[prop_or_default]
     pub collection_id_for_suggestions: Option<String>,
 }
 
 #[function_component(DatumEditor)]
 pub fn datum_editor(props: &DatumEditorProps) -> Html {
-    let templates = use_state(Vec::<TemplateDto>::new);
-    let choice_lists = use_state(Vec::<ChoiceListDto>::new);
+    let lists = use_load(load_editor_lists);
     let selected_template = use_state(String::new);
     let new_type = use_state(|| "text".to_string());
-
-    {
-        let templates = templates.clone();
-        let choice_lists = choice_lists.clone();
-        use_effect_with((), move |_| {
-            spawn_local(async move {
-                if let Ok(list) = api::fetch_templates().await {
-                    templates.set(list);
-                }
-                if let Ok(list) = api::fetch_choice_lists().await {
-                    choice_lists.set(list);
-                }
-            });
-            || ()
-        });
-    }
+    let errors = use_edited(Vec::<String>::new);
 
     let on_add_field = {
         let drafts = props.drafts.clone();
-        let on_change = props.on_change.clone();
         let new_type = new_type.clone();
-        Callback::from(move |_| {
-            let mut next = drafts.clone();
-            next.push(DraftDatum::new_empty(&new_type));
-            on_change.emit(next);
+        Callback::from(move |_: MouseEvent| {
+            let new_type = (*new_type).clone();
+            drafts.edit(move |list| {
+                list.add(&new_type);
+            });
         })
+    };
+
+    // Adds loaded fields to those that the form has when the answer arrives
+    let add_missing = {
+        let drafts = props.drafts.clone();
+        let errors = errors.clone();
+        move |result: Result<Vec<NewField>, String>| match result {
+            Ok(fields) => drafts.edit(move |list| list.add_missing(fields)),
+            Err(err) => errors.edit(move |errors| {
+                errors.push(format!("The fields could not be loaded: {err}"));
+            }),
+        }
     };
 
     let on_load_template = {
-        let drafts = props.drafts.clone();
-        let on_change = props.on_change.clone();
         let selected_template = selected_template.clone();
-        Callback::from(move |_| {
-            let tid = (*selected_template).clone();
-            if tid.is_empty() {
+        let errors = errors.clone();
+        let add_missing = add_missing.clone();
+        Callback::from(move |_: MouseEvent| {
+            let id = (*selected_template).clone();
+            if id.is_empty() {
                 return;
             }
-            let drafts = drafts.clone();
-            let on_change = on_change.clone();
+            errors.edit(Vec::clear);
+            let add_missing = add_missing.clone();
             spawn_local(async move {
-                if let Ok(fields) = api::fetch_template_fields(&tid).await {
-                    let mut next = drafts.clone();
-                    let existing_labels: HashSet<String> =
-                        next.iter().map(|d| d.label.clone()).collect();
-                    for f in fields {
-                        if f.field_type != "blank-line" && existing_labels.contains(&f.name) {
-                            continue;
-                        }
-                        let mut d = DraftDatum::new_empty(&f.field_type);
-                        d.label = f.name;
-                        d.visibility = f.visibility;
-                        d.choice_list_id = f
-                            .choice_list
-                            .as_deref()
-                            .map(extract_id_from_iri)
-                            .unwrap_or("")
-                            .to_string();
-                        next.push(d);
-                    }
-                    on_change.emit(next);
-                }
+                let fields = api::fetch_template_fields(&id).await;
+                add_missing(fields.map(|f| f.into_iter().map(NewField::from).collect()));
             });
         })
     };
 
-    let on_load_common = {
-        let drafts = props.drafts.clone();
-        let on_change = props.on_change.clone();
-        let col_id = props.collection_id_for_suggestions.clone();
-        Callback::from(move |_| {
-            let Some(cid) = col_id.clone().filter(|s| !s.is_empty()) else {
-                return;
-            };
-            let drafts = drafts.clone();
-            let on_change = on_change.clone();
+    let load_suggestions = |common: bool| {
+        let collection_id = props
+            .collection_id_for_suggestions
+            .clone()
+            .unwrap_or_default();
+        let errors = errors.clone();
+        let add_missing = add_missing.clone();
+        Callback::from(move |_: MouseEvent| {
+            let id = collection_id.clone();
+            errors.edit(Vec::clear);
+            let add_missing = add_missing.clone();
             spawn_local(async move {
-                if let Ok(fields) = api::fetch_collection_common_fields(&cid).await {
-                    let mut next = drafts.clone();
-                    let existing_labels: HashSet<String> =
-                        next.iter().map(|d| d.label.clone()).collect();
-                    for f in fields {
-                        if existing_labels.contains(&f.label) {
-                            continue;
-                        }
-                        let mut d = DraftDatum::new_empty(&f.datum_type);
-                        d.label = f.label;
-                        d.visibility = f.visibility;
-                        d.choice_list_id = f
-                            .choice_list
-                            .as_deref()
-                            .map(extract_id_from_iri)
-                            .unwrap_or("")
-                            .to_string();
-                        next.push(d);
-                    }
-                    on_change.emit(next);
-                }
+                let fields = if common {
+                    api::fetch_collection_common_fields(&id).await
+                } else {
+                    api::fetch_collection_fields(&id).await
+                };
+                add_missing(fields.map(|f| f.into_iter().map(NewField::from).collect()));
             });
         })
     };
+    let on_load_common = load_suggestions(true);
+    let on_load_collection_fields = load_suggestions(false);
 
-    let on_load_collection_fields = {
-        let drafts = props.drafts.clone();
-        let on_change = props.on_change.clone();
-        let col_id = props.collection_id_for_suggestions.clone();
-        Callback::from(move |_| {
-            let Some(cid) = col_id.clone().filter(|s| !s.is_empty()) else {
-                return;
-            };
-            let drafts = drafts.clone();
-            let on_change = on_change.clone();
-            spawn_local(async move {
-                if let Ok(fields) = api::fetch_collection_fields(&cid).await {
-                    let mut next = drafts.clone();
-                    let existing_labels: HashSet<String> =
-                        next.iter().map(|d| d.label.clone()).collect();
-                    for f in fields {
-                        if f.datum_type != "blank-line" && existing_labels.contains(&f.label) {
-                            continue;
-                        }
-                        let mut d = DraftDatum::new_empty(&f.datum_type);
-                        d.label = f.label;
-                        d.visibility = f.visibility;
-                        d.choice_list_id = f
-                            .choice_list
-                            .as_deref()
-                            .map(extract_id_from_iri)
-                            .unwrap_or("")
-                            .to_string();
-                        next.push(d);
-                    }
-                    on_change.emit(next);
-                }
-            });
-        })
-    };
+    let templates = lists.ready().map_or(&[][..], |l| &l.templates);
+    let choice_lists = lists.ready().map_or(&[][..], |l| &l.choice_lists);
+    let total = props.drafts.rows().len();
 
     html! {
         <div class="datum-editor" data-testid="datum-editor">
             <div class="section-header">
                 <h3>{"Additional Data"}</h3>
             </div>
+            if let Some(lists) = lists.ready() {
+                { view_warnings(&lists.warnings) }
+            }
+            { for errors.iter().map(|err| html! {
+                <div class="alert-error" role="alert" data-testid="datum-editor-error">{ err }</div>
+            }) }
 
             <div class="datum-toolbar">
                 <div class="datum-toolbar-group">
@@ -315,66 +233,70 @@ pub fn datum_editor(props: &DatumEditorProps) -> Html {
                 }
             </div>
 
-            { for props.drafts.iter().enumerate().map(|(idx, draft)| {
-                render_draft_row(idx, draft, &props.drafts, &props.on_change, &choice_lists)
+            { for props.drafts.rows().iter().enumerate().map(|(idx, draft)| {
+                render_draft_row(idx, total, draft, &props.drafts, choice_lists)
             }) }
         </div>
     }
 }
 
+/// Applies `edit` to a row with the text that `read` gets from the changed element.
+fn on_change<E: 'static>(
+    drafts: &Edited<DraftList>,
+    key: u32,
+    read: impl Fn(E) -> String + 'static,
+    edit: impl Fn(&mut DraftDatum, String) + Clone + 'static,
+) -> Callback<E> {
+    let drafts = drafts.clone();
+    Callback::from(move |event: E| {
+        let text = read(event);
+        let edit = edit.clone();
+        drafts.edit(move |list| {
+            if let Some(row) = list.row_mut(key) {
+                edit(row, text);
+            }
+        });
+    })
+}
+
+fn input_text(e: InputEvent) -> String {
+    e.target_unchecked_into::<HtmlInputElement>().value()
+}
+
+fn textarea_text(e: InputEvent) -> String {
+    e.target_unchecked_into::<HtmlTextAreaElement>().value()
+}
+
+fn selected_value(e: Event) -> String {
+    e.target_unchecked_into::<HtmlSelectElement>().value()
+}
+
+fn set_value(row: &mut DraftDatum, value: String) {
+    row.value = value;
+}
+
 fn render_draft_row(
     idx: usize,
+    total: usize,
     draft: &DraftDatum,
-    all_drafts: &[DraftDatum],
-    on_change: &Callback<Vec<DraftDatum>>,
+    drafts: &Edited<DraftList>,
     choice_lists: &[ChoiceListDto],
 ) -> Html {
-    let total = all_drafts.len();
-
-    let on_move_up = {
-        let all = all_drafts.to_vec();
-        let on_change = on_change.clone();
-        Callback::from(move |_| {
-            if idx > 0 {
-                let mut next = all.clone();
-                next.swap(idx - 1, idx);
-                on_change.emit(next);
-            }
-        })
+    let key = draft.key;
+    let on_click = |edit: fn(&mut DraftList, u32)| {
+        let drafts = drafts.clone();
+        Callback::from(move |_: MouseEvent| drafts.edit(move |list| edit(list, key)))
     };
-
-    let on_move_down = {
-        let all = all_drafts.to_vec();
-        let on_change = on_change.clone();
-        Callback::from(move |_| {
-            if idx + 1 < total {
-                let mut next = all.clone();
-                next.swap(idx, idx + 1);
-                on_change.emit(next);
-            }
-        })
-    };
-
-    let on_remove = {
-        let all = all_drafts.to_vec();
-        let on_change = on_change.clone();
-        Callback::from(move |_| {
-            let mut next = all.clone();
-            next.remove(idx);
-            on_change.emit(next);
-        })
-    };
-
     let is_blank = draft.datum_type == "blank-line";
 
     html! {
-        <div class="datum-editor-row" data-testid={format!("datum-row-{idx}")}>
+        <div class="datum-editor-row" {key} data-testid={format!("datum-row-{idx}")}>
             <div class="datum-editor-row-header">
                 <span class="badge">{ &draft.datum_type }</span>
                 <div class="datum-editor-row-actions">
-                    <button type="button" class="btn btn-secondary btn-sm" disabled={idx == 0} onclick={on_move_up}>{"↑"}</button>
-                    <button type="button" class="btn btn-secondary btn-sm" disabled={idx + 1 >= total} onclick={on_move_down}>{"↓"}</button>
-                    <button type="button" class="btn btn-danger btn-sm" data-testid={format!("datum-remove-{idx}")} onclick={on_remove}>{"×"}</button>
+                    <button type="button" class="btn btn-secondary btn-sm" disabled={idx == 0} onclick={on_click(DraftList::move_up)}>{"↑"}</button>
+                    <button type="button" class="btn btn-secondary btn-sm" disabled={idx + 1 >= total} onclick={on_click(DraftList::move_down)}>{"↓"}</button>
+                    <button type="button" class="btn btn-danger btn-sm" data-testid={format!("datum-remove-{idx}")} onclick={on_click(DraftList::remove)}>{"×"}</button>
                 </div>
             </div>
 
@@ -387,18 +309,7 @@ fn render_draft_row(
                             required=true
                             data-testid={format!("datum-label-{idx}")}
                             value={draft.label.clone()}
-                            oninput={{
-                                let all = all_drafts.to_vec();
-                                let on_change = on_change.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    let mut next = all.clone();
-                                    if let Some(d) = next.get_mut(idx) {
-                                        d.label = input.value();
-                                    }
-                                    on_change.emit(next);
-                                })
-                            }}
+                            oninput={on_change(drafts, key, input_text, |row, label| row.label = label)}
                         />
                     </div>
                 }
@@ -407,18 +318,7 @@ fn render_draft_row(
                     <label>{"Visibility"}</label>
                     <select
                         value={draft.visibility.clone()}
-                        onchange={{
-                            let all = all_drafts.to_vec();
-                            let on_change = on_change.clone();
-                            Callback::from(move |e: Event| {
-                                let sel: HtmlSelectElement = e.target_unchecked_into();
-                                let mut next = all.clone();
-                                if let Some(d) = next.get_mut(idx) {
-                                    d.visibility = sel.value();
-                                }
-                                on_change.emit(next);
-                            })
-                        }}
+                        onchange={on_change(drafts, key, selected_value, |row, visibility| row.visibility = visibility)}
                     >
                         <option value="public" selected={draft.visibility == "public"}>{"Public"}</option>
                         <option value="internal" selected={draft.visibility == "internal"}>{"Internal"}</option>
@@ -427,7 +327,7 @@ fn render_draft_row(
                 </div>
             </div>
 
-            { render_value_input(idx, draft, all_drafts, on_change, choice_lists) }
+            { render_value_input(idx, draft, drafts, choice_lists) }
         </div>
     }
 }
@@ -435,10 +335,10 @@ fn render_draft_row(
 fn render_value_input(
     idx: usize,
     draft: &DraftDatum,
-    all_drafts: &[DraftDatum],
-    on_change: &Callback<Vec<DraftDatum>>,
+    drafts: &Edited<DraftList>,
     choice_lists: &[ChoiceListDto],
 ) -> Html {
+    let key = draft.key;
     match draft.datum_type.as_str() {
         "blank-line" | "section" => Html::default(),
         "textarea" | "markdown" => html! {
@@ -448,18 +348,7 @@ fn render_value_input(
                     rows="3"
                     data-testid={format!("datum-value-{idx}")}
                     value={draft.value.clone()}
-                    oninput={{
-                        let all = all_drafts.to_vec();
-                        let on_change = on_change.clone();
-                        Callback::from(move |e: InputEvent| {
-                            let ta: HtmlTextAreaElement = e.target_unchecked_into();
-                            let mut next = all.clone();
-                            if let Some(d) = next.get_mut(idx) {
-                                d.value = ta.value();
-                            }
-                            on_change.emit(next);
-                        })
-                    }}
+                    oninput={on_change(drafts, key, textarea_text, set_value)}
                 />
             </div>
         },
@@ -469,18 +358,7 @@ fn render_value_input(
                 <select
                     data-testid={format!("datum-value-{idx}")}
                     value={draft.value.clone()}
-                    onchange={{
-                        let all = all_drafts.to_vec();
-                        let on_change = on_change.clone();
-                        Callback::from(move |e: Event| {
-                            let sel: HtmlSelectElement = e.target_unchecked_into();
-                            let mut next = all.clone();
-                            if let Some(d) = next.get_mut(idx) {
-                                d.value = sel.value();
-                            }
-                            on_change.emit(next);
-                        })
-                    }}
+                    onchange={on_change(drafts, key, selected_value, set_value)}
                 >
                     <option value="" selected={draft.value.is_empty()}>{"None"}</option>
                     { for (1..=10).map(|n| {
@@ -491,26 +369,18 @@ fn render_value_input(
             </div>
         },
         "checkbox" => {
-            let checked = draft.value == "1";
+            let read = |e: Event| {
+                let checked = e.target_unchecked_into::<HtmlInputElement>().checked();
+                if checked { "1" } else { "0" }.to_string()
+            };
             html! {
                 <div class="form-group">
                     <label>
                         <input
                             type="checkbox"
                             data-testid={format!("datum-value-{idx}")}
-                            checked={checked}
-                            onchange={{
-                                let all = all_drafts.to_vec();
-                                let on_change = on_change.clone();
-                                Callback::from(move |e: Event| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    let mut next = all.clone();
-                                    if let Some(d) = next.get_mut(idx) {
-                                        d.value = if input.checked() { "1".to_string() } else { "0".to_string() };
-                                    }
-                                    on_change.emit(next);
-                                })
-                            }}
+                            checked={draft.value == "1"}
+                            onchange={on_change(drafts, key, read, set_value)}
                         />
                         {"Checked"}
                     </label>
@@ -526,18 +396,7 @@ fn render_value_input(
                         placeholder="19.99"
                         data-testid={format!("datum-value-{idx}")}
                         value={draft.value.clone()}
-                        oninput={{
-                            let all = all_drafts.to_vec();
-                            let on_change = on_change.clone();
-                            Callback::from(move |e: InputEvent| {
-                                let input: HtmlInputElement = e.target_unchecked_into();
-                                let mut next = all.clone();
-                                if let Some(d) = next.get_mut(idx) {
-                                    d.value = input.value();
-                                }
-                                on_change.emit(next);
-                            })
-                        }}
+                        oninput={on_change(drafts, key, input_text, set_value)}
                     />
                 </div>
                 <div class="form-group">
@@ -548,102 +407,30 @@ fn render_value_input(
                         placeholder="EUR"
                         data-testid={format!("datum-currency-{idx}")}
                         value={draft.currency.clone()}
-                        oninput={{
-                            let all = all_drafts.to_vec();
-                            let on_change = on_change.clone();
-                            Callback::from(move |e: InputEvent| {
-                                let input: HtmlInputElement = e.target_unchecked_into();
-                                let mut next = all.clone();
-                                if let Some(d) = next.get_mut(idx) {
-                                    d.currency = input.value().to_uppercase();
-                                }
-                                on_change.emit(next);
-                            })
-                        }}
+                        oninput={on_change(drafts, key, input_text, |row, text| row.currency = text.to_uppercase())}
                     />
                 </div>
             </div>
         },
-        "choice-list" => {
-            let selected_cl = choice_lists.iter().find(|cl| cl.id == draft.choice_list_id);
-            let selected_values: Vec<String> =
-                serde_json::from_str(&draft.value).unwrap_or_default();
-            html! {
-                <>
-                    <div class="form-group">
-                        <label>{"Choice List"}</label>
-                        <select
-                            data-testid={format!("datum-choice-list-{idx}")}
-                            value={draft.choice_list_id.clone()}
-                            onchange={{
-                                let all = all_drafts.to_vec();
-                                let on_change = on_change.clone();
-                                Callback::from(move |e: Event| {
-                                    let sel: HtmlSelectElement = e.target_unchecked_into();
-                                    let mut next = all.clone();
-                                    if let Some(d) = next.get_mut(idx) {
-                                        d.choice_list_id = sel.value();
-                                        d.value.clear();
-                                    }
-                                    on_change.emit(next);
-                                })
-                            }}
-                        >
-                            <option value="" selected={draft.choice_list_id.is_empty()}>{"Select a choice list..."}</option>
-                            { for choice_lists.iter().map(|cl| {
-                                let cid = cl.id.clone();
-                                html! {
-                                    <option value={cid.clone()} selected={draft.choice_list_id == cid}>
-                                        { &cl.name }
-                                    </option>
-                                }
-                            }) }
-                        </select>
-                    </div>
-                    if let Some(cl) = selected_cl {
-                        <div class="form-group datum-chips">
-                            { for cl.choices.iter().map(|choice| {
-                                let is_sel = selected_values.contains(choice);
-                                let choice_val = choice.clone();
-                                let all = all_drafts.to_vec();
-                                let on_change = on_change.clone();
-                                let current_sel = selected_values.clone();
-                                html! {
-                                    <label style="display: inline-flex; align-items: center; margin-right: 0.75rem;">
-                                        <input
-                                            type="checkbox"
-                                            checked={is_sel}
-                                            onchange={Callback::from(move |e: Event| {
-                                                let input: HtmlInputElement = e.target_unchecked_into();
-                                                let mut vals = current_sel.clone();
-                                                if input.checked() {
-                                                    if !vals.contains(&choice_val) {
-                                                        vals.push(choice_val.clone());
-                                                    }
-                                                } else {
-                                                    vals.retain(|v| v != &choice_val);
-                                                }
-                                                let mut next = all.clone();
-                                                if let Some(d) = next.get_mut(idx) {
-                                                    d.value = serde_json::to_string(&vals).unwrap_or_default();
-                                                }
-                                                on_change.emit(next);
-                                            })}
-                                        />
-                                        { choice }
-                                    </label>
-                                }
-                            }) }
-                        </div>
-                    }
-                </>
-            }
-        }
+        "list" => render_list_input(idx, draft, drafts),
+        "choice-list" => render_choices(idx, draft, drafts, choice_lists),
         "image" | "sign" | "file" | "video" => {
             let accept = match draft.datum_type.as_str() {
                 "image" | "sign" => "image/*",
                 "video" => "video/mp4,video/webm",
                 _ => "*/*",
+            };
+            let on_file = {
+                let drafts = drafts.clone();
+                Callback::from(move |e: Event| {
+                    let input: HtmlInputElement = e.target_unchecked_into();
+                    let file = input.files().and_then(|fl| fl.get(0));
+                    drafts.edit(move |list| {
+                        if let Some(row) = list.row_mut(key) {
+                            row.pending_file = file;
+                        }
+                    });
+                })
             };
             html! {
                 <div class="form-group">
@@ -652,21 +439,9 @@ fn render_value_input(
                         type="file"
                         accept={accept}
                         data-testid={format!("datum-file-{idx}")}
-                        onchange={{
-                            let all = all_drafts.to_vec();
-                            let on_change = on_change.clone();
-                            Callback::from(move |e: Event| {
-                                let input: HtmlInputElement = e.target_unchecked_into();
-                                let file = input.files().and_then(|fl| fl.get(0));
-                                let mut next = all.clone();
-                                if let Some(d) = next.get_mut(idx) {
-                                    d.pending_file = file;
-                                }
-                                on_change.emit(next);
-                            })
-                        }}
+                        onchange={on_file}
                     />
-                    if let Some(ref media) = draft.existing_media {
+                    if let Some(media) = draft.existing_media() {
                         <small class="text-muted">{ format!("Current: {media}") }</small>
                     }
                 </div>
@@ -676,12 +451,10 @@ fn render_value_input(
             let input_type = match other {
                 "date" => "date",
                 "link" => "url",
-                "number" => "text",
                 _ => "text",
             };
             let placeholder = match other {
                 "country" => "2-letter ISO code (e.g. US, FR)",
-                "list" => "Comma-separated values",
                 "link" => "https://example.com",
                 _ => "",
             };
@@ -693,18 +466,7 @@ fn render_value_input(
                         placeholder={placeholder}
                         data-testid={format!("datum-value-{idx}")}
                         value={draft.value.clone()}
-                        oninput={{
-                            let all = all_drafts.to_vec();
-                            let on_change = on_change.clone();
-                            Callback::from(move |e: InputEvent| {
-                                let input: HtmlInputElement = e.target_unchecked_into();
-                                let mut next = all.clone();
-                                if let Some(d) = next.get_mut(idx) {
-                                    d.value = input.value();
-                                }
-                                on_change.emit(next);
-                            })
-                        }}
+                        oninput={on_change(drafts, key, input_text, set_value)}
                     />
                 </div>
             }
@@ -712,83 +474,257 @@ fn render_value_input(
     }
 }
 
-/// Synchronizes a list of `DraftDatum` against the backend for either an item (`is_item = true`)
-/// or a collection (`is_item = false`).
-pub async fn sync_entity_data(
-    entity_id: &str,
-    is_item: bool,
-    original_ids: &[String],
-    drafts: &[DraftDatum],
-) -> Result<(), String> {
-    let retained_ids: HashSet<&str> = drafts.iter().filter_map(|d| d.id.as_deref()).collect();
-
-    for old_id in original_ids {
-        if !retained_ids.contains(old_id.as_str()) {
-            api::delete_datum(old_id).await?;
-        }
+/// Changes the entries of a list. A value that is not an editable list stays as it is.
+fn edit_entries(row: &mut DraftDatum, edit: impl FnOnce(&mut Vec<String>)) {
+    if let Some(mut entries) = list_entries(&row.value) {
+        edit(&mut entries);
+        row.value = entries_to_value(&entries);
     }
+}
 
-    for (pos, draft) in drafts.iter().enumerate() {
-        let position = Some(pos as i32);
-        let label = if draft.label.trim().is_empty() {
-            None
-        } else {
-            Some(draft.label.trim().to_string())
-        };
-        let value = input_to_value(&draft.datum_type, &draft.value);
-        let currency = if draft.currency.trim().is_empty() {
-            None
-        } else {
-            Some(draft.currency.trim().to_string())
-        };
-        let choice_list = if draft.choice_list_id.trim().is_empty() {
-            None
-        } else {
-            Some(choice_list_iri(draft.choice_list_id.trim()))
-        };
+fn render_read_only(idx: usize, value: &str) -> Html {
+    html! {
+        <div class="form-group">
+            <label>{"Value"}</label>
+            <pre class="code-block" data-testid={format!("datum-readonly-{idx}")}>{ value }</pre>
+            <small class="text-muted">
+                {"This value is not a list of texts, so it cannot be edited here. Saving keeps it unchanged."}
+            </small>
+        </div>
+    }
+}
 
-        let saved = if let Some(ref existing_id) = draft.id {
-            let req = DatumUpdateRequest {
-                datum_type: Some(draft.datum_type.clone()),
-                label: Some(label),
-                value: Some(value),
-                position: Some(position),
-                currency: Some(currency),
-                choice_list: Some(choice_list),
-                visibility: Some(draft.visibility.clone()),
-                ..Default::default()
-            };
-            api::update_datum(existing_id, &req).await?
-        } else {
-            let req = DatumCreateRequest {
-                item: is_item.then(|| item_iri(entity_id)),
-                collection: (!is_item).then(|| collection_iri(entity_id)),
-                datum_type: draft.datum_type.clone(),
-                label,
-                value,
-                position,
-                currency,
-                choice_list,
-                visibility: Some(draft.visibility.clone()),
-            };
-            api::create_datum(&req).await?
-        };
+/// One input per entry, so that entries may contain any text.
+fn render_list_input(idx: usize, draft: &DraftDatum, drafts: &Edited<DraftList>) -> Html {
+    let Some(entries) = list_entries(&draft.value) else {
+        return render_read_only(idx, &draft.value);
+    };
+    let key = draft.key;
+    let on_click = |edit: fn(&mut Vec<String>, usize), n: usize| {
+        on_change(
+            drafts,
+            key,
+            |_: MouseEvent| String::new(),
+            move |row, _| edit_entries(row, |entries| edit(entries, n)),
+        )
+    };
+    let count = entries.len();
 
-        if let Some(ref file) = draft.pending_file {
-            match draft.datum_type.as_str() {
-                "image" | "sign" => {
-                    api::upload_datum_image(&saved.id, file).await?;
-                }
-                "file" => {
-                    api::upload_datum_file(&saved.id, file).await?;
-                }
-                "video" => {
-                    api::upload_datum_video(&saved.id, file).await?;
-                }
-                _ => {}
+    html! {
+        <div class="form-group" data-testid={format!("datum-list-{idx}")}>
+            <label>{"Entries"}</label>
+            { for entries.iter().enumerate().map(|(n, entry)| html! {
+                <div class="choice-row">
+                    <input
+                        type="text"
+                        aria-label={format!("Entry {}", n + 1)}
+                        data-testid={format!("datum-value-{idx}-{n}")}
+                        value={entry.clone()}
+                        oninput={on_change(drafts, key, input_text, move |row, text| {
+                            edit_entries(row, |entries| {
+                                if let Some(entry) = entries.get_mut(n) {
+                                    *entry = text;
+                                }
+                            });
+                        })}
+                    />
+                    <button
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                        aria-label={format!("Move entry {} up", n + 1)}
+                        data-testid={format!("datum-list-up-{idx}-{n}")}
+                        disabled={n == 0}
+                        onclick={on_click(|entries, n| {
+                            if n > 0 && n < entries.len() {
+                                entries.swap(n - 1, n);
+                            }
+                        }, n)}
+                    >{"↑"}</button>
+                    <button
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                        aria-label={format!("Move entry {} down", n + 1)}
+                        data-testid={format!("datum-list-down-{idx}-{n}")}
+                        disabled={n + 1 >= count}
+                        onclick={on_click(|entries, n| {
+                            if n + 1 < entries.len() {
+                                entries.swap(n, n + 1);
+                            }
+                        }, n)}
+                    >{"↓"}</button>
+                    <button
+                        type="button"
+                        class="btn btn-danger btn-sm"
+                        aria-label={format!("Remove entry {}", n + 1)}
+                        data-testid={format!("datum-list-remove-{idx}-{n}")}
+                        onclick={on_click(|entries, n| {
+                            if n < entries.len() {
+                                entries.remove(n);
+                            }
+                        }, n)}
+                    >{"×"}</button>
+                </div>
+            }) }
+            <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                data-testid={format!("datum-list-add-{idx}")}
+                onclick={on_click(|entries, _| entries.push(String::new()), count)}
+            >
+                {"+ Add Entry"}
+            </button>
+        </div>
+    }
+}
+
+fn render_choices(
+    idx: usize,
+    draft: &DraftDatum,
+    drafts: &Edited<DraftList>,
+    choice_lists: &[ChoiceListDto],
+) -> Html {
+    let key = draft.key;
+    let choices = choice_lists
+        .iter()
+        .find(|cl| cl.id == draft.choice_list_id)
+        .map_or(&[][..], |cl| &cl.choices);
+    // Values of the saved choice list mean nothing in another one
+    let saved = draft
+        .saved
+        .as_ref()
+        .filter(|saved| {
+            let id = linked_id(saved.choice_list.as_deref());
+            id == draft.choice_list_id
+        })
+        .and_then(|saved| saved.value.as_deref());
+
+    html! {
+        <>
+            <div class="form-group">
+                <label>{"Choice List"}</label>
+                <select
+                    data-testid={format!("datum-choice-list-{idx}")}
+                    value={draft.choice_list_id.clone()}
+                    onchange={on_change(drafts, key, selected_value, DraftDatum::select_choice_list)}
+                >
+                    <option value="" selected={draft.choice_list_id.is_empty()}>{"Select a choice list..."}</option>
+                    { unlisted_option(
+                        draft.choice_list_id.as_str(),
+                        choice_lists.iter().map(|cl| cl.id.as_str()),
+                        UNLISTED_ENTRY,
+                    ) }
+                    { for choice_lists.iter().map(|cl| {
+                        let cid = cl.id.clone();
+                        html! {
+                            <option value={cid.clone()} selected={draft.choice_list_id == cid}>
+                                { &cl.name }
+                            </option>
+                        }
+                    }) }
+                </select>
+            </div>
+            if let Some(options) = choice_options(choices, saved, &draft.value) {
+                <div class="form-group datum-chips">
+                    { for options.into_iter().map(|option| {
+                        let choice = option.label.clone();
+                        let read = |e: Event| {
+                            let checked = e.target_unchecked_into::<HtmlInputElement>().checked();
+                            if checked { "1" } else { "" }.to_string()
+                        };
+                        html! {
+                            <label style="display: inline-flex; align-items: center; margin-right: 0.75rem;">
+                                <input
+                                    type="checkbox"
+                                    checked={option.selected}
+                                    onchange={on_change(drafts, key, read, move |row, checked| {
+                                        row.value = toggle_choice(&row.value, &choice, !checked.is_empty());
+                                    })}
+                                />
+                                { option.label }
+                                if !option.in_list {
+                                    <small class="text-muted" style="margin-left: 0.3rem;">{"(not in the list)"}</small>
+                                }
+                            </label>
+                        }
+                    }) }
+                </div>
+            } else {
+                { render_read_only(idx, &draft.value) }
+            }
+        </>
+    }
+}
+
+/// The entry that custom fields belong to.
+#[derive(Clone, Copy)]
+pub enum DataOwner<'a> {
+    Item(&'a str),
+    Collection(&'a str),
+}
+
+/// Saves the changed custom fields. Every completed step is recorded in `drafts`, so that a retry
+/// after an error continues instead of creating fields twice.
+pub async fn save_drafts(owner: DataOwner<'_>, drafts: &Edited<DraftList>) -> Result<(), String> {
+    let list = (**drafts).clone();
+    for id in list.removed() {
+        api::delete_datum(id).await?;
+        let id = id.clone();
+        drafts.edit(move |list| list.mark_deleted(&id));
+    }
+    for (row, position) in list.rows().iter().zip(list.positions()) {
+        save_draft(owner, row, position, drafts)
+            .await
+            .map_err(|err| match row.label.trim() {
+                "" => err,
+                label => format!("Field \"{label}\": {err}"),
+            })?;
+    }
+    Ok(())
+}
+
+async fn save_draft(
+    owner: DataOwner<'_>,
+    row: &DraftDatum,
+    position: i32,
+    drafts: &Edited<DraftList>,
+) -> Result<(), String> {
+    let key = row.key;
+    let mark_saved = |saved: DatumDto| drafts.edit(move |list| list.mark_saved(key, saved));
+
+    let id = if let Some(ref saved) = row.saved {
+        if let Some(req) = row.update_request(saved, position) {
+            mark_saved(api::update_datum(&saved.id, &req).await?);
+        }
+        saved.id.clone()
+    } else {
+        let (item, collection) = match owner {
+            DataOwner::Item(id) => (Some(item_iri(id)), None),
+            DataOwner::Collection(id) => (None, Some(collection_iri(id))),
+        };
+        let created = api::create_datum(&row.create_request(position, item, collection)).await?;
+        let id = created.id.clone();
+        mark_saved(created);
+        id
+    };
+
+    let Some(ref file) = row.pending_file else {
+        return Ok(());
+    };
+    let saved = match row.datum_type.as_str() {
+        "image" | "sign" => api::upload_datum_image(&id, file).await?,
+        "file" => api::upload_datum_file(&id, file).await?,
+        "video" => api::upload_datum_video(&id, file).await?,
+        _ => return Ok(()),
+    };
+    mark_saved(saved);
+    let uploaded = file.clone();
+    drafts.edit(move |list| {
+        if let Some(row) = list.row_mut(key) {
+            // The user may have chosen another file in the meantime
+            if row.pending_file.as_ref() == Some(&uploaded) {
+                row.pending_file = None;
             }
         }
-    }
-
+    });
     Ok(())
 }

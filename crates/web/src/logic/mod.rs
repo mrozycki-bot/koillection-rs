@@ -3,12 +3,14 @@
 
 pub mod account_changes;
 pub mod changes;
+pub mod datum_draft;
 pub mod datum_value;
 pub mod delete_texts;
 pub mod display_settings;
 pub mod format;
 pub mod github_pages_labels;
 pub mod import_messages;
+pub mod item_changes;
 pub mod paging;
 pub mod search_builder;
 pub mod template_changes;

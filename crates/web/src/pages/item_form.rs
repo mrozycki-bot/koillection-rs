@@ -1,6 +1,6 @@
 use koillection_shared::{
-    collection_iri, extract_id_from_iri, item_iri, tag_iri, CollectionDto, ItemAutocompleteItem,
-    ItemCreateRequest, ItemUpdateRequest, ScrapeResultDto, TagAutocompleteItem, TagCreateRequest,
+    extract_id_from_iri, CollectionDto, ItemAutocompleteItem, ItemDto, ScrapeResultDto,
+    TagAutocompleteItem, TagCreateRequest,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement, KeyboardEvent};
@@ -8,9 +8,17 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
-use crate::components::datum_editor::{sync_entity_data, DatumEditor, DraftDatum};
+use crate::components::datum_editor::{
+    apply_scraped, save_drafts, DataOwner, DatumEditor, DraftList,
+};
+use crate::components::form_state::{
+    image_error, list_or_warning, unlisted_option, use_edited, use_load, use_page_open,
+    view_warnings, Edited, UNLISTED_ENTRY,
+};
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
+use crate::logic::datum_draft::NewField;
+use crate::logic::item_changes::{ItemInput, SavedItem};
 use crate::router::Route;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -33,134 +41,177 @@ pub struct ItemFormProps {
     pub default_collection_id: Option<String>,
 }
 
+/// Everything that the form shows when it opens.
+#[derive(Clone, PartialEq, Default)]
+struct ItemFormData {
+    saved: Option<SavedItem>,
+    name: String,
+    collection_id: String,
+    tags: Vec<SelectedTag>,
+    related: Vec<SelectedRelatedItem>,
+    drafts: DraftList,
+    collections: Vec<CollectionDto>,
+    warnings: Vec<String>,
+}
+
+async fn load_item(id: &str) -> Result<ItemFormData, String> {
+    let item = api::fetch_item(id).await?;
+    let data = api::fetch_item_data(id).await?;
+    let tags = api::fetch_item_tags(id).await?;
+    let related = api::fetch_item_related_items(id).await?;
+    Ok(ItemFormData {
+        name: item.name.clone(),
+        collection_id: extract_id_from_iri(&item.collection).to_string(),
+        drafts: DraftList::from_dtos(&data),
+        saved: Some(SavedItem {
+            item,
+            tag_ids: tags.iter().map(|t| t.id.clone()).collect(),
+            related_ids: related.iter().map(|r| r.id.clone()).collect(),
+        }),
+        tags: tags
+            .into_iter()
+            .map(|t| SelectedTag {
+                id: Some(t.id),
+                label: t.label,
+            })
+            .collect(),
+        related: related
+            .into_iter()
+            .map(|r| SelectedRelatedItem {
+                id: r.id,
+                name: r.name,
+            })
+            .collect(),
+        ..Default::default()
+    })
+}
+
+/// A new item with the suggested name and the fields of the default template of its collection.
+async fn prepare_item(collection_id: &str) -> ItemFormData {
+    let mut data = ItemFormData {
+        collection_id: collection_id.to_string(),
+        ..Default::default()
+    };
+    if let Ok(guess) = api::fetch_guess_item_name(collection_id).await {
+        data.name = guess.suggestion.unwrap_or_default();
+    }
+    match default_fields(collection_id).await {
+        Ok(fields) => data.drafts.add_missing(fields),
+        Err(err) => data.warnings.push(format!(
+            "The default fields of the collection could not be loaded: {err}"
+        )),
+    }
+    data
+}
+
+async fn default_fields(collection_id: &str) -> Result<Vec<NewField>, String> {
+    let collection = api::fetch_collection(collection_id).await?;
+    let Some(template) = collection.items_default_template else {
+        return Ok(Vec::new());
+    };
+    let fields = api::fetch_template_fields(extract_id_from_iri(&template)).await?;
+    Ok(fields.into_iter().map(NewField::from).collect())
+}
+
 #[function_component(ItemFormPage)]
 pub fn item_form_page(props: &ItemFormProps) -> Html {
-    let navigator = use_navigator().expect("Navigator must be available");
-    let is_edit = props.item_id.is_some();
+    let loader = {
+        let item_id = props.item_id.clone();
+        let collection_id = props.default_collection_id.clone();
+        use_load(move || {
+            let item_id = item_id.clone();
+            let collection_id = collection_id.clone();
+            async move {
+                let mut data = match (item_id, collection_id) {
+                    (Some(id), _) => load_item(&id).await?,
+                    (None, Some(id)) => prepare_item(&id).await,
+                    (None, None) => ItemFormData::default(),
+                };
+                data.collections = list_or_warning(
+                    api::fetch_all_collections().await,
+                    "collections",
+                    &mut data.warnings,
+                );
+                Ok(data)
+            }
+        })
+    };
+    let title = if props.item_id.is_some() {
+        "Edit Item"
+    } else {
+        "Add Item"
+    };
 
-    let name = use_state(String::new);
-    let quantity = use_state(|| "1".to_string());
-    let description = use_state(String::new);
-    let collection_id = use_state(|| props.default_collection_id.clone().unwrap_or_default());
-    let visibility = use_state(|| "public".to_string());
-    let existing_image = use_state(|| None::<String>);
+    html! {
+        <AppLayout {title}>
+            { loader.view(|data| html! { <ItemForm data={(*data).clone()} /> }) }
+        </AppLayout>
+    }
+}
+
+/// Creates the tags that were typed in and do not exist yet. Returns the ids of all tags.
+async fn create_new_tags(tags: &Edited<Vec<SelectedTag>>) -> Result<Vec<String>, String> {
+    let mut ids = Vec::with_capacity(tags.len());
+    for tag in tags.iter() {
+        if let Some(ref id) = tag.id {
+            ids.push(id.clone());
+            continue;
+        }
+        let created = api::create_tag(&TagCreateRequest {
+            label: tag.label.clone(),
+            description: None,
+            category: None,
+            visibility: Some("public".to_string()),
+        })
+        .await?;
+        ids.push(created.id.clone());
+        // Keep the id, so that a retry does not create the tag again
+        let label = tag.label.clone();
+        tags.edit(move |tags| {
+            if let Some(tag) = tags.iter_mut().find(|t| t.id.is_none() && t.label == label) {
+                tag.id = Some(created.id);
+            }
+        });
+    }
+    Ok(ids)
+}
+
+#[derive(Properties, PartialEq)]
+struct ItemFormInnerProps {
+    data: ItemFormData,
+}
+
+#[function_component(ItemForm)]
+fn item_form(props: &ItemFormInnerProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
+    let data = &props.data;
+    let item = |get: fn(&ItemDto) -> String, default: &str| {
+        let item = data.saved.as_ref().map(|saved| &saved.item);
+        item.map_or_else(|| default.to_string(), get)
+    };
+
+    // What the server has. A new item gets it with the first successful request.
+    let saved = use_state(|| data.saved.clone());
+    let name = use_state(|| data.name.clone());
+    let quantity = use_state(|| item(|i| i.quantity.to_string(), "1"));
+    let description = use_state(|| item(|i| i.description.clone().unwrap_or_default(), ""));
+    let collection_id = use_state(|| data.collection_id.clone());
+    let visibility = use_state(|| item(|i| i.visibility.clone(), "public"));
     let delete_image = use_state(|| false);
     let selected_file = use_state(|| None::<File>);
-    let all_collections = use_state(Vec::<CollectionDto>::new);
-    let drafts = use_state(Vec::<DraftDatum>::new);
-    let original_datum_ids = use_state(Vec::<String>::new);
-    let selected_tags = use_state(Vec::<SelectedTag>::new);
+    let drafts = use_edited(|| data.drafts.clone());
+    let selected_tags = use_edited(|| data.tags.clone());
     let tag_query = use_state(String::new);
     let tag_suggestions = use_state(Vec::<TagAutocompleteItem>::new);
-    let selected_related = use_state(Vec::<SelectedRelatedItem>::new);
+    let selected_related = use_state(|| data.related.clone());
     let related_query = use_state(String::new);
     let related_suggestions = use_state(Vec::<ItemAutocompleteItem>::new);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
-    {
-        let item_id = props.item_id.clone();
-        let default_col_id = props.default_collection_id.clone();
-        let name = name.clone();
-        let quantity = quantity.clone();
-        let description = description.clone();
-        let collection_id = collection_id.clone();
-        let visibility = visibility.clone();
-        let existing_image = existing_image.clone();
-        let all_collections = all_collections.clone();
-        let drafts = drafts.clone();
-        let original_datum_ids = original_datum_ids.clone();
-        let selected_tags = selected_tags.clone();
-        let selected_related = selected_related.clone();
-        let error = error.clone();
-
-        use_effect_with((item_id, default_col_id), move |(edit_id, def_col)| {
-            let edit_id = edit_id.clone();
-            let def_col = def_col.clone();
-            spawn_local(async move {
-                if let Ok(list) = api::fetch_all_collections().await {
-                    all_collections.set(list);
-                }
-
-                if let Some(ref iid) = edit_id {
-                    match api::fetch_item(iid).await {
-                        Ok(item) => {
-                            name.set(item.name);
-                            quantity.set(item.quantity.to_string());
-                            description.set(item.description.unwrap_or_default());
-                            collection_id.set(extract_id_from_iri(&item.collection).to_string());
-                            visibility.set(item.visibility);
-                            existing_image.set(item.image);
-                            if let Ok(existing_data) = api::fetch_item_data(iid).await {
-                                original_datum_ids
-                                    .set(existing_data.iter().map(|d| d.id.clone()).collect());
-                                drafts
-                                    .set(existing_data.iter().map(DraftDatum::from_dto).collect());
-                            }
-                            if let Ok(existing_tags) = api::fetch_item_tags(iid).await {
-                                selected_tags.set(
-                                    existing_tags
-                                        .into_iter()
-                                        .map(|t| SelectedTag {
-                                            id: Some(t.id),
-                                            label: t.label,
-                                        })
-                                        .collect(),
-                                );
-                            }
-                            if let Ok(existing_rel) = api::fetch_item_related_items(iid).await {
-                                selected_related.set(
-                                    existing_rel
-                                        .into_iter()
-                                        .map(|r| SelectedRelatedItem {
-                                            id: r.id,
-                                            name: r.name,
-                                        })
-                                        .collect(),
-                                );
-                            }
-                        }
-                        Err(err) => error.set(Some(err)),
-                    }
-                } else if let Some(ref cid) = def_col {
-                    collection_id.set(cid.clone());
-                    if let Ok(res) = api::fetch_guess_item_name(cid).await {
-                        if let Some(suggested) = res.suggestion {
-                            name.set(suggested);
-                        }
-                    }
-                    // Auto-load collection's itemsDefaultTemplate fields if configured
-                    if let Ok(col) = api::fetch_collection(cid).await {
-                        if let Some(ref tpl_iri) = col.items_default_template {
-                            let tid = extract_id_from_iri(tpl_iri);
-                            if let Ok(fields) = api::fetch_template_fields(tid).await {
-                                let prefilled: Vec<DraftDatum> = fields
-                                    .into_iter()
-                                    .map(|f| {
-                                        let mut d = DraftDatum::new_empty(&f.field_type);
-                                        d.label = f.name;
-                                        d.visibility = f.visibility;
-                                        d.choice_list_id = f
-                                            .choice_list
-                                            .as_deref()
-                                            .map(extract_id_from_iri)
-                                            .unwrap_or("")
-                                            .to_string();
-                                        d
-                                    })
-                                    .collect();
-                                drafts.set(prefilled);
-                            }
-                        }
-                    }
-                }
-            });
-            || ()
-        });
-    }
-
     let on_submit = {
-        let edit_id = props.item_id.clone();
+        let saved = saved.clone();
         let name = name.clone();
         let quantity = quantity.clone();
         let description = description.clone();
@@ -169,121 +220,72 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
         let delete_image = delete_image.clone();
         let selected_file = selected_file.clone();
         let drafts = drafts.clone();
-        let original_datum_ids = original_datum_ids.clone();
         let selected_tags = selected_tags.clone();
         let selected_related = selected_related.clone();
         let submitting = submitting.clone();
         let error = error.clone();
-        let navigator = navigator.clone();
 
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
             submitting.set(true);
             error.set(None);
 
-            let edit_id = edit_id.clone();
-            let name_val = (*name).clone();
-            let qty_val = quantity.parse::<i32>().unwrap_or(1).max(1);
-            let desc_val = (*description).clone();
-            let col_val = (*collection_id).clone();
-            let vis_val = (*visibility).clone();
-            let del_img = *delete_image;
-            let file_opt = (*selected_file).clone();
-            let draft_list = (*drafts).clone();
-            let orig_ids = (*original_datum_ids).clone();
-            let tag_list = (*selected_tags).clone();
-            let related_list = (*selected_related).clone();
+            let mut input = ItemInput {
+                name: (*name).clone(),
+                quantity: quantity.parse::<i32>().unwrap_or(1).max(1),
+                description: (*description).clone(),
+                collection_id: (*collection_id).clone(),
+                visibility: (*visibility).clone(),
+                // A new image replaces the old one, which stays if the upload fails
+                delete_image: *delete_image && selected_file.is_none(),
+                tag_ids: Vec::new(),
+                related_ids: selected_related.iter().map(|r| r.id.clone()).collect(),
+            };
+            let saved = saved.clone();
+            let delete_image = delete_image.clone();
+            let selected_file = selected_file.clone();
+            let drafts = drafts.clone();
+            let selected_tags = selected_tags.clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
+            let page_open = page_open.clone();
 
             spawn_local(async move {
-                // Ensure any newly typed tags without an ID are created first
-                let mut resolved_tag_iris: Vec<String> = Vec::with_capacity(tag_list.len());
-                for t in tag_list {
-                    if let Some(tid) = t.id {
-                        resolved_tag_iris.push(tag_iri(&tid));
-                    } else {
-                        let req = TagCreateRequest {
-                            label: t.label,
-                            description: None,
-                            category: None,
-                            visibility: Some("public".to_string()),
-                        };
-                        match api::create_tag(&req).await {
-                            Ok(created) => resolved_tag_iris.push(tag_iri(&created.id)),
-                            Err(err) => {
-                                error.set(Some(err));
-                                submitting.set(false);
-                                return;
-                            }
+                // Every completed step is recorded, so that a retry continues after it
+                let save = async {
+                    input.tag_ids = create_new_tags(&selected_tags).await?;
+                    let item = match *saved {
+                        Some(ref saved) => {
+                            api::update_item(&saved.item.id, &input.update_request(saved)).await?
                         }
+                        None => api::create_item(&input.create_request()).await?,
+                    };
+                    let id = item.id.clone();
+                    let mut now_saved = SavedItem {
+                        item,
+                        tag_ids: input.tag_ids,
+                        related_ids: input.related_ids,
+                    };
+                    saved.set(Some(now_saved.clone()));
+                    if let Some(ref file) = *selected_file {
+                        now_saved.item = api::upload_item_image(&id, file)
+                            .await
+                            .map_err(|err| image_error("item", &err))?;
+                        saved.set(Some(now_saved));
+                        selected_file.set(None);
                     }
-                }
-
-                let resolved_related_iris: Vec<String> =
-                    related_list.into_iter().map(|r| item_iri(&r.id)).collect();
-
-                let result = if let Some(iid) = edit_id {
-                    let req = ItemUpdateRequest {
-                        name: Some(name_val),
-                        quantity: Some(qty_val),
-                        description: Some(if desc_val.is_empty() {
-                            None
-                        } else {
-                            Some(desc_val)
-                        }),
-                        collection: if col_val.is_empty() {
-                            None
-                        } else {
-                            Some(collection_iri(&col_val))
-                        },
-                        visibility: Some(vis_val),
-                        delete_image: if del_img { Some(true) } else { None },
-                        tags: Some(resolved_tag_iris),
-                        related_items: Some(resolved_related_iris),
-                    };
-                    api::update_item(&iid, &req).await
-                } else {
-                    let req = ItemCreateRequest {
-                        name: name_val,
-                        quantity: Some(qty_val),
-                        description: if desc_val.is_empty() {
-                            None
-                        } else {
-                            Some(desc_val)
-                        },
-                        collection: collection_iri(&col_val),
-                        visibility: Some(vis_val),
-                        tags: if resolved_tag_iris.is_empty() {
-                            None
-                        } else {
-                            Some(resolved_tag_iris)
-                        },
-                        related_items: if resolved_related_iris.is_empty() {
-                            None
-                        } else {
-                            Some(resolved_related_iris)
-                        },
-                    };
-                    api::create_item(&req).await
+                    delete_image.set(false);
+                    save_drafts(DataOwner::Item(&id), &drafts)
+                        .await
+                        .map_err(|err| {
+                            format!("The item was saved, but not all of its fields: {err}")
+                        })?;
+                    Ok::<_, String>(id)
                 };
-
-                match result {
-                    Ok(saved) => {
-                        if let Some(ref f) = file_opt {
-                            let _ = api::upload_item_image(&saved.id, f).await;
-                        }
-                        if let Err(err) =
-                            sync_entity_data(&saved.id, true, &orig_ids, &draft_list).await
-                        {
-                            error.set(Some(err));
-                            submitting.set(false);
-                            return;
-                        }
-                        submitting.set(false);
-                        navigator.push(&Route::ItemDetail { id: saved.id });
-                    }
+                match save.await {
+                    Ok(id) if page_open.get() => navigator.push(&Route::ItemDetail { id }),
+                    Ok(_) => {}
                     Err(err) => {
                         error.set(Some(err));
                         submitting.set(false);
@@ -293,7 +295,13 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
         })
     };
 
-    let heading = if is_edit { "Edit Item" } else { "Add Item" };
+    let heading = if saved.is_some() {
+        "Edit Item"
+    } else {
+        "Add Item"
+    };
+    let item_id = saved.as_ref().map(|saved| saved.item.id.clone());
+    let existing_image = saved.as_ref().and_then(|saved| saved.item.image.as_ref());
     let cancel_route = if !collection_id.is_empty() {
         Route::CollectionDetail {
             id: (*collection_id).clone(),
@@ -302,45 +310,47 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
         Route::Collections
     };
 
-    let on_scraped = {
-        let name = name.clone();
-        let drafts = drafts.clone();
-        Callback::from(move |res: ScrapeResultDto| {
-            if let Some(scraped_name) = res.name.filter(|s| !s.trim().is_empty()) {
-                name.set(scraped_name);
-            }
-            if !res.data.is_empty() {
-                let mut next = (*drafts).clone();
-                for d in res.data {
-                    let val = if d.datum_type == "list" {
-                        d.value
-                            .as_deref()
-                            .and_then(|v| serde_json::from_str::<Vec<String>>(v).ok())
-                            .map(|arr| arr.join(", "))
-                            .unwrap_or_else(|| d.value.unwrap_or_default())
-                    } else {
-                        d.value.unwrap_or_default()
-                    };
-                    if let Some(existing) = next
-                        .iter_mut()
-                        .find(|row| row.label.eq_ignore_ascii_case(&d.label))
-                    {
-                        existing.value = val;
-                    } else {
-                        let mut draft = DraftDatum::new_empty(&d.datum_type);
-                        draft.label = d.label;
-                        draft.value = val;
-                        next.push(draft);
+    let add_tag = {
+        let selected_tags = selected_tags.clone();
+        let tag_query = tag_query.clone();
+        let tag_suggestions = tag_suggestions.clone();
+        Callback::from(move |tag: SelectedTag| {
+            if !tag.label.is_empty() {
+                selected_tags.edit(move |tags| {
+                    let exists = tags.iter().any(|t| {
+                        (t.id.is_some() && t.id == tag.id)
+                            || t.label.eq_ignore_ascii_case(&tag.label)
+                    });
+                    if !exists {
+                        tags.push(tag);
                     }
-                }
-                drafts.set(next);
+                });
             }
+            tag_query.set(String::new());
+            tag_suggestions.set(Vec::new());
+        })
+    };
+    let add_typed_tag = {
+        let add_tag = add_tag.clone();
+        let tag_query = tag_query.clone();
+        Callback::from(move |()| {
+            add_tag.emit(SelectedTag {
+                id: None,
+                label: tag_query.trim().to_string(),
+            });
         })
     };
 
+    let on_scraped = {
+        let name = name.clone();
+        let drafts = drafts.clone();
+        Callback::from(move |res: ScrapeResultDto| apply_scraped(res, &name, &drafts))
+    };
+
     html! {
-        <AppLayout title={heading}>
+        <>
             <ScrapePanel scraper_type="item" {on_scraped} />
+            { view_warnings(&data.warnings) }
             <div class="card">
                 <h2>{ heading }</h2>
                 if let Some(ref err) = *error {
@@ -401,7 +411,12 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                                 }}
                             >
                                 <option value="" disabled=true selected={collection_id.is_empty()}>{"Select a collection"}</option>
-                                { for all_collections.iter().map(|c| {
+                                { unlisted_option(
+                                    collection_id.as_str(),
+                                    data.collections.iter().map(|c| c.id.as_str()),
+                                    UNLISTED_ENTRY,
+                                ) }
+                                { for data.collections.iter().map(|c| {
                                     let cid = c.id.clone();
                                     let selected = *collection_id == cid;
                                     html! {
@@ -467,7 +482,7 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                         />
                     </div>
 
-                    if let Some(ref img) = *existing_image {
+                    if let Some(img) = existing_image {
                         <div class="form-group">
                             <img src={format!("/{img}")} alt="Current item" style="max-width: 160px; border-radius: 6px; display: block; margin-bottom: 0.5rem;" />
                             <label>
@@ -516,22 +531,11 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                                     })
                                 }}
                                 onkeydown={{
-                                    let tag_query = tag_query.clone();
-                                    let selected_tags = selected_tags.clone();
-                                    let tag_suggestions = tag_suggestions.clone();
+                                    let add_typed_tag = add_typed_tag.clone();
                                     Callback::from(move |e: KeyboardEvent| {
                                         if e.key() == "Enter" {
                                             e.prevent_default();
-                                            let trimmed = tag_query.trim().to_string();
-                                            if !trimmed.is_empty() {
-                                                let mut next = (*selected_tags).clone();
-                                                if !next.iter().any(|t| t.label.eq_ignore_ascii_case(&trimmed)) {
-                                                    next.push(SelectedTag { id: None, label: trimmed });
-                                                    selected_tags.set(next);
-                                                }
-                                            }
-                                            tag_query.set(String::new());
-                                            tag_suggestions.set(Vec::new());
+                                            add_typed_tag.emit(());
                                         }
                                     })
                                 }}
@@ -540,23 +544,7 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                                 type="button"
                                 class="btn btn-secondary"
                                 data-testid="item-tags-add-btn"
-                                onclick={{
-                                    let tag_query = tag_query.clone();
-                                    let selected_tags = selected_tags.clone();
-                                    let tag_suggestions = tag_suggestions.clone();
-                                    Callback::from(move |_| {
-                                        let trimmed = tag_query.trim().to_string();
-                                        if !trimmed.is_empty() {
-                                            let mut next = (*selected_tags).clone();
-                                            if !next.iter().any(|t| t.label.eq_ignore_ascii_case(&trimmed)) {
-                                                next.push(SelectedTag { id: None, label: trimmed });
-                                                selected_tags.set(next);
-                                            }
-                                        }
-                                        tag_query.set(String::new());
-                                        tag_suggestions.set(Vec::new());
-                                    })
-                                }}
+                                onclick={add_typed_tag.reform(|_: MouseEvent| ())}
                             >
                                 {"Add"}
                             </button>
@@ -564,24 +552,15 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                         if !tag_suggestions.is_empty() {
                             <div style="display:flex;flex-wrap:wrap;gap:0.25rem;margin-top:0.35rem;" data-testid="item-tag-suggestions">
                                 { for tag_suggestions.iter().map(|s| {
-                                    let sid = s.id.clone();
-                                    let slabel = s.label.clone();
-                                    let selected_tags = selected_tags.clone();
-                                    let tag_query = tag_query.clone();
-                                    let tag_suggestions = tag_suggestions.clone();
+                                    let tag = SelectedTag {
+                                        id: Some(s.id.clone()),
+                                        label: s.label.clone(),
+                                    };
                                     html! {
                                         <button
                                             type="button"
                                             class="btn btn-secondary btn-sm"
-                                            onclick={Callback::from(move |_| {
-                                                let mut next = (*selected_tags).clone();
-                                                if !next.iter().any(|t| t.id.as_deref() == Some(&sid) || t.label.eq_ignore_ascii_case(&slabel)) {
-                                                    next.push(SelectedTag { id: Some(sid.clone()), label: slabel.clone() });
-                                                    selected_tags.set(next);
-                                                }
-                                                tag_query.set(String::new());
-                                                tag_suggestions.set(Vec::new());
-                                            })}
+                                            onclick={add_tag.reform(move |_: MouseEvent| tag.clone())}
                                         >
                                             { &s.label }
                                         </button>
@@ -591,7 +570,8 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                         }
                         if !selected_tags.is_empty() {
                             <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.5rem;" data-testid="item-selected-tags">
-                                { for selected_tags.iter().enumerate().map(|(idx, t)| {
+                                { for selected_tags.iter().map(|t| {
+                                    let tag = t.clone();
                                     let selected_tags = selected_tags.clone();
                                     html! {
                                         <span class="badge" style="display:inline-flex;align-items:center;gap:0.3rem;">
@@ -600,11 +580,8 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                                                 type="button"
                                                 style="background:none;border:none;cursor:pointer;font-weight:bold;padding:0;"
                                                 onclick={Callback::from(move |_| {
-                                                    let mut next = (*selected_tags).clone();
-                                                    if idx < next.len() {
-                                                        next.remove(idx);
-                                                        selected_tags.set(next);
-                                                    }
+                                                    let tag = tag.clone();
+                                                    selected_tags.edit(move |tags| tags.retain(|t| *t != tag));
                                                 })}
                                             >
                                                 {"×"}
@@ -627,7 +604,7 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                             oninput={{
                                 let related_query = related_query.clone();
                                 let related_suggestions = related_suggestions.clone();
-                                let self_id = props.item_id.clone();
+                                let self_id = item_id.clone();
                                 Callback::from(move |e: InputEvent| {
                                     let input: HtmlInputElement = e.target_unchecked_into();
                                     let val = input.value();
@@ -706,11 +683,7 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                     </div>
 
                     <DatumEditor
-                        drafts={(*drafts).clone()}
-                        on_change={{
-                            let drafts = drafts.clone();
-                            Callback::from(move |next| drafts.set(next))
-                        }}
+                        drafts={drafts.clone()}
                         collection_id_for_suggestions={Some((*collection_id).clone())}
                     />
 
@@ -729,6 +702,6 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                     </div>
                 </form>
             </div>
-        </AppLayout>
+        </>
     }
 }

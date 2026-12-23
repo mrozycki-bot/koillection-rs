@@ -1,6 +1,6 @@
 use koillection_shared::{
-    collection_iri, extract_id_from_iri, template_iri, CollectionCreateRequest, CollectionDto,
-    CollectionUpdateRequest, ScrapeResultDto, TemplateDto,
+    collection_iri, template_iri, CollectionCreateRequest, CollectionDto, CollectionUpdateRequest,
+    ScrapeResultDto, TemplateDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement};
@@ -8,9 +8,16 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
-use crate::components::datum_editor::{sync_entity_data, DatumEditor, DraftDatum};
+use crate::components::datum_editor::{
+    apply_scraped, save_drafts, DataOwner, DatumEditor, DraftList,
+};
+use crate::components::form_state::{
+    image_error, list_or_warning, unlisted_option, use_edited, use_load, use_page_open,
+    view_warnings, UNLISTED_ENTRY,
+};
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
+use crate::logic::changes::{changed, changed_color, changed_link, link, linked_id, non_blank};
 use crate::logic::display_settings::{changed_mode_patch, DEFAULT_DISPLAY_MODE};
 use crate::router::Route;
 
@@ -20,194 +27,174 @@ pub struct CollectionFormProps {
     pub id: Option<String>,
 }
 
+/// Everything that the form shows when it opens.
+#[derive(Clone, PartialEq, Default)]
+struct CollectionFormData {
+    saved: Option<CollectionDto>,
+    drafts: DraftList,
+    collections: Vec<CollectionDto>,
+    templates: Vec<TemplateDto>,
+    warnings: Vec<String>,
+}
+
+async fn load_form(id: Option<String>) -> Result<CollectionFormData, String> {
+    let mut data = CollectionFormData::default();
+    if let Some(id) = id {
+        data.saved = Some(api::fetch_collection(&id).await?);
+        data.drafts = DraftList::from_dtos(&api::fetch_collection_data(&id).await?);
+    }
+    let warnings = &mut data.warnings;
+    data.collections = list_or_warning(api::fetch_all_collections().await, "collections", warnings);
+    data.templates = list_or_warning(api::fetch_templates().await, "templates", warnings);
+    Ok(data)
+}
+
 #[function_component(CollectionFormPage)]
 pub fn collection_form_page(props: &CollectionFormProps) -> Html {
-    let navigator = use_navigator().expect("Navigator must be available");
-    let is_edit = props.id.is_some();
+    let loader = {
+        let id = props.id.clone();
+        use_load(move || load_form(id.clone()))
+    };
+    let title = if props.id.is_some() {
+        "Edit Collection"
+    } else {
+        "Add Collection"
+    };
 
-    let title = use_state(String::new);
-    let parent_id = use_state(String::new);
-    let visibility = use_state(|| "public".to_string());
-    let display_mode = use_state(|| DEFAULT_DISPLAY_MODE.to_string());
-    let saved_display_mode = use_state(|| DEFAULT_DISPLAY_MODE.to_string());
-    let color = use_state(String::new);
-    let default_template_id = use_state(String::new);
-    let existing_image = use_state(|| None::<String>);
+    html! {
+        <AppLayout {title}>
+            { loader.view(|data| html! { <CollectionForm data={(*data).clone()} /> }) }
+        </AppLayout>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct CollectionFormInnerProps {
+    data: CollectionFormData,
+}
+
+#[function_component(CollectionForm)]
+fn collection_form(props: &CollectionFormInnerProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
+    let data = &props.data;
+    let initial = |get: fn(&CollectionDto) -> &str, default: &str| {
+        data.saved.as_ref().map_or(default, get).to_string()
+    };
+
+    // What the server has. A new collection gets it with the first successful request.
+    let saved = use_state(|| data.saved.clone());
+    let title = use_state(|| initial(|c| &c.title, ""));
+    let parent_id = use_state(|| initial(|c| linked_id(c.parent.as_deref()), ""));
+    let visibility = use_state(|| initial(|c| &c.visibility, "public"));
+    let display_mode = use_state(|| {
+        initial(
+            |c| &c.items_display_configuration.display_mode,
+            DEFAULT_DISPLAY_MODE,
+        )
+    });
+    let color = use_state(|| initial(|c| &c.color, ""));
+    let default_template_id =
+        use_state(|| initial(|c| linked_id(c.items_default_template.as_deref()), ""));
     let delete_image = use_state(|| false);
     let selected_file = use_state(|| None::<File>);
-    let all_collections = use_state(Vec::<CollectionDto>::new);
-    let all_templates = use_state(Vec::<TemplateDto>::new);
-    let drafts = use_state(Vec::<DraftDatum>::new);
-    let original_datum_ids = use_state(Vec::<String>::new);
+    let drafts = use_edited(|| data.drafts.clone());
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
-    {
-        let id = props.id.clone();
-        let title = title.clone();
-        let parent_id = parent_id.clone();
-        let visibility = visibility.clone();
-        let display_mode = display_mode.clone();
-        let saved_display_mode = saved_display_mode.clone();
-        let color = color.clone();
-        let default_template_id = default_template_id.clone();
-        let existing_image = existing_image.clone();
-        let all_collections = all_collections.clone();
-        let all_templates = all_templates.clone();
-        let drafts = drafts.clone();
-        let original_datum_ids = original_datum_ids.clone();
-        let error = error.clone();
-
-        use_effect_with(id, move |edit_id| {
-            let edit_id = edit_id.clone();
-            spawn_local(async move {
-                if let Ok(list) = api::fetch_all_collections().await {
-                    all_collections.set(list);
-                }
-                if let Ok(tpls) = api::fetch_templates().await {
-                    all_templates.set(tpls);
-                }
-                if let Some(ref cid) = edit_id {
-                    match api::fetch_collection(cid).await {
-                        Ok(col) => {
-                            title.set(col.title);
-                            parent_id.set(
-                                col.parent
-                                    .as_deref()
-                                    .map(extract_id_from_iri)
-                                    .unwrap_or("")
-                                    .to_string(),
-                            );
-                            visibility.set(col.visibility);
-                            saved_display_mode
-                                .set(col.items_display_configuration.display_mode.clone());
-                            display_mode.set(col.items_display_configuration.display_mode);
-                            color.set(col.color);
-                            default_template_id.set(
-                                col.items_default_template
-                                    .as_deref()
-                                    .map(extract_id_from_iri)
-                                    .unwrap_or("")
-                                    .to_string(),
-                            );
-                            existing_image.set(col.image);
-                            if let Ok(existing_data) = api::fetch_collection_data(cid).await {
-                                original_datum_ids
-                                    .set(existing_data.iter().map(|d| d.id.clone()).collect());
-                                drafts
-                                    .set(existing_data.iter().map(DraftDatum::from_dto).collect());
-                            }
-                        }
-                        Err(err) => error.set(Some(err)),
-                    }
-                }
-            });
-            || ()
-        });
-    }
-
     let on_submit = {
-        let edit_id = props.id.clone();
+        let saved = saved.clone();
         let title = title.clone();
         let parent_id = parent_id.clone();
         let visibility = visibility.clone();
         let display_mode = display_mode.clone();
-        let saved_display_mode = saved_display_mode.clone();
         let color = color.clone();
         let default_template_id = default_template_id.clone();
         let delete_image = delete_image.clone();
         let selected_file = selected_file.clone();
         let drafts = drafts.clone();
-        let original_datum_ids = original_datum_ids.clone();
         let submitting = submitting.clone();
         let error = error.clone();
-        let navigator = navigator.clone();
 
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
             submitting.set(true);
             error.set(None);
 
-            let edit_id = edit_id.clone();
-            let title_val = (*title).clone();
-            let parent_val = (*parent_id).clone();
-            let vis_val = (*visibility).clone();
-            let items_config = changed_mode_patch(&saved_display_mode, &display_mode);
-            let color_val = (*color).clone();
-            let tpl_val = (*default_template_id).clone();
-            let del_img = *delete_image;
-            let file_opt = (*selected_file).clone();
-            let draft_list = (*drafts).clone();
-            let orig_ids = (*original_datum_ids).clone();
+            let saved = saved.clone();
+            let title = title.clone();
+            let parent_id = parent_id.clone();
+            let visibility = visibility.clone();
+            let display_mode = display_mode.clone();
+            let color = color.clone();
+            let default_template_id = default_template_id.clone();
+            let delete_image = delete_image.clone();
+            let selected_file = selected_file.clone();
+            let drafts = drafts.clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
+            let page_open = page_open.clone();
 
             spawn_local(async move {
-                let result = if let Some(cid) = edit_id {
-                    let req = CollectionUpdateRequest {
-                        title: Some(title_val),
-                        parent: Some(if parent_val.is_empty() {
-                            None
-                        } else {
-                            Some(collection_iri(&parent_val))
-                        }),
-                        items_default_template: Some(if tpl_val.is_empty() {
-                            None
-                        } else {
-                            Some(template_iri(&tpl_val))
-                        }),
-                        color: if color_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(color_val)
-                        },
-                        visibility: Some(vis_val),
-                        delete_image: if del_img { Some(true) } else { None },
-                        children_display_configuration: None,
-                        items_display_configuration: items_config,
+                // Every completed step is recorded, so that a retry continues after it
+                let save = async {
+                    let collection = if let Some(ref old) = *saved {
+                        let req = CollectionUpdateRequest {
+                            title: changed(&old.title, &*title),
+                            parent: changed_link(old.parent.as_deref(), &parent_id, collection_iri),
+                            items_default_template: changed_link(
+                                old.items_default_template.as_deref(),
+                                &default_template_id,
+                                template_iri,
+                            ),
+                            color: changed_color(&old.color, &color),
+                            visibility: changed(&old.visibility, &*visibility),
+                            // A new image replaces the old one, which stays if the upload fails
+                            delete_image: (*delete_image && selected_file.is_none())
+                                .then_some(true),
+                            children_display_configuration: None,
+                            items_display_configuration: changed_mode_patch(
+                                &old.items_display_configuration.display_mode,
+                                &display_mode,
+                            ),
+                        };
+                        api::update_collection(&old.id, &req).await?
+                    } else {
+                        let req = CollectionCreateRequest {
+                            title: (*title).clone(),
+                            parent: link(&parent_id, collection_iri),
+                            items_default_template: link(&default_template_id, template_iri),
+                            color: non_blank(&color),
+                            visibility: Some((*visibility).clone()),
+                            children_display_configuration: None,
+                            items_display_configuration: changed_mode_patch(
+                                DEFAULT_DISPLAY_MODE,
+                                &display_mode,
+                            ),
+                        };
+                        api::create_collection(&req).await?
                     };
-                    api::update_collection(&cid, &req).await
-                } else {
-                    let req = CollectionCreateRequest {
-                        title: title_val,
-                        parent: if parent_val.is_empty() {
-                            None
-                        } else {
-                            Some(collection_iri(&parent_val))
-                        },
-                        items_default_template: if tpl_val.is_empty() {
-                            None
-                        } else {
-                            Some(template_iri(&tpl_val))
-                        },
-                        color: if color_val.trim().is_empty() {
-                            None
-                        } else {
-                            Some(color_val)
-                        },
-                        visibility: Some(vis_val),
-                        children_display_configuration: None,
-                        items_display_configuration: items_config,
-                    };
-                    api::create_collection(&req).await
-                };
-
-                match result {
-                    Ok(saved) => {
-                        if let Some(ref f) = file_opt {
-                            let _ = api::upload_collection_image(&saved.id, f).await;
-                        }
-                        if let Err(err) =
-                            sync_entity_data(&saved.id, false, &orig_ids, &draft_list).await
-                        {
-                            error.set(Some(err));
-                            submitting.set(false);
-                            return;
-                        }
-                        submitting.set(false);
-                        navigator.push(&Route::CollectionDetail { id: saved.id });
+                    let id = collection.id.clone();
+                    saved.set(Some(collection));
+                    if let Some(ref file) = *selected_file {
+                        let uploaded = api::upload_collection_image(&id, file)
+                            .await
+                            .map_err(|err| image_error("collection", &err))?;
+                        saved.set(Some(uploaded));
+                        selected_file.set(None);
                     }
+                    delete_image.set(false);
+                    save_drafts(DataOwner::Collection(&id), &drafts)
+                        .await
+                        .map_err(|err| {
+                            format!("The collection was saved, but not all of its fields: {err}")
+                        })?;
+                    Ok::<_, String>(id)
+                };
+                match save.await {
+                    Ok(id) if page_open.get() => navigator.push(&Route::CollectionDetail { id }),
+                    Ok(_) => {}
                     Err(err) => {
                         error.set(Some(err));
                         submitting.set(false);
@@ -217,51 +204,24 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
         })
     };
 
-    let heading = if is_edit {
+    let heading = if saved.is_some() {
         "Edit Collection"
     } else {
         "Add Collection"
     };
+    let saved_id = saved.as_ref().map(|c| c.id.as_str());
+    let existing_image = saved.as_ref().and_then(|c| c.image.as_ref());
 
     let on_scraped = {
         let title = title.clone();
         let drafts = drafts.clone();
-        Callback::from(move |res: ScrapeResultDto| {
-            if let Some(scraped_name) = res.name.filter(|s| !s.trim().is_empty()) {
-                title.set(scraped_name);
-            }
-            if !res.data.is_empty() {
-                let mut next = (*drafts).clone();
-                for d in res.data {
-                    let val = if d.datum_type == "list" {
-                        d.value
-                            .as_deref()
-                            .and_then(|v| serde_json::from_str::<Vec<String>>(v).ok())
-                            .map(|arr| arr.join(", "))
-                            .unwrap_or_else(|| d.value.unwrap_or_default())
-                    } else {
-                        d.value.unwrap_or_default()
-                    };
-                    if let Some(existing) = next
-                        .iter_mut()
-                        .find(|row| row.label.eq_ignore_ascii_case(&d.label))
-                    {
-                        existing.value = val;
-                    } else {
-                        let mut draft = DraftDatum::new_empty(&d.datum_type);
-                        draft.label = d.label;
-                        draft.value = val;
-                        next.push(draft);
-                    }
-                }
-                drafts.set(next);
-            }
-        })
+        Callback::from(move |res: ScrapeResultDto| apply_scraped(res, &title, &drafts))
     };
 
     html! {
-        <AppLayout title={heading}>
+        <>
             <ScrapePanel scraper_type="collection" {on_scraped} />
+            { view_warnings(&data.warnings) }
             <div class="card">
                 <h2>{ heading }</h2>
                 if let Some(ref err) = *error {
@@ -302,7 +262,12 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                                 }}
                             >
                                 <option value="" selected={parent_id.is_empty()}>{"None (root)"}</option>
-                                { for all_collections.iter().filter(|c| props.id.as_deref() != Some(c.id.as_str())).map(|c| {
+                                { unlisted_option(
+                                    parent_id.as_str(),
+                                    data.collections.iter().map(|c| c.id.as_str()),
+                                    UNLISTED_ENTRY,
+                                ) }
+                                { for data.collections.iter().filter(|c| saved_id != Some(c.id.as_str())).map(|c| {
                                     let cid = c.id.clone();
                                     let selected = *parent_id == cid;
                                     html! {
@@ -403,7 +368,12 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                                 }}
                             >
                                 <option value="" selected={default_template_id.is_empty()}>{"None"}</option>
-                                { for all_templates.iter().map(|t| {
+                                { unlisted_option(
+                                    default_template_id.as_str(),
+                                    data.templates.iter().map(|t| t.id.as_str()),
+                                    UNLISTED_ENTRY,
+                                ) }
+                                { for data.templates.iter().map(|t| {
                                     let tid = t.id.clone();
                                     html! {
                                         <option value={tid.clone()} selected={*default_template_id == tid}>
@@ -415,7 +385,7 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                         </div>
                     </div>
 
-                    if let Some(ref img) = *existing_image {
+                    if let Some(img) = existing_image {
                         <div class="form-group">
                             <img src={format!("/{img}")} alt="Current cover" style="max-width: 120px; border-radius: 6px; display: block; margin-bottom: 0.5rem;" />
                             <label>
@@ -435,13 +405,7 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                         </div>
                     }
 
-                    <DatumEditor
-                        drafts={(*drafts).clone()}
-                        on_change={{
-                            let drafts = drafts.clone();
-                            Callback::from(move |next| drafts.set(next))
-                        }}
-                    />
+                    <DatumEditor drafts={drafts.clone()} />
 
                     <div class="form-actions">
                         <button
@@ -458,6 +422,6 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                     </div>
                 </form>
             </div>
-        </AppLayout>
+        </>
     }
 }

@@ -33,6 +33,14 @@ pub struct Loader<T: 'static> {
 }
 
 impl<T> Loader<T> {
+    /// The data once it is loaded.
+    pub fn ready(&self) -> Option<&Rc<T>> {
+        match &*self.state {
+            LoadState::Ready(data) => Some(data),
+            _ => None,
+        }
+    }
+
     /// Shows `form` only with complete data, and until then the progress or a retry button. A form
     /// with missing data could overwrite the real values.
     pub fn view(&self, form: impl FnOnce(Rc<T>) -> Html) -> Html {
