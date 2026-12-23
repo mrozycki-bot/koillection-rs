@@ -44,6 +44,13 @@ let
   useLocalSocket = cfg.database.useSocket;
 in
 {
+  imports = [
+    (lib.mkRemovedOptionModule [ "services" "koillection-rs" "enableChromium" ] ''
+      koillection-rs never used Chromium, so this option only weakened the memory protection of the service.
+      To scrape a page that needs JavaScript, save it in your browser and use "From File" in the scrape panel.
+    '')
+  ];
+
   options.services.koillection-rs = {
     enable = lib.mkEnableOption "koillection-rs, a Rust + Yew drop-in replacement for Koillection";
 
@@ -127,12 +134,6 @@ in
       type = lib.types.str;
       default = "koillection_server=info,tower_http=info";
       description = "`RUST_LOG` filter string for server logging.";
-    };
-
-    enableChromium = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "Add Chromium to the service PATH to enable JavaScript-rendered HTML scraping.";
     };
 
     environmentFile = lib.mkOption {
@@ -312,7 +313,7 @@ in
       path = [
         pkgs.git
         pkgs.openssh
-      ] ++ lib.optional cfg.enableChromium pkgs.chromium;
+      ];
 
       environment =
         {
@@ -361,7 +362,7 @@ in
         ProtectControlGroups = true;
         RestrictSUIDSGID = true;
         LockPersonality = true;
-        MemoryDenyWriteExecute = !cfg.enableChromium;
+        MemoryDenyWriteExecute = true;
         ReadWritePaths = [
           cfg.dataDir
           cfg.uploadsDir

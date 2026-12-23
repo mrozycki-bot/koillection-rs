@@ -201,6 +201,27 @@
             };
           failedAssertions =
             eval: map (a: a.message) (builtins.filter (a: !a.assertion) eval.config.assertions);
+          # enableChromium was removed: setting it, even to false, must stop the build with an explanation
+          nixosRemovedChromiumCheck =
+            let
+              environmentFile = "/run/secrets/koillection.env";
+              build = eval: builtins.tryEval eval.config.system.build.toplevel.drvPath;
+              without = evalNixos { inherit environmentFile; };
+              isRejected =
+                enableChromium:
+                let
+                  eval = evalNixos { inherit environmentFile enableChromium; };
+                  messages = failedAssertions eval;
+                in
+                builtins.length messages == 1
+                && pkgs.lib.hasInfix "koillection-rs never used Chromium" (builtins.head messages)
+                && !(build eval).success;
+            in
+            assert without.config.systemd.services.koillection-rs.serviceConfig.MemoryDenyWriteExecute == true;
+            assert (build without).success;
+            assert isRejected true;
+            assert isRejected false;
+            pkgs.runCommand "koillection-rs-nixos-removed-chromium" { } "touch $out";
           nixosModuleCheck =
             let
               eval = evalNixos { environmentFile = "/run/secrets/koillection.env"; };
@@ -231,6 +252,7 @@
           koillection-web-tests = pkgSet.koillection-web.tests.unit;
         }
         // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          nixos-removed-chromium = nixosRemovedChromiumCheck;
           nixos-module-eval = nixosModuleCheck;
           nixos-app-secret = nixosAppSecretCheck;
         }
