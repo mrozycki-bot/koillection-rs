@@ -106,6 +106,8 @@ pub enum Route {
     Tools,
     #[at("/tools/printable-list")]
     PrintableList,
+    #[at("/tools/github-pages")]
+    GitHubPagesExport,
     #[at("/imports")]
     Imports,
     #[at("/scrapers")]

@@ -5,6 +5,7 @@ pub mod configuration;
 pub mod datum_validation;
 pub mod error_logger;
 pub mod export;
+pub mod github_pages;
 pub mod import_archive;
 pub mod import_service;
 pub mod item_name_guesser;

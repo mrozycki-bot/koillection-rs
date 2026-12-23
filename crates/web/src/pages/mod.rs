@@ -10,6 +10,7 @@ pub mod collection_detail;
 pub mod collection_form;
 pub mod collections;
 pub mod first_connection;
+pub mod github_pages;
 pub mod history;
 pub mod imports;
 pub mod inventories;

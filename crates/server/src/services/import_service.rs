@@ -602,9 +602,11 @@ pub async fn run_import_worker(
     pool: PgPool,
     uploads_dir: PathBuf,
     mut rx: mpsc::Receiver<ImportJobMessage>,
+    github_pages_tx: mpsc::Sender<crate::services::github_pages::GitHubPagesJobMessage>,
 ) {
     while let Some(job) = rx.recv().await {
         process_import_job(&pool, &uploads_dir, &job).await;
+        crate::services::github_pages::notify_content_changed(&github_pages_tx, &job.draft.owner_id);
         job.draft.remove_temp_files();
     }
 }

@@ -18,6 +18,7 @@ use crate::pages::collection_detail::CollectionDetailPage;
 use crate::pages::collection_form::CollectionFormPage;
 use crate::pages::collections::CollectionsPage;
 use crate::pages::first_connection::FirstConnectionPage;
+use crate::pages::github_pages::GitHubPagesExportPage;
 use crate::pages::history::HistoryPage;
 use crate::pages::imports::{ImportMappingPage, ImportPreviewPage, ImportUploadPage, ImportsPage};
 use crate::pages::inventories::{InventoriesPage, InventoryDetailPage, InventoryFormPage};
@@ -124,6 +125,7 @@ fn switch(route: Route) -> Html {
         Route::Statistics => html! { <StatisticsPage /> },
         Route::Tools => html! { <ToolsPage /> },
         Route::PrintableList => html! { <PrintableListPage /> },
+        Route::GitHubPagesExport => html! { <GitHubPagesExportPage /> },
         Route::Imports => html! { <ImportsPage /> },
         Route::Scrapers => html! { <ScrapersPage /> },
         Route::ScraperAdd => html! { <ScraperFormPage /> },

@@ -46,7 +46,7 @@ FROM debian:trixie-slim AS runtime
 ARG INSTALL_CHROMIUM=false
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates curl && \
+    apt-get install -y --no-install-recommends ca-certificates curl git openssh-client && \
     if [ "$INSTALL_CHROMIUM" = "true" ]; then \
         apt-get install -y --no-install-recommends chromium; \
     fi && \

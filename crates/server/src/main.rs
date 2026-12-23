@@ -14,6 +14,7 @@ use koillection_server::config::AppConfig;
 use koillection_server::db;
 use koillection_server::routes;
 use koillection_server::services::error_logger::{run_error_logger_worker, DatabaseErrorLayer};
+use koillection_server::services::github_pages::run_github_pages_worker;
 use koillection_server::services::import_service::{
     run_draft_cleanup_task, run_import_worker, ImportDraftStore,
 };
@@ -182,26 +183,36 @@ async fn run_serve() -> anyhow::Result<()> {
 
     let import_drafts = Arc::new(ImportDraftStore::new());
     let (import_tx, import_rx) = mpsc::channel(64);
+    let (github_pages_tx, github_pages_rx) = mpsc::channel(256);
     let release_checker = Arc::new(LatestReleaseChecker::new(
         env!("CARGO_PKG_VERSION").to_string(),
     ));
+
+    let shared_config = Arc::new(config.clone());
 
     tokio::spawn(run_import_worker(
         pool.clone(),
         config.uploads_dir.clone(),
         import_rx,
+        github_pages_tx.clone(),
     ));
     tokio::spawn(run_draft_cleanup_task(
         Arc::clone(&import_drafts),
         config.uploads_dir.clone(),
     ));
+    tokio::spawn(run_github_pages_worker(
+        pool.clone(),
+        Arc::clone(&shared_config),
+        github_pages_rx,
+    ));
 
     let state = AppState {
         pool,
         jwt: Arc::new(jwt),
-        config: Arc::new(config.clone()),
+        config: shared_config,
         import_drafts,
         import_tx,
+        github_pages_tx,
         release_checker,
     };
 

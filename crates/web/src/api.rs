@@ -9,7 +9,9 @@ use koillection_shared::{
     CollectionCreateRequest, CollectionDto, CollectionUpdateRequest, DatumCreateRequest, DatumDto,
     DatumLabelOptionDto, DatumUpdateRequest, DeleteUnusedTagsResponse, DisplayConfigurationPatch,
     DisplayConfigurationSpaDto, FieldCreateRequest, FieldDto, FieldUpdateRequest,
-    FirstConnectionRequest, GuessItemNameResponse, ImportDraftDto, ImportExecuteRequest,
+    FirstConnectionRequest, GenerateSshKeyResponse, GitHubPagesActionResponse,
+    GitHubPagesConfigDto, GitHubPagesVisibilityCheckRequest, GitHubPagesVisibilityCheckResponse,
+    GuessItemNameResponse, ImportDraftDto, ImportExecuteRequest,
     ImportJobDto, ImportMappingRequest, ImportPreviewDto, InventoryCheckRequest,
     InventoryCreateRequest, InventoryDto, ItemAutocompleteItem, ItemCreateRequest, ItemDto,
     ItemUpdateRequest, LoanCreateRequest, LoanDto, LogDto, LoginRequest, MeDto, MeUpdateRequest,
@@ -21,7 +23,8 @@ use koillection_shared::{
     SharedWishlistDetailDto, SignatureDto, SortWishesRequest, StatisticsDto, SuggestedFieldDto,
     TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest,
     TagCreateRequest, TagDto, TagUpdateRequest, TemplateCreateRequest, TemplateDto,
-    TemplateUpdateRequest, TransferWishRequest, WishCreateRequest, WishDto, WishUpdateRequest,
+    TemplateUpdateRequest, TransferWishRequest, TriggerGitHubPagesExportRequest,
+    UpdateGitHubPagesConfigRequest, WishCreateRequest, WishDto, WishUpdateRequest,
     WishlistCreateRequest, WishlistDto, WishlistUpdateRequest,
 };
 use serde::de::DeserializeOwned;
@@ -1272,6 +1275,46 @@ pub async fn fetch_admin_error(id: &str) -> Result<AdminErrorDto, String> {
 
 pub async fn admin_refresh_caches() -> Result<AdminRefreshCachesResultDto, String> {
     post_json("/api/admin/refresh-caches", &serde_json::json!({})).await
+}
+
+// ---- GitHub Pages Automated Export ----
+
+pub async fn fetch_github_pages_config() -> Result<GitHubPagesConfigDto, String> {
+    get_json("/api/exports/github-pages/config").await
+}
+
+pub async fn update_github_pages_config(
+    req: &UpdateGitHubPagesConfigRequest,
+) -> Result<GitHubPagesConfigDto, String> {
+    put_json("/api/exports/github-pages/config", req).await
+}
+
+pub async fn generate_github_pages_ssh_key() -> Result<GenerateSshKeyResponse, String> {
+    post_json("/api/exports/github-pages/ssh-key", &serde_json::json!({})).await
+}
+
+pub async fn check_github_pages_visibility(
+    req: &GitHubPagesVisibilityCheckRequest,
+) -> Result<GitHubPagesVisibilityCheckResponse, String> {
+    post_json("/api/exports/github-pages/check-visibility", req).await
+}
+
+pub async fn test_github_pages_connection() -> Result<GitHubPagesActionResponse, String> {
+    post_json(
+        "/api/exports/github-pages/test-connection",
+        &serde_json::json!({}),
+    )
+    .await
+}
+
+pub async fn trigger_github_pages_export(
+    allow_non_public: bool,
+) -> Result<GitHubPagesActionResponse, String> {
+    post_json(
+        "/api/exports/github-pages/trigger",
+        &TriggerGitHubPagesExportRequest { allow_non_public },
+    )
+    .await
 }
 
 async fn extract_error_message(resp: gloo_net::http::Response) -> String {

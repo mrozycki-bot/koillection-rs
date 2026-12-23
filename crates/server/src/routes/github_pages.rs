@@ -1,0 +1,171 @@
+use axum::extract::State;
+use axum::response::IntoResponse;
+use axum::Json;
+use http::StatusCode;
+use koillection_shared::{
+    GenerateSshKeyResponse, GitHubPagesActionResponse, GitHubPagesVisibilityCheckRequest,
+    TriggerGitHubPagesExportRequest, UpdateGitHubPagesConfigRequest,
+};
+
+use crate::api::error::ApiError;
+use crate::auth::extractor::AuthUser;
+use crate::services::github_pages::git_publisher::generate_ssh_deploy_keypair;
+use crate::services::github_pages::{
+    check_visibility_warnings, default_config_dto, get_config_row, save_generated_ssh_keypair,
+    test_user_connection, upsert_config, GitHubPagesJobMessage,
+};
+use crate::state::AppState;
+
+/// `GET /api/exports/github-pages/config`
+pub async fn get_config(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<impl IntoResponse, ApiError> {
+    let owner_id = auth.user.id.trim();
+    let dto = match get_config_row(&state.pool, owner_id).await? {
+        Some(row) => row.to_dto(),
+        None => default_config_dto(),
+    };
+    Ok((StatusCode::OK, Json(dto)))
+}
+
+/// `PUT /api/exports/github-pages/config`
+pub async fn update_config(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<UpdateGitHubPagesConfigRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let owner_id = auth.user.id.trim();
+    let dto = upsert_config(&state.pool, &state.config.app_secret, owner_id, &req).await?;
+    Ok((StatusCode::OK, Json(dto)))
+}
+
+/// `POST /api/exports/github-pages/ssh-key`
+pub async fn generate_ssh_key(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<impl IntoResponse, ApiError> {
+    let owner_id = auth.user.id.trim();
+    let (private_key, public_key) = generate_ssh_deploy_keypair()
+        .await
+        .map_err(ApiError::bad_request)?;
+
+    save_generated_ssh_keypair(
+        &state.pool,
+        &state.config.app_secret,
+        owner_id,
+        &private_key,
+        &public_key,
+    )
+    .await?;
+
+    Ok((
+        StatusCode::OK,
+        Json(GenerateSshKeyResponse {
+            ssh_public_key: public_key,
+        }),
+    ))
+}
+
+/// `POST /api/exports/github-pages/check-visibility`
+pub async fn check_visibility(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<GitHubPagesVisibilityCheckRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let owner_id = auth.user.id.trim();
+    let res = check_visibility_warnings(
+        &state.pool,
+        owner_id,
+        &req.selected_collection_ids,
+        &req.selected_wishlist_ids,
+        &req.selected_album_ids,
+        req.respect_public_visibility_only,
+    )
+    .await?;
+    Ok((StatusCode::OK, Json(res)))
+}
+
+/// `POST /api/exports/github-pages/test-connection`
+pub async fn test_connection(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<impl IntoResponse, ApiError> {
+    let owner_id = auth.user.id.trim();
+    match test_user_connection(&state.pool, &state.config.app_secret, owner_id).await {
+        Ok(message) => Ok((
+            StatusCode::OK,
+            Json(GitHubPagesActionResponse {
+                ok: true,
+                message,
+                requires_confirmation: false,
+                warnings: vec![],
+            }),
+        )),
+        Err(err) => Ok((
+            StatusCode::OK,
+            Json(GitHubPagesActionResponse {
+                ok: false,
+                message: err.detail,
+                requires_confirmation: false,
+                warnings: vec![],
+            }),
+        )),
+    }
+}
+
+/// `POST /api/exports/github-pages/trigger`
+pub async fn trigger_export(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<TriggerGitHubPagesExportRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let owner_id = auth.user.id.trim().to_string();
+    let row = get_config_row(&state.pool, &owner_id)
+        .await?
+        .ok_or_else(|| ApiError::bad_request("Save your GitHub Pages configuration first"))?;
+
+    if row.repo_url.trim().is_empty() {
+        return Err(ApiError::bad_request("Repository URL is not configured"));
+    }
+
+    let vis = check_visibility_warnings(
+        &state.pool,
+        &owner_id,
+        &row.collection_ids(),
+        &row.wishlist_ids(),
+        &row.album_ids(),
+        row.respect_public_visibility_only,
+    )
+    .await?;
+
+    if vis.has_warnings && !req.allow_non_public {
+        let total = vis.non_public_root_count + vis.non_public_nested_count;
+        return Ok((
+            StatusCode::OK,
+            Json(GitHubPagesActionResponse {
+                ok: false,
+                message: format!(
+                    "Your selection includes {total} non-public element(s) that would be published to GitHub Pages. Confirm to export anyway, or enable 'Respect public visibility only'."
+                ),
+                requires_confirmation: true,
+                warnings: vis.warnings,
+            }),
+        ));
+    }
+
+    state
+        .github_pages_tx
+        .try_send(GitHubPagesJobMessage::ManualExport { owner_id })
+        .map_err(|_| ApiError::internal("Export queue is full; please try again shortly"))?;
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(GitHubPagesActionResponse {
+            ok: true,
+            message: "GitHub Pages export queued. Status will update shortly.".to_string(),
+            requires_confirmation: false,
+            warnings: vec![],
+        }),
+    ))
+}

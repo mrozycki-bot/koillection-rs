@@ -26,6 +26,7 @@ pkcs8 = { version = "0.10", features = ["encryption", "pem", "pkcs5", "3des", "d
 rand = "0.8"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "deflate"] }
+ring = "0.17"
 rsa = { version = "0.9", features = ["pem"] }
 scraper = "0.22"
 serde.workspace = true

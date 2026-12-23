@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 
 use crate::auth::jwt::JwtManager;
 use crate::config::AppConfig;
+use crate::services::github_pages::GitHubPagesJobMessage;
 use crate::services::import_service::{ImportDraftStore, ImportJobMessage};
 use crate::services::latest_release::LatestReleaseChecker;
 
@@ -15,5 +16,6 @@ pub struct AppState {
     pub config: Arc<AppConfig>,
     pub import_drafts: Arc<ImportDraftStore>,
     pub import_tx: mpsc::Sender<ImportJobMessage>,
+    pub github_pages_tx: mpsc::Sender<GitHubPagesJobMessage>,
     pub release_checker: Arc<LatestReleaseChecker>,
 }

@@ -8,6 +8,7 @@ pub mod data;
 pub mod display_configurations;
 pub mod docs;
 pub mod exports;
+pub mod github_pages;
 pub mod imports;
 pub mod inventories;
 pub mod items;
@@ -41,7 +42,8 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
 use crate::api::error::ApiError;
-use crate::auth::extractor::AuthUser;
+use crate::auth::extractor::{AuthUser, AuthUserIdSlot};
+use crate::services::github_pages::notify_content_changed;
 use crate::state::AppState;
 
 pub fn build_router(state: AppState) -> Router {
@@ -422,6 +424,27 @@ pub fn build_router(state: AppState) -> Router {
             "/tools/export/printable-list",
             get(exports::export_printable_list_html),
         )
+        // Tools: GitHub Pages Automated Export endpoints
+        .route(
+            "/api/exports/github-pages/config",
+            get(github_pages::get_config).put(github_pages::update_config),
+        )
+        .route(
+            "/api/exports/github-pages/ssh-key",
+            post(github_pages::generate_ssh_key),
+        )
+        .route(
+            "/api/exports/github-pages/check-visibility",
+            post(github_pages::check_visibility),
+        )
+        .route(
+            "/api/exports/github-pages/test-connection",
+            post(github_pages::test_connection),
+        )
+        .route(
+            "/api/exports/github-pages/trigger",
+            post(github_pages::trigger_export),
+        )
         // Tools: Async Bulk Imports endpoints
         .route(
             "/api/collections/{id}/imports/upload",
@@ -586,6 +609,10 @@ pub fn build_router(state: AppState) -> Router {
         .merge(uploads_service)
         .merge(spa_router)
         .layer(DefaultBodyLimit::max(upload_limit))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            github_pages_change_middleware,
+        ))
         .layer(middleware::from_fn(security_headers_middleware))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
@@ -612,6 +639,48 @@ async fn uploads_csp_middleware(req: Request, next: Next) -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
+    resp
+}
+
+async fn github_pages_change_middleware(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let is_mutation = matches!(
+        *req.method(),
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    );
+    let path = req.uri().path();
+    let affects_exported_content = is_mutation
+        && (path.starts_with("/api/collections")
+            || path.starts_with("/api/items")
+            || path.starts_with("/api/data")
+            || path.starts_with("/api/tags")
+            || path.starts_with("/api/tag_categories")
+            || path.starts_with("/api/wishlists")
+            || path.starts_with("/api/wishes")
+            || path.starts_with("/api/albums")
+            || path.starts_with("/api/photos"));
+
+    let slot = if affects_exported_content {
+        let s = AuthUserIdSlot::default();
+        req.extensions_mut().insert(s.clone());
+        Some(s)
+    } else {
+        None
+    };
+
+    let resp = next.run(req).await;
+
+    if let Some(slot) = slot {
+        if resp.status().is_success() {
+            if let Some(owner_id) = slot.0.get() {
+                notify_content_changed(&state.github_pages_tx, owner_id);
+            }
+        }
+    }
+
     resp
 }
 

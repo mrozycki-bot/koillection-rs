@@ -82,6 +82,9 @@ pub fn tools_page() -> Html {
                         >
                             {"Open Printable HTML"}
                         </a>
+                        <Link<Route> to={Route::GitHubPagesExport} classes="btn btn-primary">
+                            <span data-testid="export-github-pages-btn">{"Export to GitHub Pages"}</span>
+                        </Link<Route>>
                     </div>
                 </div>
 

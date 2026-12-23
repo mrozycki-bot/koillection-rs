@@ -1,3 +1,5 @@
+use std::sync::{Arc, OnceLock};
+
 use axum::extract::FromRequestParts;
 use chrono::Utc;
 use http::header::{AUTHORIZATION, COOKIE};
@@ -8,6 +10,11 @@ use crate::api::error::ApiError;
 use crate::auth::jwt::JwtClaims;
 use crate::models::user::UserRow;
 use crate::state::AppState;
+
+/// Optional request extension populated by `AuthUser` so outer middleware can observe
+/// which user performed a successful mutation (e.g. for automated GitHub Pages export).
+#[derive(Clone, Default)]
+pub struct AuthUserIdSlot(pub Arc<OnceLock<String>>);
 
 const USER_SELECT_COLS: &str = "id, username, email, password, avatar, enabled, roles, currency, \
     locale, timezone, date_format, first_day_of_week, disk_space_allowed, visibility, \
@@ -92,6 +99,10 @@ impl FromRequestParts<AppState> for AuthUser {
             {
                 tracing::warn!(error = %err, user_id = %user.id, "Failed to update last_date_of_activity");
             }
+        }
+
+        if let Some(slot) = parts.extensions.get::<AuthUserIdSlot>() {
+            let _ = slot.0.set(user.id.trim().to_string());
         }
 
         Ok(Self { user })
