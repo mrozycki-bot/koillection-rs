@@ -566,7 +566,7 @@ async fn load_shared_item_detail(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     let related_rows: Vec<ItemRow> = sqlx::query_as(&format!(
-        "SELECT DISTINCT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i \
+        "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i \
          WHERE i.owner_id = $2 AND i.final_visibility = ANY($3) AND i.id IN ( \
              SELECT related_item_id FROM koi_item_related_item WHERE item_id = $1 \
              UNION \

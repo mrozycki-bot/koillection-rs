@@ -70,7 +70,7 @@ pub fn build_advanced_search_query(
         block_exprs.push((block_cond, combined_filters));
     }
 
-    let mut sql = format!("SELECT DISTINCT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i");
+    let mut sql = format!("SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i");
     for join in joins {
         sql.push(' ');
         sql.push_str(&join);
@@ -94,7 +94,7 @@ pub fn build_advanced_search_query(
         sql.push(')');
     }
 
-    sql.push_str(" ORDER BY LOWER(i.name) ASC, i.id ASC");
+    sql.push_str(" GROUP BY i.id ORDER BY LOWER(i.name) ASC, i.id ASC");
 
     Ok(BuiltSearchQuery { sql, params })
 }
