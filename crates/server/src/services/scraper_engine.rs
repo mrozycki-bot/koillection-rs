@@ -753,7 +753,11 @@ pub fn match_country_code(raw: &str) -> Option<String> {
         }
     }
 
-    let lower = trimmed.to_lowercase();
+    // The PHP version knows names such as "St. Pierre & Miquelon"
+    let lower = trimmed
+        .to_lowercase()
+        .replace(" & ", " and ")
+        .replace("st. ", "saint ");
     if let Some((a2, _, _)) = COUNTRIES
         .iter()
         .find(|(_, _, name)| name.to_lowercase() == lower)
@@ -982,6 +986,50 @@ const COUNTRIES: &[(&str, &str, &str)] = &[
     ("YE", "YEM", "Yemen"),
     ("ZM", "ZMB", "Zambia"),
     ("ZW", "ZWE", "Zimbabwe"),
+    ("BL", "BLM", "Saint Barthélemy"),
+    ("BQ", "BES", "Caribbean Netherlands"),
+    ("BV", "BVT", "Bouvet Island"),
+    ("CC", "CCK", "Cocos (Keeling) Islands"),
+    ("CK", "COK", "Cook Islands"),
+    ("CW", "CUW", "Curaçao"),
+    ("CX", "CXR", "Christmas Island"),
+    ("EH", "ESH", "Western Sahara"),
+    ("FK", "FLK", "Falkland Islands"),
+    ("FO", "FRO", "Faroe Islands"),
+    ("GF", "GUF", "French Guiana"),
+    ("GG", "GGY", "Guernsey"),
+    ("GI", "GIB", "Gibraltar"),
+    ("GL", "GRL", "Greenland"),
+    ("GP", "GLP", "Guadeloupe"),
+    ("GS", "SGS", "South Georgia and the South Sandwich Islands"),
+    ("GU", "GUM", "Guam"),
+    ("HM", "HMD", "Heard Island and McDonald Islands"),
+    ("IM", "IMN", "Isle of Man"),
+    ("IO", "IOT", "British Indian Ocean Territory"),
+    ("JE", "JEY", "Jersey"),
+    ("KY", "CYM", "Cayman Islands"),
+    ("MF", "MAF", "Saint Martin"),
+    ("MP", "MNP", "Northern Mariana Islands"),
+    ("MQ", "MTQ", "Martinique"),
+    ("MS", "MSR", "Montserrat"),
+    ("NC", "NCL", "New Caledonia"),
+    ("NF", "NFK", "Norfolk Island"),
+    ("NU", "NIU", "Niue"),
+    ("PF", "PYF", "French Polynesia"),
+    ("PM", "SPM", "Saint Pierre and Miquelon"),
+    ("PN", "PCN", "Pitcairn Islands"),
+    ("RE", "REU", "Réunion"),
+    ("SH", "SHN", "Saint Helena"),
+    ("SJ", "SJM", "Svalbard and Jan Mayen"),
+    ("SX", "SXM", "Sint Maarten"),
+    ("TC", "TCA", "Turks and Caicos Islands"),
+    ("TF", "ATF", "French Southern Territories"),
+    ("TK", "TKL", "Tokelau"),
+    ("UM", "UMI", "U.S. Outlying Islands"),
+    ("VG", "VGB", "British Virgin Islands"),
+    ("VI", "VIR", "U.S. Virgin Islands"),
+    ("WF", "WLF", "Wallis and Futuna"),
+    ("YT", "MYT", "Mayotte"),
 ];
 
 #[cfg(test)]
@@ -1416,6 +1464,27 @@ mod tests {
         assert_eq!(match_country_code("Germany").as_deref(), Some("DE"));
         assert_eq!(match_country_code("united kingdom").as_deref(), Some("GB"));
         assert_eq!(match_country_code("Unknownland"), None);
+    }
+
+    #[test]
+    fn all_country_codes_are_known() {
+        let alpha_2: HashSet<_> = COUNTRIES.iter().map(|(code, _, _)| code).collect();
+        let alpha_3: HashSet<_> = COUNTRIES.iter().map(|(_, code, _)| code).collect();
+        assert_eq!(
+            (COUNTRIES.len(), alpha_2.len(), alpha_3.len()),
+            (249, 249, 249)
+        );
+
+        for (text, code) in [
+            ("gl", "GL"),
+            ("FRO", "FO"),
+            ("Réunion", "RE"),
+            ("St. Pierre & Miquelon", "PM"),
+            ("Saint Pierre and Miquelon", "PM"),
+            ("Trinidad & Tobago", "TT"),
+        ] {
+            assert_eq!(match_country_code(text).as_deref(), Some(code), "{text}");
+        }
     }
 
     #[test]
