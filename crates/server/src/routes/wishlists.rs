@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{Multipart, Path, Query, RawQuery, State};
 use axum::response::Response;
 use axum::Json;
 use chrono::Utc;
@@ -70,12 +70,12 @@ fn wishlist_order_clause(sort: Option<&str>, direction: Option<&str>) -> String 
         Some(ReservedLabel::NUMBER_OF_ITEMS) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'wishes')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'wishes')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'wishes')::bigint, 0)) {dir}, name ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'wishes')::bigint, 0)) {dir}, name ASC, id ASC"
         ),
         Some(ReservedLabel::NUMBER_OF_CHILDREN) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'children')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'children')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, name ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, name ASC, id ASC"
         ),
         Some("createdAt" | "created_at") => format!("created_at {dir}, id {dir}"),
         Some("name") => format!("LOWER(name) {dir}, id {dir}"),
@@ -116,6 +116,7 @@ pub async fn list_wishlists(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(query): Query<WishlistListQuery>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -172,6 +173,7 @@ pub async fn list_wishlists(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |w| wishlist_iri(&w.id),
     ))
@@ -637,6 +639,7 @@ pub async fn list_wishlist_children(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<WishlistListQuery>,
 ) -> Result<Response, ApiError> {
@@ -655,7 +658,12 @@ pub async fn list_wishlist_children(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     if !owned {
-        return Ok(empty_collection_response(format, "Wishlist", &path_str));
+        return Ok(empty_collection_response(
+            format,
+            "Wishlist",
+            &path_str,
+            raw_query.as_deref(),
+        ));
     }
 
     let total: i64 = sqlx::query_scalar(
@@ -693,6 +701,7 @@ pub async fn list_wishlist_children(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |w| wishlist_iri(&w.id),
     ))
@@ -752,6 +761,7 @@ pub async fn list_wishlist_wishes(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(pagination): Query<PaginationParams>,
 ) -> Result<Response, ApiError> {
@@ -769,7 +779,12 @@ pub async fn list_wishlist_wishes(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     if !owned {
-        return Ok(empty_collection_response(format, "Wish", &path_str));
+        return Ok(empty_collection_response(
+            format,
+            "Wish",
+            &path_str,
+            raw_query.as_deref(),
+        ));
     }
 
     let total: i64 = sqlx::query_scalar(
@@ -807,6 +822,7 @@ pub async fn list_wishlist_wishes(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |w| wish_iri(&w.id),
     ))

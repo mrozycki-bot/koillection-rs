@@ -1,4 +1,4 @@
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::response::Response;
 use chrono::Utc;
 use http::StatusCode;
@@ -62,6 +62,7 @@ pub async fn list_tag_categories(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(query): Query<TagCategoryListQuery>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -96,6 +97,7 @@ pub async fn list_tag_categories(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |c| tag_category_iri(&c.id),
     ))
@@ -364,6 +366,7 @@ pub async fn list_tag_category_tags(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<TagCategoryTagsQuery>,
 ) -> Result<Response, ApiError> {
@@ -425,6 +428,7 @@ pub async fn list_tag_category_tags(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |t| tag_iri(&t.id),
     ))

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{Multipart, Path, Query, RawQuery, State};
 use axum::response::Response;
 use axum::Json;
 use chrono::Utc;
@@ -154,12 +154,12 @@ fn collection_order_clause(sort: Option<&str>, direction: Option<&str>) -> Strin
         Some(ReservedLabel::NUMBER_OF_ITEMS) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'items')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'items')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'items')::bigint, 0)) {dir}, title ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'items')::bigint, 0)) {dir}, title ASC, id ASC"
         ),
         Some(ReservedLabel::NUMBER_OF_CHILDREN) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'children')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'children')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, title ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, title ASC, id ASC"
         ),
         Some("createdAt" | "created_at") => format!("created_at {dir}, id {dir}"),
         Some("title") => format!("LOWER(title) {dir}, id {dir}"),
@@ -172,6 +172,7 @@ pub async fn list_collections(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(query): Query<CollectionListQuery>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -241,6 +242,7 @@ pub async fn list_collections(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |c| collection_iri(&c.id),
     ))
@@ -932,6 +934,7 @@ pub async fn list_collection_children(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<CollectionListQuery>,
 ) -> Result<Response, ApiError> {
@@ -949,7 +952,12 @@ pub async fn list_collection_children(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     if !owned {
-        return Ok(empty_collection_response(format, "Collection", &iri));
+        return Ok(empty_collection_response(
+            format,
+            "Collection",
+            &iri,
+            raw_query.as_deref(),
+        ));
     }
 
     let pagination = query.pagination();
@@ -1009,6 +1017,7 @@ pub async fn list_collection_children(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |c| collection_iri(&c.id),
     ))
@@ -1074,6 +1083,7 @@ pub async fn list_collection_items(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<CollectionItemsQuery>,
 ) -> Result<Response, ApiError> {
@@ -1091,7 +1101,12 @@ pub async fn list_collection_items(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     if !owned {
-        return Ok(empty_collection_response(format, "Item", &iri));
+        return Ok(empty_collection_response(
+            format,
+            "Item",
+            &iri,
+            raw_query.as_deref(),
+        ));
     }
 
     let pagination = query.pagination();
@@ -1155,6 +1170,7 @@ pub async fn list_collection_items(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |i| item_iri(&i.id),
     ))
@@ -1256,7 +1272,7 @@ pub async fn guess_item_name(
     }
 
     let names: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM koi_item WHERE collection_id = $1 AND owner_id = $2 ORDER BY created_at ASC",
+        "SELECT name FROM koi_item WHERE collection_id = $1 AND owner_id = $2 ORDER BY created_at ASC, id ASC",
     )
     .bind(&trimmed_id)
     .bind(&owner_id)

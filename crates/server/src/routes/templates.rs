@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::response::Response;
 use chrono::Utc;
 use http::StatusCode;
@@ -49,6 +49,7 @@ pub async fn list_templates(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(query): Query<ListQuery>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -83,6 +84,7 @@ pub async fn list_templates(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |t| template_iri(&t.id),
     ))
@@ -423,6 +425,7 @@ pub async fn list_fields(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(query): Query<ListQuery>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -457,6 +460,7 @@ pub async fn list_fields(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |f| field_iri(&f.id),
     ))
@@ -744,6 +748,7 @@ pub async fn list_template_fields(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<ListQuery>,
 ) -> Result<Response, ApiError> {
@@ -761,7 +766,12 @@ pub async fn list_template_fields(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     if !owned {
-        return Ok(empty_collection_response(format, "Field", &iri));
+        return Ok(empty_collection_response(
+            format,
+            "Field",
+            &iri,
+            raw_query.as_deref(),
+        ));
     }
 
     let pagination = query.pagination();
@@ -798,6 +808,7 @@ pub async fn list_template_fields(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |f| field_iri(&f.id),
     ))

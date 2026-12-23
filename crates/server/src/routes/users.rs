@@ -1,4 +1,4 @@
-use axum::extract::{Path, Query};
+use axum::extract::{Path, Query, RawQuery};
 use axum::response::Response;
 use http::StatusCode;
 use koillection_shared::user_iri;
@@ -14,6 +14,7 @@ use crate::auth::extractor::AuthUser;
 pub async fn list_users(
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(pagination): Query<PaginationParams>,
 ) -> Response {
     let dto = auth.user.to_dto();
@@ -26,6 +27,7 @@ pub async fn list_users(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: 1,
+            query: raw_query.as_deref(),
         },
         |u| user_iri(&u.id),
     )

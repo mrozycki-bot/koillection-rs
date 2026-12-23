@@ -8,6 +8,7 @@ use koillection_shared::{HydraCollection, HydraView};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use url::form_urlencoded;
 
 use crate::api::error::ApiError;
 
@@ -80,25 +81,77 @@ impl PaginationParams {
     }
 }
 
-/// Builds a `HydraView` pagination block when a collection spans multiple pages or pagination is active.
-pub fn build_hydra_view(
-    base_path: &str,
-    page: u64,
-    items_per_page: u64,
-    total_items: u64,
-) -> Option<HydraView> {
-    let last_page = if total_items == 0 {
-        1
-    } else {
-        total_items.div_ceil(items_per_page)
-    };
+/// Percent-encodes everything except the unreserved characters of RFC 3986, like PHP's `rawurlencode`.
+fn encode_query_component(raw: &str) -> String {
+    raw.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
 
-    if last_page <= 1 && page == 1 {
+/// The parameters of a request without `page`, in the order that PHP gives them in its links. As in
+/// PHP, the last value of a repeated parameter wins, except for lists (`name[]`).
+fn parameters_without_page(query: &str) -> Vec<(String, String)> {
+    let mut parameters: Vec<(String, String)> = Vec::new();
+    for (name, value) in form_urlencoded::parse(query.as_bytes()) {
+        if name.is_empty() || name == "page" {
+            continue;
+        }
+        let known = parameters
+            .iter_mut()
+            .find(|(known, _)| *known == name && !name.ends_with("[]"));
+        match known {
+            Some((_, known_value)) => *known_value = value.into_owned(),
+            None => parameters.push((name.into_owned(), value.into_owned())),
+        }
+    }
+    parameters.sort_by(|(a, _), (b, _)| a.cmp(b));
+    parameters
+}
+
+/// Builds the `view` of a paged collection like API Platform. The links keep all other parameters
+/// of the request, so that following them does not lose the filters, sorting or page size. A
+/// collection of one page has a `view` without links if it has parameters, and none otherwise.
+pub fn build_hydra_view(base_path: &str, meta: PageMeta<'_>) -> Option<HydraView> {
+    let PageMeta {
+        page,
+        items_per_page,
+        total_items,
+        query,
+    } = meta;
+    let last_page = total_items.div_ceil(items_per_page).max(1);
+
+    let parameters = parameters_without_page(query.unwrap_or_default());
+    let has_filters = parameters.iter().any(|(name, _)| name != "pagination");
+    if last_page == 1 && !has_filters {
         return None;
     }
 
-    let separator = if base_path.contains('?') { '&' } else { '?' };
-    let page_url = |p: u64| format!("{base_path}{separator}page={p}");
+    let pairs: Vec<String> = parameters
+        .iter()
+        .map(|(name, value)| {
+            let name = encode_query_component(name);
+            format!("{name}={}", encode_query_component(value))
+        })
+        .collect();
+    let kept = pairs.join("&");
+    if last_page == 1 {
+        return Some(HydraView {
+            id: format!("{base_path}?{kept}"),
+            kind: "PartialCollectionView".to_string(),
+            first: None,
+            last: None,
+            previous: None,
+            next: None,
+        });
+    }
+
+    let separator = if kept.is_empty() { "" } else { "&" };
+    let page_url = |p: u64| format!("{base_path}?{kept}{separator}page={p}");
 
     Some(HydraView {
         id: page_url(page),
@@ -153,10 +206,12 @@ pub fn item_response<T: Serialize>(
 
 /// Pagination metadata for Hydra collection responses.
 #[derive(Debug, Clone, Copy)]
-pub struct PageMeta {
+pub struct PageMeta<'a> {
     pub page: u64,
     pub items_per_page: u64,
     pub total_items: u64,
+    /// Query string of the request.
+    pub query: Option<&'a str>,
 }
 
 /// Renders a collection of resources with `Accept` content negotiation (`application/ld+json` Hydra vs `application/json` bare array).
@@ -165,7 +220,7 @@ pub fn collection_response<T, F>(
     resource_type: &str,
     collection_iri: &str,
     items: Vec<T>,
-    meta: PageMeta,
+    meta: PageMeta<'_>,
     item_iri_fn: F,
 ) -> Response
 where
@@ -184,12 +239,7 @@ where
                     enrich_json_ld_item(item, &iri, resource_type, None)
                 })
                 .collect();
-            let view = build_hydra_view(
-                collection_iri,
-                meta.page,
-                meta.items_per_page,
-                meta.total_items,
-            );
+            let view = build_hydra_view(collection_iri, meta);
             let hydra = HydraCollection::new(
                 format!("/api/contexts/{resource_type}"),
                 collection_iri,
@@ -208,6 +258,7 @@ pub fn empty_collection_response(
     format: ResponseFormat,
     resource_type: &str,
     collection_iri: &str,
+    query: Option<&str>,
 ) -> Response {
     collection_response::<Value, _>(
         format,
@@ -218,6 +269,7 @@ pub fn empty_collection_response(
             page: 1,
             items_per_page: DEFAULT_ITEMS_PER_PAGE,
             total_items: 0,
+            query,
         },
         |_| String::new(),
     )
@@ -313,6 +365,52 @@ mod tests {
         );
     }
 
+    fn view(query: &str, page: u64, total_items: u64) -> Option<HydraView> {
+        let meta = PageMeta {
+            page,
+            items_per_page: 50,
+            total_items,
+            query: Some(query),
+        };
+        build_hydra_view("/api/tags", meta)
+    }
+
+    #[test]
+    fn paging_links_keep_all_other_parameters() {
+        let view = view("sort=a%26b&page=2&label=sci+fi&itemsPerPage=50", 2, 101).unwrap();
+        let link = |page| {
+            Some(format!(
+                "/api/tags?itemsPerPage=50&label=sci%20fi&sort=a%26b&page={page}"
+            ))
+        };
+        assert_eq!(Some(view.id), link(2));
+        assert_eq!(view.first, link(1));
+        assert_eq!(view.previous, link(1));
+        assert_eq!(view.next, link(3));
+        assert_eq!(view.last, link(3));
+    }
+
+    #[test]
+    fn repeated_parameters_are_kept_like_in_php() {
+        let next = |query| view(query, 1, 51).unwrap().next.unwrap();
+        assert_eq!(next("b=2&a=1&a=3"), "/api/tags?a=3&b=2&page=2");
+        assert_eq!(next("a[]=1&a[]=2"), "/api/tags?a%5B%5D=1&a%5B%5D=2&page=2");
+        assert_eq!(next("a&=x&&é=ü"), "/api/tags?a=&%C3%A9=%C3%BC&page=2");
+    }
+
+    #[test]
+    fn a_single_page_has_no_links() {
+        for total in [0, 1, 50] {
+            for query in ["", "page=1", "page=3", "pagination=true"] {
+                assert_eq!(view(query, 1, total), None, "{query}");
+            }
+        }
+        let filtered = view("label=a&page=3", 3, 50).unwrap();
+        assert_eq!(filtered.id, "/api/tags?label=a");
+        assert_eq!((filtered.first, filtered.previous), (None, None));
+        assert!(view("", 1, 51).is_some());
+    }
+
     #[tokio::test]
     async fn serializes_hydra_and_plain_json_with_nulls_preserved() {
         let item = SampleItem {
@@ -333,6 +431,7 @@ mod tests {
                 page: 1,
                 items_per_page: 30,
                 total_items: 45,
+                query: None,
             },
             |s| format!("/api/samples/{}", s.id),
         );
@@ -377,8 +476,12 @@ mod tests {
 
     #[tokio::test]
     async fn empty_collection_helper_returns_200_zero_items() {
-        let resp =
-            empty_collection_response(ResponseFormat::JsonLd, "Item", "/api/collections/x/items");
+        let resp = empty_collection_response(
+            ResponseFormat::JsonLd,
+            "Item",
+            "/api/collections/x/items",
+            None,
+        );
         assert_eq!(resp.status(), StatusCode::OK);
         let bytes = to_bytes(resp.into_body(), usize::MAX)
             .await

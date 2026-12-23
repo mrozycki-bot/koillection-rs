@@ -30,7 +30,7 @@ pub async fn get_metrics(State(state): State<AppState>) -> Result<impl IntoRespo
     }
 
     let users: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT id, username, disk_space_allowed FROM koi_user ORDER BY username ASC",
+        "SELECT id, username, disk_space_allowed FROM koi_user ORDER BY username ASC, id ASC",
     )
     .fetch_all(&state.pool)
     .await

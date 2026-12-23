@@ -26,7 +26,7 @@ pub async fn export_csv(
          FROM koi_item i \
          INNER JOIN koi_collection c ON c.id = i.collection_id \
          WHERE i.owner_id = $1 AND c.owner_id = $1 \
-         ORDER BY c.title ASC, i.name ASC",
+         ORDER BY c.title ASC, i.name ASC, i.id ASC",
     )
     .bind(&owner_id)
     .fetch_all(&state.pool)
@@ -115,7 +115,7 @@ async fn fetch_printable_list(
         "SELECT id, title, parent_id \
          FROM koi_collection \
          WHERE owner_id = $1 \
-         ORDER BY title ASC",
+         ORDER BY title ASC, id ASC",
     )
     .bind(owner_id)
     .fetch_all(&state.pool)
@@ -126,7 +126,7 @@ async fn fetch_printable_list(
         "SELECT id, collection_id, name, quantity, final_visibility \
          FROM koi_item \
          WHERE owner_id = $1 AND collection_id IS NOT NULL \
-         ORDER BY name ASC",
+         ORDER BY name ASC, id ASC",
     )
     .bind(owner_id)
     .fetch_all(&state.pool)
@@ -139,7 +139,7 @@ async fn fetch_printable_list(
              FROM koi_item_tag it \
              INNER JOIN koi_tag t ON t.id = it.tag_id \
              WHERE t.owner_id = $1 \
-             ORDER BY t.label ASC",
+             ORDER BY t.label ASC, t.id ASC",
         )
         .bind(owner_id)
         .fetch_all(&state.pool)

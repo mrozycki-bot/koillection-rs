@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::str::FromStr;
 
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{Multipart, Path, Query, RawQuery, State};
 use axum::response::Response;
 use axum::Json;
 use chrono::Utc;
@@ -57,7 +57,7 @@ pub fn push_item_order_clause(
 
     match sort.map(str::trim).filter(|s| !s.is_empty()) {
         Some(ReservedLabel::QUANTITY) => {
-            qb.push(format!(" ORDER BY i.quantity {dir}, i.name ASC"));
+            qb.push(format!(" ORDER BY i.quantity {dir}, i.name ASC, i.id ASC"));
         }
         Some("createdAt" | "created_at") => {
             qb.push(format!(" ORDER BY i.created_at {dir}, i.id {dir}"));
@@ -77,7 +77,7 @@ pub fn push_item_order_clause(
             );
             qb.push_bind(custom_label.to_string());
             qb.push(format!(
-                " LIMIT 1) {dir} NULLS LAST, LOWER(i.name) ASC, i.id ASC"
+                " ORDER BY d.position ASC NULLS LAST, d.id ASC LIMIT 1) {dir} NULLS LAST, LOWER(i.name) ASC, i.id ASC"
             ));
         }
     }
@@ -108,6 +108,7 @@ pub async fn list_items(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(query): Query<ItemListQuery>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -178,6 +179,7 @@ pub async fn list_items(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |i| item_iri(&i.id),
     ))
@@ -977,6 +979,7 @@ pub async fn list_item_tags(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<ItemTagsQuery>,
 ) -> Result<Response, ApiError> {
@@ -1043,6 +1046,7 @@ pub async fn list_item_tags(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |t| tag_iri(&t.id),
     ))
@@ -1072,6 +1076,7 @@ pub async fn list_item_related_items(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<RelatedItemsQuery>,
 ) -> Result<Response, ApiError> {
@@ -1138,6 +1143,7 @@ pub async fn list_item_related_items(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |i| item_iri(&i.id),
     ))
@@ -1149,6 +1155,7 @@ pub async fn list_item_all_related_items(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<RelatedItemsQuery>,
 ) -> Result<Response, ApiError> {
@@ -1200,6 +1207,7 @@ pub async fn list_item_all_related_items(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |i| item_iri(&i.id),
     ))

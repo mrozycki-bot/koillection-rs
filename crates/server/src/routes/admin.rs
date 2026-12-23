@@ -155,7 +155,7 @@ pub async fn list_users(
     State(state): State<AppState>,
     _admin: AdminUser,
 ) -> Result<impl IntoResponse, ApiError> {
-    let query = format!("SELECT {USER_SELECT_COLUMNS} FROM koi_user ORDER BY username ASC");
+    let query = format!("SELECT {USER_SELECT_COLUMNS} FROM koi_user ORDER BY username ASC, id ASC");
     let rows = sqlx::query_as::<_, UserRow>(&query)
         .fetch_all(&state.pool)
         .await
@@ -883,7 +883,7 @@ pub async fn list_errors(
 ) -> Result<impl IntoResponse, ApiError> {
     let rows = sqlx::query_as::<_, ErrorRow>(
         "SELECT id, message, level, level_name, trace, count, last_occurrence_at, created_at \
-         FROM koi_error ORDER BY last_occurrence_at DESC LIMIT 200",
+         FROM koi_error ORDER BY last_occurrence_at DESC, id DESC",
     )
     .fetch_all(&state.pool)
     .await

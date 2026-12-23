@@ -1,4 +1,4 @@
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::response::Response;
 use axum::Json;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
@@ -68,6 +68,7 @@ pub async fn list_loans(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(query): Query<LoanListQuery>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -153,6 +154,7 @@ pub async fn list_loans(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |l| loan_iri(&l.id),
     ))
@@ -466,6 +468,7 @@ pub async fn list_item_loans(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(pagination): Query<PaginationParams>,
 ) -> Result<Response, ApiError> {
@@ -482,7 +485,12 @@ pub async fn list_item_loans(
             .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     if item_owned.is_none() {
-        return Ok(empty_collection_response(format, "Loan", &collection_path));
+        return Ok(empty_collection_response(
+            format,
+            "Loan",
+            &collection_path,
+            raw_query.as_deref(),
+        ));
     }
 
     let total: i64 = sqlx::query_scalar(
@@ -516,6 +524,7 @@ pub async fn list_item_loans(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |l| loan_iri(&l.id),
     ))

@@ -706,6 +706,7 @@ async fn run_autocomplete(
             .cmp(&a.relevance)
             .then_with(|| b.seen_counter.cmp(&a.seen_counter))
             .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
     });
 
     let results = candidates

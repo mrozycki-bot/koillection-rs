@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::response::Response;
 use chrono::Utc;
 use http::StatusCode;
@@ -59,6 +59,7 @@ pub async fn list_choice_lists(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(query): Query<ChoiceListQuery>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -93,6 +94,7 @@ pub async fn list_choice_lists(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |cl| choice_list_iri(&cl.id),
     ))

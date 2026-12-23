@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::str::FromStr;
 
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{Multipart, Path, Query, RawQuery, State};
 use axum::response::Response;
 use axum::Json;
 use chrono::Utc;
@@ -107,6 +107,7 @@ pub async fn list_tags(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(query): Query<TagListQuery>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -175,6 +176,7 @@ pub async fn list_tags(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |t| tag_iri(&t.id),
     ))
@@ -657,6 +659,7 @@ pub async fn list_tag_items(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<TagItemsQuery>,
 ) -> Result<Response, ApiError> {
@@ -728,6 +731,7 @@ pub async fn list_tag_items(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |i| item_iri(&i.id),
     ))
@@ -998,7 +1002,7 @@ pub async fn batch_tag_collection(
     let select_by_norm_sql = format!(
         "SELECT {TAG_SELECT_COLUMNS} FROM koi_tag \
          WHERE owner_id = $1 AND normalized_label = $2 \
-         ORDER BY created_at ASC LIMIT 1"
+         ORDER BY created_at ASC, id ASC LIMIT 1"
     );
 
     for entry in cleaned_inputs {

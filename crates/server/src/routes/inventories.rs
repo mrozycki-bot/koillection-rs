@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::response::Response;
 use axum::Json;
 use chrono::Utc;
@@ -201,6 +201,7 @@ pub async fn list_inventories(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(pagination): Query<PaginationParams>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -233,6 +234,7 @@ pub async fn list_inventories(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |inv| inventory_iri(&inv.id),
     ))

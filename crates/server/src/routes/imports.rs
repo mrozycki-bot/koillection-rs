@@ -418,7 +418,7 @@ pub async fn list_imports(
          FROM koi_import i \
          LEFT JOIN koi_collection c ON c.id = i.collection_id \
          WHERE i.owner_id = $1 \
-         ORDER BY i.created_at DESC",
+         ORDER BY i.created_at DESC, i.id DESC",
     )
     .bind(&owner_id)
     .fetch_all(&state.pool)

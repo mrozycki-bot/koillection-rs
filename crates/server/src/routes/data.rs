@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{Multipart, Path, Query, RawQuery, State};
 use axum::response::Response;
 use axum::Json;
 use chrono::Utc;
@@ -235,6 +235,7 @@ pub async fn list_data(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(query): Query<DatumListQuery>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -273,6 +274,7 @@ pub async fn list_data(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |d| datum_iri(&d.id),
     ))
@@ -685,6 +687,7 @@ pub async fn list_collection_data(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<DatumListQuery>,
 ) -> Result<Response, ApiError> {
@@ -702,7 +705,12 @@ pub async fn list_collection_data(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     if !owned {
-        return Ok(empty_collection_response(format, "Datum", &iri));
+        return Ok(empty_collection_response(
+            format,
+            "Datum",
+            &iri,
+            raw_query.as_deref(),
+        ));
     }
 
     let pagination = query.pagination();
@@ -740,6 +748,7 @@ pub async fn list_collection_data(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |d| datum_iri(&d.id),
     ))
@@ -751,6 +760,7 @@ pub async fn list_item_data(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<DatumListQuery>,
 ) -> Result<Response, ApiError> {
@@ -767,7 +777,12 @@ pub async fn list_item_data(
             .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     if !owned {
-        return Ok(empty_collection_response(format, "Datum", &iri));
+        return Ok(empty_collection_response(
+            format,
+            "Datum",
+            &iri,
+            raw_query.as_deref(),
+        ));
     }
 
     let pagination = query.pagination();
@@ -805,6 +820,7 @@ pub async fn list_item_data(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |d| datum_iri(&d.id),
     ))
@@ -1182,7 +1198,7 @@ pub async fn list_signatures(
          FROM koi_datum d \
          INNER JOIN koi_item i ON d.item_id = i.id \
          WHERE d.owner_id = $1 AND d.type = 'sign' \
-         ORDER BY i.name ASC, d.created_at DESC",
+         ORDER BY i.name ASC, d.created_at DESC, d.id DESC",
     )
     .bind(&owner_id)
     .fetch_all(&state.pool)

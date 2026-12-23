@@ -207,7 +207,7 @@ pub async fn list_scrapers(
                     name_path, image_path, price_path, headers, created_at, updated_at
              FROM koi_scraper
              WHERE owner_id = $1 AND type = $2
-             ORDER BY name ASC",
+             ORDER BY name ASC, id ASC",
         )
         .bind(&owner_id)
         .bind(parsed.as_str())
@@ -220,7 +220,7 @@ pub async fn list_scrapers(
                     name_path, image_path, price_path, headers, created_at, updated_at
              FROM koi_scraper
              WHERE owner_id = $1
-             ORDER BY name ASC",
+             ORDER BY name ASC, id ASC",
         )
         .bind(&owner_id)
         .fetch_all(&state.pool)

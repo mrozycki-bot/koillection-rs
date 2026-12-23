@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{Multipart, Path, Query, RawQuery, State};
 use axum::response::Response;
 use axum::Json;
 use chrono::Utc;
@@ -71,12 +71,12 @@ fn album_order_clause(sort: Option<&str>, direction: Option<&str>) -> String {
         Some(ReservedLabel::NUMBER_OF_ITEMS) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'photos')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'photos')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'photos')::bigint, 0)) {dir}, title ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'photos')::bigint, 0)) {dir}, title ASC, id ASC"
         ),
         Some(ReservedLabel::NUMBER_OF_CHILDREN) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'children')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'children')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, title ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, title ASC, id ASC"
         ),
         Some("createdAt" | "created_at") => format!("created_at {dir}, id {dir}"),
         Some("title") => format!("LOWER(title) {dir}, id {dir}"),
@@ -89,6 +89,7 @@ pub async fn list_albums(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Query(query): Query<AlbumListQuery>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
@@ -144,6 +145,7 @@ pub async fn list_albums(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |a| album_iri(&a.id),
     ))
@@ -600,6 +602,7 @@ pub async fn list_album_children(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(query): Query<AlbumListQuery>,
 ) -> Result<Response, ApiError> {
@@ -618,7 +621,12 @@ pub async fn list_album_children(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     if !owned {
-        return Ok(empty_collection_response(format, "Album", &path_str));
+        return Ok(empty_collection_response(
+            format,
+            "Album",
+            &path_str,
+            raw_query.as_deref(),
+        ));
     }
 
     let total: i64 = sqlx::query_scalar(
@@ -656,6 +664,7 @@ pub async fn list_album_children(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |a| album_iri(&a.id),
     ))
@@ -708,6 +717,7 @@ pub async fn list_album_photos(
     State(state): State<AppState>,
     auth: AuthUser,
     format: ResponseFormat,
+    RawQuery(raw_query): RawQuery,
     Path(id): Path<String>,
     Query(pagination): Query<PaginationParams>,
 ) -> Result<Response, ApiError> {
@@ -725,7 +735,12 @@ pub async fn list_album_photos(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     if !owned {
-        return Ok(empty_collection_response(format, "Photo", &path_str));
+        return Ok(empty_collection_response(
+            format,
+            "Photo",
+            &path_str,
+            raw_query.as_deref(),
+        ));
     }
 
     let total: i64 = sqlx::query_scalar(
@@ -763,6 +778,7 @@ pub async fn list_album_photos(
             page: pagination.page(),
             items_per_page: pagination.items_per_page(),
             total_items: total.max(0) as u64,
+            query: raw_query.as_deref(),
         },
         |p| photo_iri(&p.id),
     ))
