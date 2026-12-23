@@ -71,6 +71,33 @@ WHERE id = '${USER_ID}';
 COMMIT;
 SQL
 
+# Users whose passwords are written as JSON strings, with hashes made by Legacy PHP's own hasher
+SPECIAL_PASSWORDS=(
+    '"Correct horse battery staple 1, correct horse battery staple 2, correct horse battery staple 3"'
+    '"Zażółć gęślą jaźń 1"'
+    '"żółćżółćżółćżółćżółćżółćżółćżółćżółćżółć1"'
+    '"abc\u0000defgh1"'
+)
+# Reads "verify HASH JSON_PASSWORD" or "hash - JSON_PASSWORD" from the arguments
+PHP_HASHER='require "/app/public/vendor/autoload.php";
+    $hasher = (new Symfony\Component\PasswordHasher\Hasher\PasswordHasherFactory(
+        ["user" => ["algorithm" => "auto"]]))->getPasswordHasher("user");
+    $password = json_decode($argv[3], flags: JSON_THROW_ON_ERROR);
+    echo $argv[1] === "hash" ? $hasher->hash($password)
+        : ($hasher->verify($argv[2], $password) ? "valid" : "invalid");'
+for i in "${!SPECIAL_PASSWORDS[@]}"; do
+    SPECIAL_HASH="$(docker exec "${PHP_CID}" php -r "${PHP_HASHER}" -- hash - "${SPECIAL_PASSWORDS[$i]}")"
+    docker exec -i "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection <<SQL
+INSERT INTO koi_user
+SELECT (jsonb_populate_record(u, jsonb_build_object(
+    'id', '01950000-0000-7000-8000-00000000020${i}', 'username', 'special${i}',
+    'email', 'special${i}@example.com', 'password', '${SPECIAL_HASH}', 'roles', '["ROLE_USER"]'::jsonb,
+    'collections_display_configuration_id', NULL, 'wishlists_display_configuration_id', NULL,
+    'albums_display_configuration_id', NULL))).*
+FROM koi_user u WHERE u.id = '${USER_ID}';
+SQL
+done
+
 # Authenticate against Legacy PHP
 PHP_TOKEN="$(curl -sf -X POST http://localhost:8081/api/authentication_token \
     -H 'Content-Type: application/json' \
@@ -169,6 +196,33 @@ RUST_TOKEN="$(curl -sf -X POST http://localhost:8082/api/authentication_token \
     | python3 -c 'import sys, json; print(json.load(sys.stdin)["token"])')"
 test -n "${RUST_TOKEN}"
 echo "PASS: Authenticated on koillection-rs with Legacy PHP password hash & JWT keypair."
+
+# Long, non-ASCII and NUL passwords: hashes of each version must work in the other
+PHP_IMAGE="$(docker inspect -f '{{.Image}}' "${PHP_CID}")"
+for i in "${!SPECIAL_PASSWORDS[@]}"; do
+    PASSWORD="${SPECIAL_PASSWORDS[$i]}"
+    SPECIAL_TOKEN="$(curl -sf -X POST http://localhost:8082/api/authentication_token \
+        -H 'Content-Type: application/json' \
+        -H 'Accept: application/json' \
+        -d "{\"username\":\"special${i}\",\"password\":${PASSWORD}}" \
+        | python3 -c 'import sys, json; print(json.load(sys.stdin)["token"])')"
+    NEW_PASSWORD="${PASSWORD%\"} new\""
+    curl -sf -X PATCH http://localhost:8082/api/me \
+        -H "Authorization: Bearer ${SPECIAL_TOKEN}" \
+        -H 'Content-Type: application/json' \
+        -d "{\"password\":${NEW_PASSWORD},\"currentPassword\":${PASSWORD}}" > /dev/null
+    RUST_HASH="$(docker exec "${PG_CID}" psql -At -U postgres -d koillection \
+        -c "SELECT password FROM koi_user WHERE username = 'special${i}'")"
+    for CHECK in "valid ${NEW_PASSWORD}" "invalid ${PASSWORD}"; do
+        RESULT="$(docker run --rm --entrypoint php "${PHP_IMAGE}" -r "${PHP_HASHER}" -- \
+            verify "${RUST_HASH}" "${CHECK#* }")"
+        if [ "${RESULT}" != "${CHECK%% *}" ]; then
+            echo "ERROR: Legacy PHP finds password ${i} set by koillection-rs ${RESULT}, expected ${CHECK%% *}"
+            exit 1
+        fi
+    done
+done
+echo "PASS: Long, non-ASCII and NUL passwords work in both versions."
 
 # 2. Verify Legacy PHP's token is ALSO accepted by koillection-rs (same RSA keypair!)
 curl -sf http://localhost:8082/api/collections \

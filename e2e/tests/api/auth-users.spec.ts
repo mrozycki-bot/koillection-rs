@@ -65,6 +65,33 @@ test.describe('@api-auth Authentication & API Discovery', () => {
     });
     expect(badUser.status()).toBe(401);
   });
+
+  test('passwords that bcrypt would cut off are checked to the end @api-auth', async ({
+    request,
+  }) => {
+    const long = 'Correct horse battery staple 1 '.repeat(3);
+    const unicode = `${'żółć'.repeat(10)}a`;
+    const nul = 'abc\0defgh1';
+    const users = [
+      // Hashes made by Symfony in Legacy PHP
+      ['php_long', long, '$2y$13$s9MG3orb6oHUZSZu9lBor.UJkdsNDhA/vtwkHd288QkrQ8XTVhlNK'],
+      ['php_nul', nul, '$2y$13$2EADOXdniCD1sE.1WwAM9u4OFQg45f8mJRfVndoTDYROd0Okl8Q1G'],
+      ['php_unicode', unicode, '$2y$13$hn7AcY8sqFgnbEV3/uvGYePV4lbTSWpNQCMVAN8vcPBNgqaLP1SU.'],
+      // Hashes made by koillection-rs
+      ['rust_unicode', unicode, '$2y$13$xohuqwN0SjGSeLysV3p2aebZiDOjQf4nOyqWs7Tx066Ovukq3XYVi'],
+      ['rust_nul', nul, '$2y$13$3RVxhLMB0PagFF0Y.YTRcuPsMIULTXQi3LCss4WN0JRYP2zJ6R6xO'],
+    ];
+    for (const [username, password, passwordHash] of users) {
+      await seedUser({ username, passwordHash });
+      const login = (value: string) =>
+        request.post('/api/authentication_token', {
+          data: { username, password: value },
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        });
+      expect((await login(password)).status(), username).toBe(200);
+      expect((await login(`${password}x`)).status(), username).toBe(401);
+    }
+  });
 });
 
 test.describe('@api-users Users & Ownership Isolation', () => {
