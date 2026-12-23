@@ -59,24 +59,6 @@ pub struct LiveScrapeTransport {
     pub allowed_local_servers: AllowedLocalServers,
 }
 
-impl LiveScrapeTransport {
-    /// Detects whether a local headless Chromium binary is available in `PATH`
-    /// (matching Legacy PHP `ScrapingBrowser::BINARY_NAMES`).
-    pub fn find_chromium_binary() -> Option<std::path::PathBuf> {
-        let names = ["chromium", "chromium-browser", "google-chrome", "chrome"];
-        let path_var = std::env::var_os("PATH")?;
-        for name in names {
-            for dir in std::env::split_paths(&path_var) {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-        None
-    }
-}
-
 impl ScrapeTransport for LiveScrapeTransport {
     fn fetch<'a>(
         &'a self,

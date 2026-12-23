@@ -331,14 +331,14 @@ Implement all data export formats and the asynchronous CSV + optional images-ZIP
 ## Stage 10: Custom Web & JSON Scraping Engine
 
 ### Goal
-Implement Koillection's user-configurable HTML (XPath) and JSON (JMESPath) scraping engine with full SSRF protection and optional headless Chromium rendering.
+Implement Koillection's user-configurable HTML (XPath) and JSON (JMESPath) scraping engine with full SSRF protection. Pages are not rendered in a browser, unlike in Legacy PHP.
 
 ### Work Items
 - **`crates/server`**:
   - `/api/scrapers` CRUD (gated by both instance `enable-scraping` and user `scraping_feature_enabled`, returning 403 when disabled): supports `item`, `collection`, `wish` scrapers, `urlPattern` (auto-matching URLs to scrapers), `namePath`, `imagePath`, `pricePath` (for wishes), ordered `Path`s (enforcing `AVAILABLE_FOR_SCRAPING` / `AVAILABLE_FOR_ITEM_SCRAPING` type restrictions), custom `headers`, and JSON export/import of scraper definitions.
   - `POST /api/scrapers/{id}/scrape` (accepts URL or uploaded HTML/JSON file):
-    - **SSRF Guard**: Allow `http`/`https` only; resolve DNS and reject private/loopback/link-local IPv4 & IPv6 ranges before connecting (and on every redirect / CDP request).
-    - **HTML Scraper**: Fetches via headless Chromium (CDP, if binary available) or `reqwest` fallback, strips `<script>`, `<template>`, `<noscript>`, evaluates `#XPath#` templates.
+    - **SSRF Guard**: Allow `http`/`https` only; resolve DNS and reject private/loopback/link-local IPv4 & IPv6 ranges before connecting (and on every redirect).
+    - **HTML Scraper**: Fetches via `reqwest` (no JavaScript rendering), strips `<script>`, `<template>`, `<noscript>`, evaluates `#XPath#` templates.
     - **JSON Scraper**: Fetches via `reqwest` (with custom headers & timeouts), evaluates `#JMESPath#` templates via `jmespath` crate.
     - **Post-processing** (`ContentScraper` parity): relative-URL resolution (`guessHost`) for scraped images/links and country alpha2/alpha3/name matching.
   - Unit/integration tests covering live HTTP scraping (via an injectable test transport) plus SSRF rejection.
@@ -401,7 +401,7 @@ Deliver operational parity for production self-hosting: CLI maintenance subcomma
   - `clean-up` (removes orphaned files in `uploads/` not referenced in DB — explicitly including `koi_datum.video` and `koi_configuration` `app-logo` JSON paths in `uploads/branding/` so videos and logos are never mistakenly deleted).
   - `migrate-from-mysql <mysql-url> <postgres-url>` (matching `MigrateFromMysqlCommand.php`: inside a Postgres transaction, **drop all FKs on Postgres** to handle the `koi_user` ↔ `koi_display_configuration` cycle and self-referential `parent_id` FKs, truncate tables, batch-copy all tables with MySQL→Postgres type conversion e.g. `TINYINT(1)` → `BOOLEAN`, reset sequences, recreate all FKs, and validate row counts).
 - **Production `Dockerfile`**:
-  - Multi-stage build (Rust backend + `trunk build --release` Yew WASM assets + optional Chromium runtime layer + AVIF codec support if needed).
+  - Multi-stage build (Rust backend + `trunk build --release` Yew WASM assets + AVIF codec support if needed).
   - Full drop-in environment variable compatibility: `APP_SECRET`, `JWT_PASSPHRASE`, `JWT_SECRET_KEY`, `JWT_PUBLIC_KEY`, `DB_NAME`, `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `PUID`/`PGID`, `CORS_ALLOW_ORIGIN`, `UPLOAD_MAX_FILESIZE`, and `FRANKENPHP_SERVER_NAME` (parsed for `:PORT` listening port, defaulting to `:80`; **HTTP-only in Rust**, documenting that TLS/HTTPS termination is handled by an external reverse proxy), while gracefully tolerating legacy `DB_DRIVER`/`DB_VERSION`.
   - Exposes `80`, mounts `/uploads`, runs `refresh-cached-values` on startup, and preserves the `HEALTHCHECK`.
 - **Drop-In Parity Verification**:

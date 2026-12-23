@@ -34,6 +34,8 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 | `ALLOWED_LOCAL_SERVERS` | *(empty)* | Servers on the local network that scraping and image downloads of CSV imports may connect to, as comma-separated `host:port` entries (e.g. `nas.lan:8080,192.168.1.5:80`). By default only public addresses are allowed. An entry matches only that exact host and port. Cloud metadata and link-local addresses are always blocked. |
 | `PUID` / `PGID` | *(unset)* | Optional UID/GID user-switching in Docker when starting as `root`. |
 
+Unlike the PHP version, scraping from a URL does not run the JavaScript of the page, so content that a page loads with JavaScript is not found. As a workaround, open the page in your browser, save it as a complete web page and choose "From File" in the scrape panel. Images and links that have a relative address in the saved file are left empty.
+
 Outgoing requests for scraping do not use a proxy: `HTTP_PROXY` and similar variables are ignored, because the address checks cannot hold when a proxy makes the connection.
 
 ### Application secret
@@ -45,8 +47,6 @@ Outgoing requests for scraping do not use a proxy: `HTTP_PROXY` and similar vari
 **Changing the secret:** set `APP_SECRET` to the new value and `APP_SECRET_PREVIOUS` to the old one, then restart. If any credentials used the old value, the server logs that it re-encrypted them. You can then remove `APP_SECRET_PREVIOUS`. When you run several servers on one database, stop those with the old secret first: they cannot read the re-encrypted credentials.
 
 A credential that neither secret can decrypt is kept unchanged and logged as a warning. The server still starts, but the GitHub export of that user fails until you set the right `APP_SECRET_PREVIOUS` or the user enters the credential again.
-
-> **Optional Chromium layer:** Pass `--build-arg INSTALL_CHROMIUM=true` to `docker build` if you want Chromium bundled in the runtime image.
 
 ## CLI Maintenance Subcommands
 
@@ -125,9 +125,6 @@ Add `koillection-rs` to your NixOS flake inputs and import `inputs.koillection-r
               enableACME = true;
               forceSSL = true;
             };
-
-            # Optional: bundle Chromium in PATH for JS-rendered HTML scraping
-            enableChromium = false;
           };
         }
       ];

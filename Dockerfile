@@ -43,13 +43,8 @@ RUN find crates -name "*.rs" -exec touch {} + && \
 
 FROM debian:trixie-slim AS runtime
 
-ARG INSTALL_CHROMIUM=false
-
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates curl git openssh-client && \
-    if [ "$INSTALL_CHROMIUM" = "true" ]; then \
-        apt-get install -y --no-install-recommends chromium; \
-    fi && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd --gid 1001 koillection && \
     useradd --no-create-home --shell /usr/sbin/nologin --uid 1001 --gid 1001 koillection

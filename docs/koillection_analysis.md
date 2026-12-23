@@ -277,4 +277,4 @@ When designing the Rust replacement, future agents should explicitly account for
 4. **Search Normalization Parity**:
    - Replicate `SearchNormalizer` (Hiragana→Katakana + Unicode case-folding + NFD strip combining marks + NFC) using `unicode-normalization` + `icu` (`icu_casemap` / `icu_normalizer`) so existing `normalized_*` database values match queries identically.
 5. **Single-Binary Advantage**:
-   - Rust can replace FrankenPHP + Supervisord + Messenger workers + Scheduler with a **single async Tokio binary** (Axum HTTP server + in-process background import worker + `tokio::time` hourly cleanup task + native `image`/`zip` crates), dramatically reducing memory footprint while keeping headless Chromium optional only when HTML JS-rendering scraping is enabled.
+   - Rust can replace FrankenPHP + Supervisord + Messenger workers + Scheduler with a **single async Tokio binary** (Axum HTTP server + in-process background import worker + `tokio::time` hourly cleanup task + native `image`/`zip` crates), dramatically reducing memory footprint. Pages that need JavaScript cannot be scraped by URL, because the Rust version does not run a headless browser.
