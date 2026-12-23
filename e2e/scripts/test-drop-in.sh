@@ -12,6 +12,8 @@ set -euo pipefail
 # 6. Verify koillection-rs authenticates the existing user with their existing PHP password hash
 #    and Legacy PHP JWT keypair, serves all existing collections/items/images/data/logs, and
 #    passes `koillection-rs clean-up --dry-run` with 0 orphaned files.
+# 7. Restart koillection-rs and verify that interrupted imports and GitHub Pages exports, and only
+#    those, are marked as failed.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 COMPOSE_FILE="${ROOT_DIR}/e2e/docker-compose.e2e.yml"
@@ -23,14 +25,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "=== [Drop-In Test] 1/6: Starting fresh PostgreSQL + Legacy PHP Koillection ==="
+echo "=== [Drop-In Test] 1/7: Starting fresh PostgreSQL + Legacy PHP Koillection ==="
 "${COMPOSE[@]}" --profile legacy-php --profile rust-yew --profile runner down -v --remove-orphans
 "${COMPOSE[@]}" --profile legacy-php up -d --build --wait
 
 PHP_CID="$("${COMPOSE[@]}" ps -q koillection-legacy)"
 PG_CID="$("${COMPOSE[@]}" ps -q postgresql)"
 
-echo "=== [Drop-In Test] 2/6: Seeding admin user with live PHP password_hash & creating data via Legacy PHP API ==="
+echo "=== [Drop-In Test] 2/7: Seeding admin user with live PHP password_hash & creating data via Legacy PHP API ==="
 ADMIN_PASS="DropInPass123!"
 PHP_HASH="$(docker exec "${PHP_CID}" php -r 'echo password_hash($argv[1], PASSWORD_BCRYPT);' -- "${ADMIN_PASS}")"
 USER_ID="01950000-0000-7000-8000-000000000010"
@@ -144,13 +146,13 @@ PHP_LOGS_COUNT="$(curl -sf http://localhost:8081/api/logs \
 echo "Legacy PHP log entries: ${PHP_LOGS_COUNT}"
 test "${PHP_LOGS_COUNT}" -ge 2
 
-echo "=== [Drop-In Test] 3/6: Extracting Legacy PHP encrypted JWT keypair & stopping Legacy PHP ==="
+echo "=== [Drop-In Test] 3/7: Extracting Legacy PHP encrypted JWT keypair & stopping Legacy PHP ==="
 mkdir -p "${TMP_DIR}/jwt"
 docker cp "${PHP_CID}:/app/public/config/jwt/private.pem" "${TMP_DIR}/jwt/private.pem"
 docker cp "${PHP_CID}:/app/public/config/jwt/public.pem" "${TMP_DIR}/jwt/public.pem"
 "${COMPOSE[@]}" --profile legacy-php stop koillection-legacy
 
-echo "=== [Drop-In Test] 4/6: Booting koillection-rs against the exact Legacy PHP DB, /uploads & JWT keys ==="
+echo "=== [Drop-In Test] 4/7: Booting koillection-rs against the exact Legacy PHP DB, /uploads & JWT keys ==="
 "${COMPOSE[@]}" --profile rust-yew build koillection-rust
 "${COMPOSE[@]}" --profile rust-yew up -d --no-start koillection-rust
 RUST_CID="$("${COMPOSE[@]}" ps -aq koillection-rust)"
@@ -158,7 +160,7 @@ docker cp "${TMP_DIR}/jwt/private.pem" "${RUST_CID}:/app/config/jwt/private.pem"
 docker cp "${TMP_DIR}/jwt/public.pem" "${RUST_CID}:/app/config/jwt/public.pem"
 "${COMPOSE[@]}" --profile rust-yew up -d --wait koillection-rust
 
-echo "=== [Drop-In Test] 5/6: Verifying Drop-In Parity on koillection-rs (http://localhost:8082) ==="
+echo "=== [Drop-In Test] 5/7: Verifying Drop-In Parity on koillection-rs (http://localhost:8082) ==="
 # 1. Authenticate using existing Legacy PHP password hash & Legacy PHP encrypted JWT keypair
 RUST_TOKEN="$(curl -sf -X POST http://localhost:8082/api/authentication_token \
     -H 'Content-Type: application/json' \
@@ -235,7 +237,16 @@ assert "App\\Entity\\Item" in classes, classes
 '
 echo "PASS: Legacy PHP logs preserved accurately."
 
-# 6. An import that was running when the server stopped is shown as failed after the restart
+echo "=== [Drop-In Test] 6/7: Verifying CLI maintenance subcommands inside koillection-rs container ==="
+docker exec "${RUST_CID}" koillection-rs refresh-cached-values
+docker exec "${RUST_CID}" koillection-rs regenerate-logs
+CLEANUP_OUT="$(docker exec "${RUST_CID}" koillection-rs clean-up --dry-run 2>&1)"
+echo "${CLEANUP_OUT}"
+printf '%s\n' "${CLEANUP_OUT}" | sed 's/\x1b\[[0-9;]*m//g' | grep -q "orphaned=0"
+echo "PASS: CLI maintenance subcommands succeeded with 0 orphaned files."
+
+echo "=== [Drop-In Test] 7/7: Restarting koillection-rs with interrupted imports and GitHub Pages exports ==="
+# 1. Imports that were waiting or running when the server stopped
 docker exec -i "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection <<SQL
 UPDATE koi_configuration SET value = '1' WHERE label = 'enable-import';
 INSERT INTO koi_import (
@@ -249,8 +260,26 @@ INSERT INTO koi_import (
     ('01950000-0000-7000-8000-000000000023', '${COL_ID}', '${USER_ID}', 'finished.csv', 'done',
      40, 40, 40, '[]', NOW());
 SQL
+
+# 2. An export that was running, next to exports in every other state
+docker exec -i "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection <<SQL
+INSERT INTO koi_user
+SELECT (jsonb_populate_record(u, jsonb_build_object(
+    'id', '01950000-0000-7000-8000-0000000001' || n, 'username', 'export' || n, 'email', 'export' || n,
+    'collections_display_configuration_id', NULL, 'wishlists_display_configuration_id', NULL,
+    'albums_display_configuration_id', NULL))).*
+FROM koi_user u, generate_series(10, 13) n WHERE u.id = '${USER_ID}';
+INSERT INTO koi_github_pages_config (id, owner_id, last_export_status, last_export_error, created_at)
+SELECT u.id, u.id, s.status, s.error, NOW()
+FROM (VALUES ('export10', 'running', NULL), ('export11', 'needs_confirmation', 'kept'),
+             ('export12', 'success', NULL), ('export13', NULL, NULL)) s (username, status, error)
+JOIN koi_user u ON u.username = s.username;
+SQL
+# A killed server can leave a private key behind
+docker exec "${RUST_CID}" sh -c 'mkdir /tmp/koillection-git-1-old && touch /tmp/koillection-git-1-old/deploy_key'
 "${COMPOSE[@]}" --profile rust-yew restart koillection-rust
-"${COMPOSE[@]}" --profile rust-yew up -d --wait koillection-rust
+"${COMPOSE[@]}" --profile rust-yew up -d --wait --no-recreate koillection-rust
+
 curl -sf http://localhost:8082/api/imports \
     -H "Authorization: Bearer ${RUST_TOKEN}" \
     -H 'Accept: application/json' | python3 -c '
@@ -265,12 +294,19 @@ assert jobs["finished.csv"]["errors"] == [], jobs
 '
 echo "PASS: Interrupted imports are shown as failed after a restart."
 
-echo "=== [Drop-In Test] 6/6: Verifying CLI maintenance subcommands inside koillection-rs container ==="
-docker exec "${RUST_CID}" koillection-rs refresh-cached-values
-docker exec "${RUST_CID}" koillection-rs regenerate-logs
-CLEANUP_OUT="$(docker exec "${RUST_CID}" koillection-rs clean-up --dry-run 2>&1)"
-echo "${CLEANUP_OUT}"
-printf '%s\n' "${CLEANUP_OUT}" | sed 's/\x1b\[[0-9;]*m//g' | grep -q "orphaned=0"
-echo "PASS: CLI maintenance subcommands succeeded with 0 orphaned files."
+EXPORTS="$(docker exec "${PG_CID}" psql -At -U postgres -d koillection -c "
+    SELECT string_agg(concat_ws(':', COALESCE(last_export_status, 'none'), last_export_error,
+                                last_export_at IS NOT NULL), '|' ORDER BY owner_id)
+    FROM koi_github_pages_config")"
+EXPECTED="error:The server stopped before the export finished:t|needs_confirmation:kept:f|success:f|none:f"
+if [ "${EXPORTS}" != "${EXPECTED}" ]; then
+    echo "ERROR: Export states after the restart are ${EXPORTS}, expected ${EXPECTED}"
+    exit 1
+fi
+if docker exec "${RUST_CID}" test -e /tmp/koillection-git-1-old; then
+    echo "ERROR: The temporary directory of the earlier server is still there"
+    exit 1
+fi
+echo "PASS: Only the interrupted export was marked as failed, and its files were removed."
 
 echo "=== Drop-In Parity Test PASSED 100%! ==="
