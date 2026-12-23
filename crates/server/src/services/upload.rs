@@ -54,6 +54,15 @@ pub struct UploadedImagePaths {
     pub large_thumbnail: Option<String>,
 }
 
+impl UploadedImagePaths {
+    /// Deletes the image and its thumbnails from disk.
+    pub fn unlink(&self, uploads_dir: &Path) {
+        unlink_upload(uploads_dir, Some(&self.image));
+        unlink_upload(uploads_dir, self.small_thumbnail.as_deref());
+        unlink_upload(uploads_dir, self.large_thumbnail.as_deref());
+    }
+}
+
 /// Generates a 20-character random alphanumeric filename stem (matching `RandomStringGenerator::generate(20)`).
 pub fn generate_random_stem() -> String {
     rand::thread_rng()
@@ -250,31 +259,32 @@ pub fn save_item_image(
         .unwrap_or(&ext);
     let (thumb_format, thumb_ext) = resolve_output_format(thumb_ext_raw);
 
-    let small_thumbnail = generate_thumbnail_file(
-        &oriented,
-        bytes.len(),
-        &user_dir,
-        user_id,
-        &format!("{stem}_small.{thumb_ext}"),
-        300,
-        thumb_format,
-    )?;
-
-    let large_thumbnail = generate_thumbnail_file(
-        &oriented,
-        bytes.len(),
-        &user_dir,
-        user_id,
-        &format!("{stem}_large.{thumb_ext}"),
-        600,
-        thumb_format,
-    )?;
-
-    Ok(UploadedImagePaths {
+    let mut saved = UploadedImagePaths {
         image: relative_path,
-        small_thumbnail,
-        large_thumbnail,
-    })
+        small_thumbnail: None,
+        large_thumbnail: None,
+    };
+    let thumbnail = |size: &str, width: u32| {
+        generate_thumbnail_file(
+            &oriented,
+            bytes.len(),
+            &user_dir,
+            user_id,
+            &format!("{stem}_{size}.{thumb_ext}"),
+            width,
+            thumb_format,
+        )
+    };
+    let result = thumbnail("small", 300).and_then(|small| {
+        saved.small_thumbnail = small;
+        saved.large_thumbnail = thumbnail("large", 600)?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        saved.unlink(uploads_dir);
+        return Err(err);
+    }
+    Ok(saved)
 }
 
 /// Saves an image along with only a `300px` (`_small`) thumbnail (for entities like `Tag`, `Wish`, `Photo`).
@@ -441,6 +451,27 @@ mod tests {
         unlink_upload(dir.path(), Some(small));
         assert!(!resolve_upload_disk_path(dir.path(), &paths.image).exists());
         assert!(!resolve_upload_disk_path(dir.path(), small).exists());
+    }
+
+    #[test]
+    fn a_failed_thumbnail_leaves_no_files_behind() {
+        let dir = tempdir().unwrap();
+        // The original is written first. Its thumbnail then fails, because WebP images can be at
+        // most 16,383 pixels high
+        let png = make_noisy_png(301, 16_500);
+
+        let result = save_item_image(
+            dir.path(),
+            "user",
+            10_000_000,
+            &png,
+            None,
+            Some("image/png"),
+            Some("webp"),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(user_used_disk_space(dir.path(), "user"), 0);
     }
 
     #[test]
