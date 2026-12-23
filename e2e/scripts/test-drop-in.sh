@@ -309,4 +309,45 @@ if docker exec "${RUST_CID}" test -e /tmp/koillection-git-1-old; then
 fi
 echo "PASS: Only the interrupted export was marked as failed, and its files were removed."
 
+echo "=== [Drop-In Test] Extra: Verifying APP_SECRET handling at startup ==="
+RUST_IMAGE="$(docker inspect -f '{{.Image}}' "${RUST_CID}")"
+if NO_SECRET_OUT="$(docker run --rm "${RUST_IMAGE}" serve 2>&1)"; then
+    echo "ERROR: koillection-rs started without APP_SECRET"
+    exit 1
+fi
+printf '%s\n' "${NO_SECRET_OUT}" | grep -q "APP_SECRET is not set"
+echo "PASS: koillection-rs refuses to start without APP_SECRET."
+
+# "example-token", encrypted with the old public default and with a secret nobody has any more
+OLD_DEFAULT_CREDENTIAL="enc:v1:X29mVYq/ECFtxAhf/twfXxPyW3uxxrXBOSWoE/Exex5DXJOG9Y5HKn0="
+LOST_CREDENTIAL="enc:v1:73GuUonZCO2yM1nh11EFIwdPlpQlt/ML6NekH6h2Ttlw1UHWC0zhXBQ="
+docker exec -i "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection <<SQL
+INSERT INTO koi_github_pages_config (id, owner_id, pat_token, ssh_private_key, created_at)
+VALUES ('01950000-0000-7000-8000-000000000020', '${USER_ID}',
+        '${OLD_DEFAULT_CREDENTIAL}', '${LOST_CREDENTIAL}', NOW());
+SQL
+stored_credential() {
+    docker exec "${PG_CID}" psql -U postgres -d koillection -tAc \
+        "SELECT $1 FROM koi_github_pages_config WHERE owner_id = '${USER_ID}'"
+}
+restart_rust() {
+    docker restart "${RUST_CID}" >/dev/null
+    for _ in $(seq 1 30); do
+        if curl -sf http://localhost:8082/api/config/public >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "ERROR: koillection-rs did not start again"
+    return 1
+}
+restart_rust
+REENCRYPTED="$(stored_credential pat_token)"
+[[ "${REENCRYPTED}" == enc:v1:* ]]
+test "${REENCRYPTED}" != "${OLD_DEFAULT_CREDENTIAL}"
+test "$(stored_credential ssh_private_key)" = "${LOST_CREDENTIAL}"
+restart_rust
+test "$(stored_credential pat_token)" = "${REENCRYPTED}"
+echo "PASS: Credentials with the old default secret are re-encrypted once, unreadable ones are kept."
+
 echo "=== Drop-In Parity Test PASSED 100%! ==="

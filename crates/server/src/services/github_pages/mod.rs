@@ -1,3 +1,4 @@
+pub mod credential_rotation;
 pub mod crypto;
 pub mod dataset;
 pub mod git_publisher;

@@ -14,6 +14,7 @@ use koillection_server::config::AppConfig;
 use koillection_server::db;
 use koillection_server::routes;
 use koillection_server::services::error_logger::{run_error_logger_worker, DatabaseErrorLayer};
+use koillection_server::services::github_pages::credential_rotation::reencrypt_stored_credentials;
 use koillection_server::services::github_pages::run_github_pages_worker;
 use koillection_server::services::import_service::{
     fail_interrupted_imports, run_draft_cleanup_task, ImportDraftStore, ImportWorker,
@@ -129,6 +130,7 @@ async fn run_serve() -> anyhow::Result<()> {
         .init();
 
     let config = AppConfig::from_env();
+    config.check_app_secret()?;
     if let Some(ref driver) = config.db_driver {
         if driver.contains("mysql") {
             tracing::warn!(
@@ -184,6 +186,16 @@ async fn run_serve() -> anyhow::Result<()> {
     };
 
     tokio::spawn(run_error_logger_worker(pool.clone(), error_rx));
+
+    if let Err(err) = reencrypt_stored_credentials(
+        &pool,
+        &config.app_secret,
+        config.app_secret_previous.as_deref(),
+    )
+    .await
+    {
+        tracing::warn!(error = %err, "Failed to re-encrypt stored GitHub credentials");
+    }
 
     let jwt = JwtManager::load_or_generate(
         &config.jwt_secret_key,

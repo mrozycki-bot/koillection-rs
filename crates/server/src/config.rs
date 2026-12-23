@@ -6,6 +6,23 @@ use crate::services::ssrf::AllowedLocalServers;
 /// Default maximum upload body size (100 MiB) when `UPLOAD_MAX_FILESIZE` is not set.
 pub const DEFAULT_UPLOAD_MAX_FILESIZE: usize = 100 * 1024 * 1024;
 
+/// The value earlier versions used when `APP_SECRET` was not set. It is public, so it protects nothing.
+pub const PUBLIC_DEFAULT_APP_SECRET: &str = "dev-app-secret";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AppSecretError {
+    #[error(
+        "APP_SECRET is not set or is empty. Set it to a long random value, for example the output \
+         of `openssl rand -hex 32`, and start the server again."
+    )]
+    Missing,
+    #[error(
+        "APP_SECRET is set to the publicly known default of earlier versions. Set it to a long \
+         random value, for example the output of `openssl rand -hex 32`, and start the server again."
+    )]
+    PublicDefault,
+}
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub database_url_override: Option<String>,
@@ -19,7 +36,11 @@ pub struct AppConfig {
     pub jwt_secret_key: PathBuf,
     pub jwt_public_key: PathBuf,
     pub jwt_passphrase: String,
+    /// Empty when `APP_SECRET` is not set; `serve` refuses to start then, see
+    /// [`AppConfig::check_app_secret`].
     pub app_secret: String,
+    /// The secret used before `app_secret`, to re-encrypt stored credentials after a change.
+    pub app_secret_previous: Option<String>,
     pub cors_allow_origin: Option<String>,
     pub upload_max_filesize: usize,
     pub allowed_local_servers: AllowedLocalServers,
@@ -50,7 +71,10 @@ impl AppConfig {
         let jwt_public_raw = env::var("JWT_PUBLIC_KEY")
             .unwrap_or_else(|_| "%kernel.project_dir%/config/jwt/public.pem".to_string());
         let jwt_passphrase = env::var("JWT_PASSPHRASE").unwrap_or_default();
-        let app_secret = env::var("APP_SECRET").unwrap_or_else(|_| "dev-app-secret".to_string());
+        let app_secret = env::var("APP_SECRET").unwrap_or_default();
+        let app_secret_previous = env::var("APP_SECRET_PREVIOUS")
+            .ok()
+            .filter(|v| !v.is_empty());
         let cors_allow_origin = env::var("CORS_ALLOW_ORIGIN").ok().filter(|v| !v.is_empty());
         let upload_max_filesize =
             parse_upload_max_filesize(env::var("UPLOAD_MAX_FILESIZE").ok().as_deref());
@@ -88,6 +112,7 @@ impl AppConfig {
             jwt_public_key: resolve_project_path(&jwt_public_raw, &project_dir),
             jwt_passphrase,
             app_secret,
+            app_secret_previous,
             cors_allow_origin,
             upload_max_filesize,
             allowed_local_servers,
@@ -98,6 +123,11 @@ impl AppConfig {
         }
     }
 
+    /// Checks that `APP_SECRET` can protect stored credentials. Only `serve` needs it.
+    pub fn check_app_secret(&self) -> Result<(), AppSecretError> {
+        validate_app_secret(&self.app_secret)
+    }
+
     pub fn database_url(&self) -> String {
         if let Some(ref url) = self.database_url_override {
             return url.clone();
@@ -106,6 +136,14 @@ impl AppConfig {
             "postgresql://{}:{}@{}:{}/{}",
             self.db_user, self.db_password, self.db_host, self.db_port, self.db_name
         )
+    }
+}
+
+fn validate_app_secret(secret: &str) -> Result<(), AppSecretError> {
+    match secret.trim() {
+        "" => Err(AppSecretError::Missing),
+        PUBLIC_DEFAULT_APP_SECRET => Err(AppSecretError::PublicDefault),
+        _ => Ok(()),
     }
 }
 
@@ -177,6 +215,21 @@ pub fn parse_port(frankenphp_server_name: Option<&str>, port_env: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_only_an_app_secret_that_is_not_public() {
+        assert_eq!(validate_app_secret("a-value-only-i-know"), Ok(()));
+        assert_eq!(validate_app_secret(""), Err(AppSecretError::Missing));
+        assert_eq!(validate_app_secret(" \n"), Err(AppSecretError::Missing));
+        assert_eq!(
+            validate_app_secret("dev-app-secret"),
+            Err(AppSecretError::PublicDefault)
+        );
+        assert_eq!(
+            validate_app_secret("dev-app-secret\n"),
+            Err(AppSecretError::PublicDefault)
+        );
+    }
 
     #[test]
     fn parses_frankenphp_server_name_ports() {

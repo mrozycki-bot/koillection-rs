@@ -4,7 +4,7 @@ use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
 use ring::digest::{digest, SHA256};
 use ring::rand::{SecureRandom, SystemRandom};
 
-const PREFIX: &str = "enc:v1:";
+pub(super) const PREFIX: &str = "enc:v1:";
 
 fn derive_key(secret: &str) -> LessSafeKey {
     let hashed = digest(
