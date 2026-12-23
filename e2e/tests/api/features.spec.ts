@@ -204,6 +204,12 @@ test.describe('@api-features Switched-off features', () => {
           for (const [feature, kind] of optional) {
             const found = expected.includes(feature);
             expect(results[feature], `${base}: ${feature}`).toHaveLength(found ? 1 : 0);
+            expect(results.totals[feature], `${base}: total of ${feature}`).toBe(found ? 1 : 0);
+            const section = await (
+              await client.get(`${base}?term=zebra&section=${feature}`)
+            ).json();
+            expect(section[feature], `${base}: only ${feature}`).toHaveLength(found ? 1 : 0);
+            expect(section.totals[feature], `${base}: only ${feature}`).toBe(found ? 1 : 0);
             const kinds = suggested.map((entry: { type: string }) => entry.type);
             expect(kinds.includes(kind), `${base}/autocomplete: ${kind}`).toBe(found);
           }
@@ -224,6 +230,7 @@ test.describe('@api-features Switched-off features', () => {
     test('the helpers of the owner pages answer 404 @api-features', async () => {
       const tagBatch = { tags: ['Zebra Tag'] };
       const helpers: [UserFeature, string, () => Promise<APIResponse>][] = [
+        ['tags', 'usage', () => alice.get('/api/tags/usage')],
         ['tags', 'unused', () => alice.get('/api/tags/unused')],
         ['tags', 'autocomplete', () => alice.get('/api/tags/autocomplete?q=zebra')],
         ['tags', 'display settings', () => alice.get(`${made.tag}/display-configuration`)],

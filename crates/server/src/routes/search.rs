@@ -3,11 +3,14 @@ use axum::Json;
 use chrono::NaiveDate;
 use koillection_shared::{
     AlbumDto, AutocompleteEntryDto, AutocompleteResultDto, CollectionDto, DatumType, ItemDto,
-    SearchNormalizer, SearchResultsDto, TagDto, WishlistDto,
+    SearchNormalizer, SearchResultsDto, SearchSection, SearchTotalsDto, TagDto, WishlistDto,
+    SEARCH_PAGE_SIZE,
 };
 use serde::Deserialize;
-use sqlx::PgPool;
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Postgres, QueryBuilder};
 
+use crate::api::content_negotiation::PaginationParams;
 use crate::api::error::ApiError;
 use crate::auth::extractor::{AuthUser, OptionalAuthUser};
 use crate::models::album::AlbumRow;
@@ -33,6 +36,12 @@ pub struct QuickSearchQuery {
     pub search_in_data: Option<bool>,
     #[serde(default, alias = "created_at")]
     pub created_at: Option<String>,
+    /// Page of every section, counted from 1.
+    #[serde(default)]
+    pub page: Option<u64>,
+    /// The only section to search, for loading its next page.
+    #[serde(default)]
+    pub section: Option<SearchSection>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -66,6 +75,7 @@ pub async fn quick_search(
         &query.term,
         search_in_data,
         query.created_at.as_deref(),
+        SearchPage::new(&query),
         None,
     )
     .await?;
@@ -112,6 +122,7 @@ pub async fn shared_quick_search(
         &query.term,
         search_in_data,
         query.created_at.as_deref(),
+        SearchPage::new(&query),
         Some(&vis),
     )
     .await?;
@@ -149,6 +160,7 @@ async fn run_quick_search(
     raw_term: &str,
     search_in_data: bool,
     created_at_str: Option<&str>,
+    page: SearchPage,
     visibilities: Option<&[String]>,
 ) -> Result<SearchResultsDto, ApiError> {
     let owner_id = owner.id.trim();
@@ -172,6 +184,7 @@ async fn run_quick_search(
             tags: Vec::new(),
             albums: Vec::new(),
             wishlists: Vec::new(),
+            totals: SearchTotalsDto::default(),
         });
     }
 
@@ -181,44 +194,55 @@ async fn run_quick_search(
         .map(|s| (*s).to_string())
         .collect();
 
-    let collections = search_collections(
-        pool,
-        owner_id,
-        !trimmed.is_empty(),
-        &like_pattern,
-        search_in_data,
-        &searchable_types,
-        created_date,
-        visibilities,
-    )
-    .await?;
+    let (collections, collections_total) = if page.includes(SearchSection::Collections) {
+        search_collections(
+            pool,
+            owner_id,
+            !trimmed.is_empty(),
+            &like_pattern,
+            search_in_data,
+            &searchable_types,
+            created_date,
+            visibilities,
+            page,
+        )
+        .await?
+    } else {
+        Default::default()
+    };
 
-    let items = search_items(
-        pool,
-        owner_id,
-        !trimmed.is_empty(),
-        &like_pattern,
-        search_in_data,
-        &searchable_types,
-        created_date,
-        visibilities,
-    )
-    .await?;
+    let (items, items_total) = if page.includes(SearchSection::Items) {
+        search_items(
+            pool,
+            owner_id,
+            !trimmed.is_empty(),
+            &like_pattern,
+            search_in_data,
+            &searchable_types,
+            created_date,
+            visibilities,
+            page,
+        )
+        .await?
+    } else {
+        Default::default()
+    };
 
-    let tags = if features.tags {
+    let (tags, tags_total) = if features.tags && page.includes(SearchSection::Tags) {
         search_tags(
             pool,
             owner_id,
             !trimmed.is_empty(),
             &like_pattern,
             visibilities,
+            page,
         )
         .await?
     } else {
-        Vec::new()
+        Default::default()
     };
 
-    let albums = if features.albums {
+    let (albums, albums_total) = if features.albums && page.includes(SearchSection::Albums) {
         search_albums(
             pool,
             owner_id,
@@ -226,25 +250,28 @@ async fn run_quick_search(
             &like_pattern,
             created_date,
             visibilities,
+            page,
         )
         .await?
     } else {
-        Vec::new()
+        Default::default()
     };
 
-    let wishlists = if features.wishlists {
-        search_wishlists(
-            pool,
-            owner_id,
-            !trimmed.is_empty(),
-            &like_pattern,
-            created_date,
-            visibilities,
-        )
-        .await?
-    } else {
-        Vec::new()
-    };
+    let (wishlists, wishlists_total) =
+        if features.wishlists && page.includes(SearchSection::Wishlists) {
+            search_wishlists(
+                pool,
+                owner_id,
+                !trimmed.is_empty(),
+                &like_pattern,
+                created_date,
+                visibilities,
+                page,
+            )
+            .await?
+        } else {
+            Default::default()
+        };
 
     Ok(SearchResultsDto {
         term: trimmed.to_string(),
@@ -254,7 +281,72 @@ async fn run_quick_search(
         tags,
         albums,
         wishlists,
+        totals: SearchTotalsDto {
+            collections: collections_total,
+            items: items_total,
+            tags: tags_total,
+            albums: albums_total,
+            wishlists: wishlists_total,
+        },
     })
+}
+
+/// Which part of the results to load.
+#[derive(Debug, Clone, Copy)]
+struct SearchPage {
+    page: u64,
+    section: Option<SearchSection>,
+}
+
+impl SearchPage {
+    fn new(query: &QuickSearchQuery) -> Self {
+        Self {
+            page: query.page.unwrap_or(1),
+            section: query.section,
+        }
+    }
+
+    fn includes(self, section: SearchSection) -> bool {
+        self.section.is_none_or(|only| only == section)
+    }
+
+    /// Loads one page and the number of all entries. `push_filter` adds everything after `FROM`,
+    /// and `order_by` has to end with the id.
+    async fn fetch<R>(
+        self,
+        pool: &PgPool,
+        columns: &str,
+        order_by: &str,
+        push_filter: impl Fn(&mut QueryBuilder<'_, Postgres>),
+    ) -> Result<(Vec<R>, u64), ApiError>
+    where
+        R: for<'r> sqlx::FromRow<'r, PgRow> + Send + Unpin,
+    {
+        let mut count_qb = QueryBuilder::new("SELECT COUNT(*) FROM ");
+        push_filter(&mut count_qb);
+        let total: i64 = count_qb
+            .build_query_scalar()
+            .fetch_one(pool)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+        let page = PaginationParams {
+            page: Some(self.page),
+            items_per_page: Some(SEARCH_PAGE_SIZE as u64),
+        };
+        let mut qb = QueryBuilder::new(format!("SELECT {columns} FROM "));
+        push_filter(&mut qb);
+        qb.push(format!(" ORDER BY {order_by} LIMIT "));
+        qb.push_bind(page.items_per_page() as i64);
+        qb.push(" OFFSET ");
+        qb.push_bind(page.offset() as i64);
+        let rows = qb
+            .build_query_as()
+            .fetch_all(pool)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+        Ok((rows, total.unsigned_abs()))
+    }
 }
 
 // Internal helper grouping normalized query, datum-search flags, date filter, and visibility scope.
@@ -271,57 +363,58 @@ async fn search_collections(
     searchable_types: &[String],
     created_date: Option<NaiveDate>,
     visibilities: Option<&[String]>,
-) -> Result<Vec<CollectionDto>, ApiError> {
-    let mut qb = sqlx::QueryBuilder::<sqlx::Postgres>::new(format!(
-        "SELECT {COLLECTION_SELECT_COLUMNS} FROM koi_collection c WHERE c.owner_id = "
-    ));
-    qb.push_bind(owner_id.to_string());
+    page: SearchPage,
+) -> Result<(Vec<CollectionDto>, u64), ApiError> {
+    let push_filter = |qb: &mut QueryBuilder<'_, Postgres>| {
+        qb.push("koi_collection c WHERE c.owner_id = ");
+        qb.push_bind(owner_id.to_string());
 
-    if let Some(vis) = visibilities {
-        qb.push(" AND c.final_visibility = ANY(");
-        qb.push_bind(vis.to_vec());
-        qb.push(")");
-    }
-
-    if has_term {
-        if search_in_data {
-            qb.push(" AND (c.normalized_title LIKE ");
-            qb.push_bind(like_pattern.to_string());
-            qb.push(" OR EXISTS (SELECT 1 FROM koi_datum d WHERE d.collection_id = c.id AND d.type = ANY(");
-            qb.push_bind(searchable_types.to_vec());
+        if let Some(vis) = visibilities {
+            qb.push(" AND c.final_visibility = ANY(");
+            qb.push_bind(vis.to_vec());
             qb.push(")");
-            if let Some(vis) = visibilities {
-                qb.push(" AND d.final_visibility = ANY(");
-                qb.push_bind(vis.to_vec());
-                qb.push(")");
-            }
-            qb.push(" AND d.normalized_value LIKE ");
-            qb.push_bind(like_pattern.to_string());
-            qb.push("))");
-        } else {
-            qb.push(" AND c.normalized_title LIKE ");
-            qb.push_bind(like_pattern.to_string());
         }
-    }
 
-    if let Some(date) = created_date {
-        let start = date.and_hms_opt(0, 0, 0).expect("valid start time");
-        let end = date.and_hms_opt(23, 59, 59).expect("valid end time");
-        qb.push(" AND c.created_at BETWEEN ");
-        qb.push_bind(start);
-        qb.push(" AND ");
-        qb.push_bind(end);
-    }
+        if has_term {
+            if search_in_data {
+                qb.push(" AND (c.normalized_title LIKE ");
+                qb.push_bind(like_pattern.to_string());
+                qb.push(" OR EXISTS (SELECT 1 FROM koi_datum d WHERE d.collection_id = c.id AND d.type = ANY(");
+                qb.push_bind(searchable_types.to_vec());
+                qb.push(")");
+                if let Some(vis) = visibilities {
+                    qb.push(" AND d.final_visibility = ANY(");
+                    qb.push_bind(vis.to_vec());
+                    qb.push(")");
+                }
+                qb.push(" AND d.normalized_value LIKE ");
+                qb.push_bind(like_pattern.to_string());
+                qb.push("))");
+            } else {
+                qb.push(" AND c.normalized_title LIKE ");
+                qb.push_bind(like_pattern.to_string());
+            }
+        }
 
-    qb.push(" ORDER BY c.title ASC LIMIT 100");
+        if let Some(date) = created_date {
+            let start = date.and_hms_opt(0, 0, 0).expect("valid start time");
+            let end = date.and_hms_opt(23, 59, 59).expect("valid end time");
+            qb.push(" AND c.created_at BETWEEN ");
+            qb.push_bind(start);
+            qb.push(" AND ");
+            qb.push_bind(end);
+        }
+    };
+    let (rows, total): (Vec<CollectionRow>, u64) = page
+        .fetch(
+            pool,
+            COLLECTION_SELECT_COLUMNS,
+            "c.title ASC, c.id ASC",
+            push_filter,
+        )
+        .await?;
 
-    let rows: Vec<CollectionRow> = qb
-        .build_query_as()
-        .fetch_all(pool)
-        .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    hydrate_collection_dtos(pool, &rows).await
+    Ok((hydrate_collection_dtos(pool, &rows).await?, total))
 }
 
 // Internal helper grouping normalized query, datum-search flags, date filter, and visibility scope.
@@ -338,59 +431,60 @@ async fn search_items(
     searchable_types: &[String],
     created_date: Option<NaiveDate>,
     visibilities: Option<&[String]>,
-) -> Result<Vec<ItemDto>, ApiError> {
-    let mut qb = sqlx::QueryBuilder::<sqlx::Postgres>::new(format!(
-        "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i WHERE i.owner_id = "
-    ));
-    qb.push_bind(owner_id.to_string());
+    page: SearchPage,
+) -> Result<(Vec<ItemDto>, u64), ApiError> {
+    let push_filter = |qb: &mut QueryBuilder<'_, Postgres>| {
+        qb.push("koi_item i WHERE i.owner_id = ");
+        qb.push_bind(owner_id.to_string());
 
-    if let Some(vis) = visibilities {
-        qb.push(" AND i.final_visibility = ANY(");
-        qb.push_bind(vis.to_vec());
-        qb.push(")");
-    }
-
-    if has_term {
-        if search_in_data {
-            qb.push(" AND (i.normalized_name LIKE ");
-            qb.push_bind(like_pattern.to_string());
-            qb.push(
-                " OR EXISTS (SELECT 1 FROM koi_datum d WHERE d.item_id = i.id AND d.type = ANY(",
-            );
-            qb.push_bind(searchable_types.to_vec());
+        if let Some(vis) = visibilities {
+            qb.push(" AND i.final_visibility = ANY(");
+            qb.push_bind(vis.to_vec());
             qb.push(")");
-            if let Some(vis) = visibilities {
-                qb.push(" AND d.final_visibility = ANY(");
-                qb.push_bind(vis.to_vec());
-                qb.push(")");
-            }
-            qb.push(" AND d.normalized_value LIKE ");
-            qb.push_bind(like_pattern.to_string());
-            qb.push("))");
-        } else {
-            qb.push(" AND i.normalized_name LIKE ");
-            qb.push_bind(like_pattern.to_string());
         }
-    }
 
-    if let Some(date) = created_date {
-        let start = date.and_hms_opt(0, 0, 0).expect("valid start time");
-        let end = date.and_hms_opt(23, 59, 59).expect("valid end time");
-        qb.push(" AND i.created_at BETWEEN ");
-        qb.push_bind(start);
-        qb.push(" AND ");
-        qb.push_bind(end);
-    }
+        if has_term {
+            if search_in_data {
+                qb.push(" AND (i.normalized_name LIKE ");
+                qb.push_bind(like_pattern.to_string());
+                qb.push(
+                    " OR EXISTS (SELECT 1 FROM koi_datum d WHERE d.item_id = i.id AND d.type = ANY(",
+                );
+                qb.push_bind(searchable_types.to_vec());
+                qb.push(")");
+                if let Some(vis) = visibilities {
+                    qb.push(" AND d.final_visibility = ANY(");
+                    qb.push_bind(vis.to_vec());
+                    qb.push(")");
+                }
+                qb.push(" AND d.normalized_value LIKE ");
+                qb.push_bind(like_pattern.to_string());
+                qb.push("))");
+            } else {
+                qb.push(" AND i.normalized_name LIKE ");
+                qb.push_bind(like_pattern.to_string());
+            }
+        }
 
-    qb.push(" ORDER BY i.name ASC LIMIT 200");
+        if let Some(date) = created_date {
+            let start = date.and_hms_opt(0, 0, 0).expect("valid start time");
+            let end = date.and_hms_opt(23, 59, 59).expect("valid end time");
+            qb.push(" AND i.created_at BETWEEN ");
+            qb.push_bind(start);
+            qb.push(" AND ");
+            qb.push_bind(end);
+        }
+    };
+    let (rows, total): (Vec<ItemRow>, u64) = page
+        .fetch(
+            pool,
+            ITEM_SELECT_COLUMNS_ALIASED,
+            "i.name ASC, i.id ASC",
+            push_filter,
+        )
+        .await?;
 
-    let rows: Vec<ItemRow> = qb
-        .build_query_as()
-        .fetch_all(pool)
-        .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    Ok(rows.into_iter().map(|r| r.to_dto()).collect())
+    Ok((rows.into_iter().map(|r| r.to_dto()).collect(), total))
 }
 
 async fn search_tags(
@@ -399,33 +493,30 @@ async fn search_tags(
     has_term: bool,
     like_pattern: &str,
     visibilities: Option<&[String]>,
-) -> Result<Vec<TagDto>, ApiError> {
+    page: SearchPage,
+) -> Result<(Vec<TagDto>, u64), ApiError> {
     if !has_term {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
 
-    let mut qb = sqlx::QueryBuilder::<sqlx::Postgres>::new(format!(
-        "SELECT {TAG_SELECT_COLUMNS} FROM koi_tag WHERE owner_id = "
-    ));
-    qb.push_bind(owner_id.to_string());
+    let push_filter = |qb: &mut QueryBuilder<'_, Postgres>| {
+        qb.push("koi_tag WHERE owner_id = ");
+        qb.push_bind(owner_id.to_string());
 
-    if let Some(vis) = visibilities {
-        qb.push(" AND visibility = ANY(");
-        qb.push_bind(vis.to_vec());
-        qb.push(")");
-    }
+        if let Some(vis) = visibilities {
+            qb.push(" AND visibility = ANY(");
+            qb.push_bind(vis.to_vec());
+            qb.push(")");
+        }
 
-    qb.push(" AND normalized_label LIKE ");
-    qb.push_bind(like_pattern.to_string());
-    qb.push(" ORDER BY label ASC LIMIT 100");
+        qb.push(" AND normalized_label LIKE ");
+        qb.push_bind(like_pattern.to_string());
+    };
+    let (rows, total): (Vec<TagRow>, u64) = page
+        .fetch(pool, TAG_SELECT_COLUMNS, "label ASC, id ASC", push_filter)
+        .await?;
 
-    let rows: Vec<TagRow> = qb
-        .build_query_as()
-        .fetch_all(pool)
-        .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    Ok(rows.into_iter().map(|r| r.to_dto()).collect())
+    Ok((rows.into_iter().map(|r| r.to_dto()).collect(), total))
 }
 
 async fn search_albums(
@@ -435,41 +526,37 @@ async fn search_albums(
     like_pattern: &str,
     created_date: Option<NaiveDate>,
     visibilities: Option<&[String]>,
-) -> Result<Vec<AlbumDto>, ApiError> {
-    let mut qb = sqlx::QueryBuilder::<sqlx::Postgres>::new(format!(
-        "SELECT {ALBUM_SELECT_COLUMNS} FROM koi_album WHERE owner_id = "
-    ));
-    qb.push_bind(owner_id.to_string());
+    page: SearchPage,
+) -> Result<(Vec<AlbumDto>, u64), ApiError> {
+    let push_filter = |qb: &mut QueryBuilder<'_, Postgres>| {
+        qb.push("koi_album WHERE owner_id = ");
+        qb.push_bind(owner_id.to_string());
 
-    if let Some(vis) = visibilities {
-        qb.push(" AND final_visibility = ANY(");
-        qb.push_bind(vis.to_vec());
-        qb.push(")");
-    }
+        if let Some(vis) = visibilities {
+            qb.push(" AND final_visibility = ANY(");
+            qb.push_bind(vis.to_vec());
+            qb.push(")");
+        }
 
-    if has_term {
-        qb.push(" AND normalized_title LIKE ");
-        qb.push_bind(like_pattern.to_string());
-    }
+        if has_term {
+            qb.push(" AND normalized_title LIKE ");
+            qb.push_bind(like_pattern.to_string());
+        }
 
-    if let Some(date) = created_date {
-        let start = date.and_hms_opt(0, 0, 0).expect("valid start time");
-        let end = date.and_hms_opt(23, 59, 59).expect("valid end time");
-        qb.push(" AND created_at BETWEEN ");
-        qb.push_bind(start);
-        qb.push(" AND ");
-        qb.push_bind(end);
-    }
+        if let Some(date) = created_date {
+            let start = date.and_hms_opt(0, 0, 0).expect("valid start time");
+            let end = date.and_hms_opt(23, 59, 59).expect("valid end time");
+            qb.push(" AND created_at BETWEEN ");
+            qb.push_bind(start);
+            qb.push(" AND ");
+            qb.push_bind(end);
+        }
+    };
+    let (rows, total): (Vec<AlbumRow>, u64) = page
+        .fetch(pool, ALBUM_SELECT_COLUMNS, "title ASC, id ASC", push_filter)
+        .await?;
 
-    qb.push(" ORDER BY title ASC LIMIT 100");
-
-    let rows: Vec<AlbumRow> = qb
-        .build_query_as()
-        .fetch_all(pool)
-        .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    Ok(rows.into_iter().map(|r| r.to_dto()).collect())
+    Ok((rows.into_iter().map(|r| r.to_dto()).collect(), total))
 }
 
 async fn search_wishlists(
@@ -479,41 +566,42 @@ async fn search_wishlists(
     like_pattern: &str,
     created_date: Option<NaiveDate>,
     visibilities: Option<&[String]>,
-) -> Result<Vec<WishlistDto>, ApiError> {
-    let mut qb = sqlx::QueryBuilder::<sqlx::Postgres>::new(format!(
-        "SELECT {WISHLIST_SELECT_COLUMNS} FROM koi_wishlist WHERE owner_id = "
-    ));
-    qb.push_bind(owner_id.to_string());
+    page: SearchPage,
+) -> Result<(Vec<WishlistDto>, u64), ApiError> {
+    let push_filter = |qb: &mut QueryBuilder<'_, Postgres>| {
+        qb.push("koi_wishlist WHERE owner_id = ");
+        qb.push_bind(owner_id.to_string());
 
-    if let Some(vis) = visibilities {
-        qb.push(" AND final_visibility = ANY(");
-        qb.push_bind(vis.to_vec());
-        qb.push(")");
-    }
+        if let Some(vis) = visibilities {
+            qb.push(" AND final_visibility = ANY(");
+            qb.push_bind(vis.to_vec());
+            qb.push(")");
+        }
 
-    if has_term {
-        qb.push(" AND normalized_name LIKE ");
-        qb.push_bind(like_pattern.to_string());
-    }
+        if has_term {
+            qb.push(" AND normalized_name LIKE ");
+            qb.push_bind(like_pattern.to_string());
+        }
 
-    if let Some(date) = created_date {
-        let start = date.and_hms_opt(0, 0, 0).expect("valid start time");
-        let end = date.and_hms_opt(23, 59, 59).expect("valid end time");
-        qb.push(" AND created_at BETWEEN ");
-        qb.push_bind(start);
-        qb.push(" AND ");
-        qb.push_bind(end);
-    }
+        if let Some(date) = created_date {
+            let start = date.and_hms_opt(0, 0, 0).expect("valid start time");
+            let end = date.and_hms_opt(23, 59, 59).expect("valid end time");
+            qb.push(" AND created_at BETWEEN ");
+            qb.push_bind(start);
+            qb.push(" AND ");
+            qb.push_bind(end);
+        }
+    };
+    let (rows, total): (Vec<WishlistRow>, u64) = page
+        .fetch(
+            pool,
+            WISHLIST_SELECT_COLUMNS,
+            "name ASC, id ASC",
+            push_filter,
+        )
+        .await?;
 
-    qb.push(" ORDER BY name ASC LIMIT 100");
-
-    let rows: Vec<WishlistRow> = qb
-        .build_query_as()
-        .fetch_all(pool)
-        .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    Ok(rows.into_iter().map(|r| r.to_dto()).collect())
+    Ok((rows.into_iter().map(|r| r.to_dto()).collect(), total))
 }
 
 #[derive(Debug, Clone)]

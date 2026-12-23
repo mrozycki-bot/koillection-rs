@@ -13,6 +13,45 @@ pub struct SearchResultsDto {
     pub tags: Vec<TagDto>,
     pub albums: Vec<AlbumDto>,
     pub wishlists: Vec<WishlistDto>,
+    pub totals: SearchTotalsDto,
+}
+
+/// Entries per page in each section of [`SearchResultsDto`].
+pub const SEARCH_PAGE_SIZE: usize = 200;
+
+/// Numbers of all matching entries, of which [`SearchResultsDto`] holds one page. Sections that
+/// were not asked for are 0.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchTotalsDto {
+    pub collections: u64,
+    pub items: u64,
+    pub tags: u64,
+    pub albums: u64,
+    pub wishlists: u64,
+}
+
+/// A group of entries in the results of the quick search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchSection {
+    Collections,
+    Items,
+    Tags,
+    Albums,
+    Wishlists,
+}
+
+impl SearchSection {
+    /// Name in the `section` parameter.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Collections => "collections",
+            Self::Items => "items",
+            Self::Tags => "tags",
+            Self::Albums => "albums",
+            Self::Wishlists => "wishlists",
+        }
+    }
 }
 
 /// Single autocomplete suggestion returned by `/api/search/autocomplete`.

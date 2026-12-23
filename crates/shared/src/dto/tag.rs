@@ -59,6 +59,36 @@ pub struct TagDto {
     pub updated_at: Option<String>,
 }
 
+/// Category as shown next to a tag in [`TagUsageDto`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagUsageCategoryDto {
+    pub id: String,
+    pub label: String,
+    pub color: String,
+}
+
+/// A tag with the number of items that have it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagUsageDto {
+    pub id: String,
+    pub label: String,
+    pub description: Option<String>,
+    pub category: Option<TagUsageCategoryDto>,
+    pub item_count: u64,
+}
+
+/// One page of `GET /api/tags/usage`, used only by the web app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagUsagePageDto {
+    pub tags: Vec<TagUsageDto>,
+    /// Number of matching tags on all pages.
+    pub total: u64,
+    /// Number of all items of the user, with or without tags.
+    pub total_items: u64,
+}
+
 /// Request payload for `POST /api/tags`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

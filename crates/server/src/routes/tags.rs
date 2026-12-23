@@ -10,7 +10,8 @@ use koillection_shared::{
     extract_id_from_iri, item_iri, tag_category_iri, tag_iri, BatchTaggingRequest,
     BatchTaggingResponse, ConstraintViolation, DeleteUnusedTagsResponse,
     DisplayConfigurationSpaDto, Feature, SearchNormalizer, TagAutocompleteItem, TagCreateRequest,
-    TagDto, TagUpdateRequest, UnusedTagsDto, Visibility,
+    TagDto, TagUpdateRequest, TagUsageCategoryDto, TagUsageDto, TagUsagePageDto, UnusedTagsDto,
+    Visibility,
 };
 use serde::Deserialize;
 use sqlx::{Postgres, QueryBuilder, Transaction};
@@ -180,6 +181,85 @@ pub async fn list_tags(
         },
         |t| tag_iri(&t.id),
     ))
+}
+
+/// `GET /api/tags/usage` (web app only: the tags with their categories and numbers of items, most
+/// used first like on the tags page of PHP)
+pub async fn list_tag_usage(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Query(query): Query<TagListQuery>,
+) -> Result<Json<TagUsagePageDto>, ApiError> {
+    require_feature(&auth.user, Feature::Tags)?;
+
+    let owner_id = auth.user.id.trim();
+    let pagination = query.pagination();
+    let label = SearchNormalizer::normalize(query.label.as_deref().unwrap_or_default().trim());
+    let label_pattern = format!("%{label}%");
+
+    let (total, total_items): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM koi_tag \
+                 WHERE owner_id = $1 AND ($2 = '%%' OR normalized_label LIKE $2)), \
+                (SELECT COUNT(*) FROM koi_item WHERE owner_id = $1)",
+    )
+    .bind(owner_id)
+    .bind(&label_pattern)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    #[derive(sqlx::FromRow)]
+    struct TagUsageRow {
+        id: String,
+        label: String,
+        description: Option<String>,
+        category_id: Option<String>,
+        category_label: Option<String>,
+        category_color: Option<String>,
+        item_count: i64,
+    }
+
+    let rows: Vec<TagUsageRow> = sqlx::query_as(
+        "SELECT t.id, t.label, t.description, c.id AS category_id, c.label AS category_label, \
+                c.color AS category_color, COUNT(it.item_id) AS item_count \
+         FROM koi_tag t \
+         LEFT JOIN koi_tag_category c ON c.id = t.category_id \
+         LEFT JOIN koi_item_tag it ON it.tag_id = t.id \
+         WHERE t.owner_id = $1 AND ($2 = '%%' OR t.normalized_label LIKE $2) \
+         GROUP BY t.id, c.id \
+         ORDER BY item_count DESC, t.label ASC, t.id ASC LIMIT $3 OFFSET $4",
+    )
+    .bind(owner_id)
+    .bind(&label_pattern)
+    .bind(pagination.items_per_page() as i64)
+    .bind(pagination.offset() as i64)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let tags = rows
+        .into_iter()
+        .map(|row| TagUsageDto {
+            id: row.id.trim().to_string(),
+            label: row.label,
+            description: row.description,
+            category: row
+                .category_id
+                .zip(row.category_label)
+                .zip(row.category_color)
+                .map(|((id, label), color)| TagUsageCategoryDto {
+                    id: id.trim().to_string(),
+                    label,
+                    color,
+                }),
+            item_count: row.item_count.unsigned_abs(),
+        })
+        .collect();
+    Ok(Json(TagUsagePageDto {
+        tags,
+        total: total.unsigned_abs(),
+        total_items: total_items.unsigned_abs(),
+    }))
 }
 
 async fn insert_tag_in_tx(

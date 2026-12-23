@@ -174,6 +174,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/tags/unused",
             get(tags::get_unused_tags).delete(tags::delete_unused_tags),
         )
+        .route("/api/tags/usage", get(tags::list_tag_usage))
         .route("/api/tags/autocomplete", get(tags::autocomplete_tags))
         .route(
             "/api/tags/{id}",
