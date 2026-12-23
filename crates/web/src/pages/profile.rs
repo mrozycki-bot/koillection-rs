@@ -69,6 +69,7 @@ pub fn profile_page() -> Html {
     let username = use_state(String::new);
     let email = use_state(String::new);
     let password = use_state(String::new);
+    let current_password = use_state(String::new);
     let timezone = use_state(|| "UTC".to_string());
     let date_format = use_state(|| "Y-m-d".to_string());
     let currency = use_state(|| "EUR".to_string());
@@ -110,6 +111,7 @@ pub fn profile_page() -> Html {
         let username = username.clone();
         let email = email.clone();
         let password = password.clone();
+        let current_password = current_password.clone();
         let timezone = timezone.clone();
         let date_format = date_format.clone();
         let currency = currency.clone();
@@ -129,6 +131,7 @@ pub fn profile_page() -> Html {
                 username: Some((*username).clone()),
                 email: Some((*email).clone()),
                 password: pw_opt,
+                current_password: Some((*current_password).clone()).filter(|pw| !pw.is_empty()),
                 timezone: Some((*timezone).clone()),
                 date_format: Some((*date_format).clone()),
                 currency: Some((*currency).clone()),
@@ -141,12 +144,14 @@ pub fn profile_page() -> Html {
             let error = error.clone();
             let success = success.clone();
             let password = password.clone();
+            let current_password = current_password.clone();
             spawn_local(async move {
                 match api::update_me(&payload).await {
                     Ok(updated) => {
                         auth.dispatch(AuthAction::SetUser(me_to_summary(&updated)));
                         me.set(Some(updated));
                         password.set(String::new());
+                        current_password.set(String::new());
                         success.set(Some("Profile saved successfully.".to_string()));
                     }
                     Err(err) => error.set(Some(err)),
@@ -308,10 +313,27 @@ pub fn profile_page() -> Html {
                             <input
                                 id="profile_password"
                                 type="password"
+                                autocomplete="new-password"
                                 data-testid="profile-password-input"
                                 value={(*password).clone()}
                                 oninput={Callback::from(move |e: InputEvent| {
                                     password.set(e.target_unchecked_into::<HtmlInputElement>().value());
+                                })}
+                            />
+                        </div>
+
+                        <div class="form-group">
+                            <label for="profile_current_password">
+                                {"Current Password (needed to change your password or email)"}
+                            </label>
+                            <input
+                                id="profile_current_password"
+                                type="password"
+                                autocomplete="current-password"
+                                data-testid="profile-current-password-input"
+                                value={(*current_password).clone()}
+                                oninput={Callback::from(move |e: InputEvent| {
+                                    current_password.set(e.target_unchecked_into::<HtmlInputElement>().value());
                                 })}
                             />
                         </div>

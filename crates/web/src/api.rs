@@ -1,4 +1,6 @@
-use gloo_net::http::Request;
+use std::cell::RefCell;
+
+use gloo_net::http::{Request, RequestBuilder, Response};
 use gloo_storage::{LocalStorage, Storage};
 use koillection_shared::{
     AdminConfigurationDto, AdminConfigurationUpdateRequest, AdminDashboardDto, AdminErrorDto,
@@ -30,118 +32,91 @@ use koillection_shared::{
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use web_sys::{File, FormData};
+use yew::Callback;
 
-const TOKEN_STORAGE_KEY: &str = "koillection_jwt_token";
+/// Where earlier versions kept the token. The login now lives only in the `HttpOnly` cookie.
+const LEGACY_TOKEN_STORAGE_KEY: &str = "koillection_jwt_token";
 
-pub fn get_stored_token() -> Option<String> {
-    LocalStorage::get::<String>(TOKEN_STORAGE_KEY)
-        .ok()
-        .filter(|t| !t.is_empty())
+thread_local! {
+    static ON_UNAUTHORIZED: RefCell<Option<Callback<()>>> = const { RefCell::new(None) };
 }
 
-pub fn set_stored_token(token: &str) {
-    let _ = LocalStorage::set(TOKEN_STORAGE_KEY, token);
+/// Removes the token that earlier versions left in localStorage.
+pub fn remove_legacy_stored_token() {
+    LocalStorage::delete(LEGACY_TOKEN_STORAGE_KEY);
 }
 
-pub fn clear_stored_token() {
-    LocalStorage::delete(TOKEN_STORAGE_KEY);
+/// Registers what to do when the server answers 401, which means that the login has ended.
+pub fn set_on_unauthorized(callback: Callback<()>) {
+    ON_UNAUTHORIZED.with_borrow_mut(|slot| *slot = Some(callback));
 }
 
-fn auth_header() -> Option<String> {
-    get_stored_token().map(|t| format!("Bearer {t}"))
-}
-
-async fn get_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
-    let mut builder = Request::get(url).header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<T>()
-        .await
-        .map_err(|err| format!("Failed to decode response: {err}"))
-}
-
-async fn post_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
-    let mut builder = Request::post(url).header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .json(body)
-        .map_err(|err| format!("Serialization error: {err}"))?
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<T>()
-        .await
-        .map_err(|err| format!("Failed to decode response: {err}"))
-}
-
-async fn put_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
-    let mut builder = Request::put(url).header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .json(body)
-        .map_err(|err| format!("Serialization error: {err}"))?
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<T>()
-        .await
-        .map_err(|err| format!("Failed to decode response: {err}"))
-}
-
-async fn patch_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
-    let mut builder = Request::patch(url)
-        .header("Accept", "application/json")
-        .header("Content-Type", "application/merge-patch+json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let serialized =
-        serde_json::to_string(body).map_err(|err| format!("Serialization error: {err}"))?;
-    let resp = builder
-        .body(serialized)
+/// Sends a request and turns every unsuccessful response into an error message.
+async fn send(request: Result<Request, gloo_net::Error>) -> Result<Response, String> {
+    let resp = request
         .map_err(|err| format!("Request build error: {err}"))?
         .send()
         .await
         .map_err(|err| format!("Network error: {err}"))?;
+    if resp.status() == 401 {
+        if let Some(callback) = ON_UNAUTHORIZED.with_borrow(Clone::clone) {
+            callback.emit(());
+        }
+    }
     if !resp.ok() {
         return Err(extract_error_message(resp).await);
     }
-    resp.json::<T>()
+    Ok(resp)
+}
+
+async fn send_for_json<T: DeserializeOwned>(
+    request: Result<Request, gloo_net::Error>,
+) -> Result<T, String> {
+    send(request)
+        .await?
+        .json::<T>()
         .await
         .map_err(|err| format!("Failed to decode response: {err}"))
 }
 
+async fn get_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
+    send_for_json(accept_json(Request::get(url)).build()).await
+}
+
+async fn post_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
+    send_for_json(accept_json(Request::post(url)).json(body)).await
+}
+
+async fn put_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
+    send_for_json(accept_json(Request::put(url)).json(body)).await
+}
+
+async fn patch_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
+    let serialized =
+        serde_json::to_string(body).map_err(|err| format!("Serialization error: {err}"))?;
+    send_for_json(
+        accept_json(Request::patch(url))
+            .header("Content-Type", "application/merge-patch+json")
+            .body(serialized),
+    )
+    .await
+}
+
 async fn delete_req(url: &str) -> Result<(), String> {
-    let mut builder = Request::delete(url).header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
+    send(accept_json(Request::delete(url)).build()).await?;
     Ok(())
+}
+
+async fn delete_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
+    send_for_json(accept_json(Request::delete(url)).build()).await
+}
+
+async fn post_form<T: DeserializeOwned>(url: &str, form: FormData) -> Result<T, String> {
+    send_for_json(accept_json(Request::post(url)).body(form)).await
+}
+
+fn accept_json(builder: RequestBuilder) -> RequestBuilder {
+    builder.header("Accept", "application/json")
 }
 
 async fn upload_file<T: DeserializeOwned>(
@@ -153,23 +128,7 @@ async fn upload_file<T: DeserializeOwned>(
     form_data
         .append_with_blob_and_filename(field_name, file, &file.name())
         .map_err(|_| "Failed to append file to FormData".to_string())?;
-
-    let mut builder = Request::post(url).header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .body(form_data)
-        .map_err(|err| format!("Request build error: {err}"))?
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<T>()
-        .await
-        .map_err(|err| format!("Failed to decode response: {err}"))
+    post_form(url, form_data).await
 }
 
 // --- Auth ---
@@ -181,15 +140,11 @@ pub async fn fetch_auth_status() -> Result<AuthStatusResponse, String> {
 pub async fn submit_first_connection(
     req: &FirstConnectionRequest,
 ) -> Result<AuthSessionResponse, String> {
-    let session: AuthSessionResponse = post_json("/api/auth/first-connection", req).await?;
-    set_stored_token(&session.token);
-    Ok(session)
+    post_json("/api/auth/first-connection", req).await
 }
 
 pub async fn submit_login(req: &LoginRequest) -> Result<AuthSessionResponse, String> {
-    let session: AuthSessionResponse = post_json("/api/auth/login", req).await?;
-    set_stored_token(&session.token);
-    Ok(session)
+    post_json("/api/auth/login", req).await
 }
 
 // --- Display Configurations ---
@@ -505,20 +460,7 @@ pub async fn fetch_tag_display_config(id: &str) -> Result<DisplayConfigurationSp
 }
 
 pub async fn delete_unused_tags() -> Result<DeleteUnusedTagsResponse, String> {
-    let mut builder = Request::delete("/api/tags/unused").header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<DeleteUnusedTagsResponse>()
-        .await
-        .map_err(|err| format!("Failed to decode response: {err}"))
+    delete_json("/api/tags/unused").await
 }
 
 pub async fn autocomplete_tags(q: &str) -> Result<Vec<TagAutocompleteItem>, String> {
@@ -927,12 +869,9 @@ pub async fn fetch_shared_statistics(username: &str) -> Result<StatisticsDto, St
     get_json(&format!("/api/shared/{username}/statistics")).await
 }
 
-pub async fn logout() {
-    let mut builder = Request::post("/api/auth/logout");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let _ = builder.send().await;
+pub async fn logout() -> Result<(), String> {
+    send(Request::post("/api/auth/logout").build()).await?;
+    Ok(())
 }
 
 pub async fn fetch_printable_list() -> Result<PrintableListDto, String> {
@@ -952,23 +891,11 @@ pub async fn upload_import_files(
             .map_err(|_| "Failed to append archive file".to_string())?;
     }
 
-    let url = format!("/api/collections/{collection_id}/imports/upload");
-    let mut builder = Request::post(&url).header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .body(form)
-        .map_err(|err| format!("Request body error: {err}"))?
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<ImportDraftDto>()
-        .await
-        .map_err(|err| format!("Failed to decode import draft: {err}"))
+    post_form(
+        &format!("/api/collections/{collection_id}/imports/upload"),
+        form,
+    )
+    .await
 }
 
 pub async fn fetch_import_draft(
@@ -1055,38 +982,13 @@ pub async fn import_scraper_file(scraper_type: &str, file: &File) -> Result<Scra
     form.append_with_blob_and_filename("file", file, &file.name())
         .map_err(|_| "Failed to append scraper file".to_string())?;
 
-    let mut builder = Request::post("/api/scrapers/import").header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .body(form)
-        .map_err(|err| format!("Failed to attach form body: {err}"))?
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<ScraperDto>()
-        .await
-        .map_err(|err| format!("Failed to decode imported scraper: {err}"))
+    post_form("/api/scrapers/import", form).await
 }
 
 pub async fn export_scraper_json(id: &str) -> Result<String, String> {
-    let mut builder =
-        Request::get(&format!("/api/scrapers/{id}/export")).header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.text()
+    send(accept_json(Request::get(&format!("/api/scrapers/{id}/export"))).build())
+        .await?
+        .text()
         .await
         .map_err(|err| format!("Failed to read exported scraper: {err}"))
 }
@@ -1115,23 +1017,7 @@ pub async fn scrape_file(
     form.append_with_str("scrapPrice", if scrap_price { "true" } else { "false" })
         .map_err(|_| "Failed to append scrapPrice".to_string())?;
 
-    let mut builder = Request::post(&format!("/api/scrapers/{scraper_id}/scrape"))
-        .header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .body(form)
-        .map_err(|err| format!("Failed to attach form body: {err}"))?
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<ScrapeResultDto>()
-        .await
-        .map_err(|err| format!("Failed to decode scrape result: {err}"))
+    post_form(&format!("/api/scrapers/{scraper_id}/scrape"), form).await
 }
 
 // --- Stage 11: Public Config, Profile/Settings & Admin ---
@@ -1149,42 +1035,11 @@ pub async fn update_me(payload: &MeUpdateRequest) -> Result<MeDto, String> {
 }
 
 pub async fn upload_me_avatar(file: &File) -> Result<MeDto, String> {
-    let form = FormData::new().map_err(|_| "Failed to create FormData".to_string())?;
-    form.append_with_blob_and_filename("file", file, &file.name())
-        .map_err(|_| "Failed to append file".to_string())?;
-    let mut builder = Request::post("/api/me/avatar").header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .body(form)
-        .map_err(|err| format!("Failed to attach form body: {err}"))?
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<MeDto>()
-        .await
-        .map_err(|err| format!("Failed to decode response: {err}"))
+    upload_file("/api/me/avatar", "file", file).await
 }
 
 pub async fn delete_me_avatar() -> Result<MeDto, String> {
-    let mut builder = Request::delete("/api/me/avatar").header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<MeDto>()
-        .await
-        .map_err(|err| format!("Failed to decode response: {err}"))
+    delete_json("/api/me/avatar").await
 }
 
 pub async fn fetch_admin_dashboard() -> Result<AdminDashboardDto, String> {
@@ -1225,44 +1080,11 @@ pub async fn update_admin_configuration(
 }
 
 pub async fn upload_admin_logo(file: &File) -> Result<AdminConfigurationDto, String> {
-    let form = FormData::new().map_err(|_| "Failed to create FormData".to_string())?;
-    form.append_with_blob_and_filename("file", file, &file.name())
-        .map_err(|_| "Failed to append file".to_string())?;
-    let mut builder =
-        Request::post("/api/admin/configuration/logo").header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .body(form)
-        .map_err(|err| format!("Failed to attach form body: {err}"))?
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<AdminConfigurationDto>()
-        .await
-        .map_err(|err| format!("Failed to decode response: {err}"))
+    upload_file("/api/admin/configuration/logo", "file", file).await
 }
 
 pub async fn delete_admin_logo() -> Result<AdminConfigurationDto, String> {
-    let mut builder =
-        Request::delete("/api/admin/configuration/logo").header("Accept", "application/json");
-    if let Some(auth) = auth_header() {
-        builder = builder.header("Authorization", &auth);
-    }
-    let resp = builder
-        .send()
-        .await
-        .map_err(|err| format!("Network error: {err}"))?;
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
-    }
-    resp.json::<AdminConfigurationDto>()
-        .await
-        .map_err(|err| format!("Failed to decode response: {err}"))
+    delete_json("/api/admin/configuration/logo").await
 }
 
 pub async fn fetch_admin_errors() -> Result<Vec<AdminErrorDto>, String> {
@@ -1321,7 +1143,7 @@ pub async fn trigger_github_pages_export(
     .await
 }
 
-async fn extract_error_message(resp: gloo_net::http::Response) -> String {
+async fn extract_error_message(resp: Response) -> String {
     let status = resp.status();
     if let Ok(err_body) = resp.json::<ApiErrorBody>().await {
         if !err_body.detail.is_empty() {

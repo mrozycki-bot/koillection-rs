@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use koillection_shared::UserSummary;
+use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
 use crate::api;
@@ -46,19 +47,24 @@ impl Reducible for AuthState {
                 has_users: true,
                 user: Some(user),
             }),
-            AuthAction::Logout => {
-                api::clear_stored_token();
-                Rc::new(Self {
-                    loading: false,
-                    has_users: self.has_users,
-                    user: None,
-                })
-            }
+            AuthAction::Logout => Rc::new(Self {
+                loading: false,
+                has_users: self.has_users,
+                user: None,
+            }),
         }
     }
 }
 
 pub type AuthContext = UseReducerHandle<AuthState>;
+
+async fn load_auth_status(state: AuthContext) {
+    let (has_users, user) = match api::fetch_auth_status().await {
+        Ok(status) => (status.has_users, status.user),
+        Err(_) => (true, None),
+    };
+    state.dispatch(AuthAction::Loaded { has_users, user });
+}
 
 #[derive(Properties, PartialEq)]
 pub struct AuthProviderProps {
@@ -72,25 +78,14 @@ pub fn auth_provider(props: &AuthProviderProps) -> Html {
     {
         let state = state.clone();
         use_effect_with((), move |()| {
-            wasm_bindgen_futures::spawn_local(async move {
-                match api::fetch_auth_status().await {
-                    Ok(status) => {
-                        if !status.authenticated {
-                            api::clear_stored_token();
-                        }
-                        state.dispatch(AuthAction::Loaded {
-                            has_users: status.has_users,
-                            user: status.user,
-                        });
-                    }
-                    Err(_) => {
-                        state.dispatch(AuthAction::Loaded {
-                            has_users: true,
-                            user: None,
-                        });
-                    }
-                }
+            api::remove_legacy_stored_token();
+            // Pages of a signed-in user redirect to the login page once there is no user. Ask the
+            // server first: the 401 may belong to a request sent just before a new login.
+            api::set_on_unauthorized({
+                let state = state.clone();
+                Callback::from(move |()| spawn_local(load_auth_status(state.clone())))
             });
+            spawn_local(load_auth_status(state));
             || ()
         });
     }

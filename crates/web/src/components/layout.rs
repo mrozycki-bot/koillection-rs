@@ -24,6 +24,7 @@ pub fn app_layout(props: &LayoutProps) -> Html {
     let current_route = use_route::<Route>();
     let search_term = use_state(String::new);
     let autocomplete = use_state(|| Option::<AutocompleteResultDto>::None);
+    let logout_error = use_state(|| Option::<String>::None);
 
     if auth.loading {
         return html! { <div class="loading-screen">{"Loading Koillection..."}</div> };
@@ -38,13 +39,20 @@ pub fn app_layout(props: &LayoutProps) -> Html {
     let on_logout = {
         let auth = auth.clone();
         let navigator = navigator.clone();
+        let logout_error = logout_error.clone();
         Callback::from(move |_| {
             let auth = auth.clone();
             let navigator = navigator.clone();
+            let logout_error = logout_error.clone();
             spawn_local(async move {
-                api::logout().await;
-                auth.dispatch(AuthAction::Logout);
-                navigator.push(&Route::Login);
+                match api::logout().await {
+                    Ok(()) => {
+                        auth.dispatch(AuthAction::Logout);
+                        navigator.push(&Route::Login);
+                    }
+                    // Only the server can remove the cookie, so the user is still signed in
+                    Err(err) => logout_error.set(Some(err)),
+                }
             });
         })
     };
@@ -376,6 +384,11 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                     </div>
                 </header>
                 <main class="content">
+                    if let Some(ref err) = *logout_error {
+                        <div class="alert-error" data-testid="logout-error">
+                            { format!("Could not log out, you are still signed in. {err}") }
+                        </div>
+                    }
                     { for props.children.iter() }
                 </main>
             </div>
