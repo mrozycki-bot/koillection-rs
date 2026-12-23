@@ -135,4 +135,13 @@ just test-drop-in
 
 # Verify MySQL 8 -> PostgreSQL migration + koillection-rs boot & API parity
 just test-mysql-migration
+
+# Run the Nix flake checks / build a package in Docker
+just nix-check
+just nix-build koillection-server
+
+# Empty the Nix cache volume, nix_koillection_cache (the next build starts from scratch)
+just nix-gc
 ```
+
+When running Nix by hand, use `.` or `git+file:` as the flake reference, not `path:`. `path:` copies the whole folder, including `target/`, into the Nix store. Git references only see tracked files, so `git add` new files first.

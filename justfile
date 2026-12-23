@@ -2,6 +2,11 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 compose := "docker compose -f e2e/docker-compose.e2e.yml"
 
+# Always use a git+file: flake reference here. `path:` copies the whole folder,
+# including the multi-GB target/, into the Nix store on every source change.
+nix_docker := "docker run --rm -v '" + justfile_directory() + ":/src:ro' -v nix_koillection_cache:/nix nixos/nix:latest nix --extra-experimental-features 'nix-command flakes'"
+nix_flake := "git+file:///src"
+
 # Show available recipes
 default:
     @just --list
@@ -81,3 +86,17 @@ test-drop-in:
 # Verify MySQL 8 -> PostgreSQL migration + koillection-rs boot & API parity
 test-mysql-migration:
     bash e2e/scripts/test-mysql-migration.sh
+
+# --- Nix (in Docker, no local Nix needed) ---
+
+# Run all flake checks (new files must be `git add`ed first)
+nix-check *args:
+    {{nix_docker}} flake check --print-build-logs "{{nix_flake}}" {{args}}
+
+# Build a flake package, e.g. `just nix-build koillection-server`
+nix-build package="default" *args:
+    {{nix_docker}} build --no-link --print-out-paths --print-build-logs "{{nix_flake}}#{{package}}" {{args}}
+
+# Empty the Nix cache volume (the next build starts from scratch)
+nix-gc:
+    {{nix_docker}} store gc

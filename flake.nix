@@ -89,6 +89,8 @@
               cargoArtifacts = serverCargoArtifacts;
               cargoExtraArgs = "-p koillection-server";
               doCheck = true;
+              # The git_publisher tests run the git CLI
+              nativeCheckInputs = [ pkgs.git ];
             }
           );
 
