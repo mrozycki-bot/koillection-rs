@@ -186,6 +186,7 @@ pub fn build_public_config(map: &HashMap<String, Option<String>>) -> PublicConfi
         enable_scraping: config_bool(map, CONFIG_ENABLE_SCRAPING, true),
         enable_import: config_bool(map, CONFIG_ENABLE_IMPORT, true),
         enable_metrics: config_bool(map, CONFIG_ENABLE_METRICS, false),
+        legacy_db_incompatible: None,
     }
 }
 

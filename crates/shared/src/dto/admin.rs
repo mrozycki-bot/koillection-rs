@@ -3,6 +3,17 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Details returned when an existing legacy Koillection database is older than the minimum supported version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyDbIncompatibleDto {
+    pub detected_version: String,
+    pub detected_migration: Option<String>,
+    pub minimum_version: String,
+    pub minimum_migration: String,
+    pub message: String,
+}
+
 /// Public instance branding & feature configuration (`GET /api/config/public`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +27,8 @@ pub struct PublicConfigDto {
     pub enable_scraping: bool,
     pub enable_import: bool,
     pub enable_metrics: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_db_incompatible: Option<LegacyDbIncompatibleDto>,
 }
 
 impl Default for PublicConfigDto {
@@ -30,6 +43,7 @@ impl Default for PublicConfigDto {
             enable_scraping: true,
             enable_import: true,
             enable_metrics: false,
+            legacy_db_incompatible: None,
         }
     }
 }

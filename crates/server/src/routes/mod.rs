@@ -722,3 +722,179 @@ fn build_cors_layer(origin_pattern: Option<&str>) -> CorsLayer {
         ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
 }
+
+/// Builds a safe read-only router served when an existing legacy Koillection database is older than 1.7.0.
+///
+/// - `GET /api/config/public` returns `200 OK` with `legacyDbIncompatible` populated so the frontend
+///   can display the upgrade notice.
+/// - All other `/api` and `/api/*` endpoints return `503 Service Unavailable`.
+/// - Non-API routes serve the SPA frontend (or a fallback HTML upgrade notice if `index.html` is absent).
+pub fn build_legacy_incompatible_router(
+    static_dir: &std::path::Path,
+    cors_allow_origin: Option<&str>,
+    info: koillection_shared::LegacyDbIncompatibleDto,
+) -> Router {
+    let cors = build_cors_layer(cors_allow_origin);
+
+    let public_config_info = info.clone();
+    let api_unavailable_info = info.clone();
+    let api_root_unavailable_info = info.clone();
+    let html_fallback_info = info;
+
+    let api_routes = Router::new()
+        .route(
+            "/api/config/public",
+            get(move || {
+                let info = public_config_info.clone();
+                async move {
+                    axum::Json(koillection_shared::PublicConfigDto {
+                        legacy_db_incompatible: Some(info),
+                        ..Default::default()
+                    })
+                }
+            }),
+        )
+        .route(
+            "/api",
+            axum::routing::any(move || {
+                let info = api_root_unavailable_info.clone();
+                async move { legacy_incompatible_api_response(info) }
+            }),
+        )
+        .route(
+            "/api/{*rest}",
+            axum::routing::any(move || {
+                let info = api_unavailable_info.clone();
+                async move { legacy_incompatible_api_response(info) }
+            }),
+        );
+
+    let index_html_path = static_dir.join("index.html");
+    let spa_router = if index_html_path.exists() {
+        Router::new().fallback_service(
+            ServeDir::new(static_dir).not_found_service(ServeFile::new(index_html_path)),
+        )
+    } else {
+        Router::new().fallback(get(move || {
+            let info = html_fallback_info.clone();
+            async move {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Html(format!(
+                        "<!doctype html><html><head><meta charset=\"utf-8\">\
+                         <title>Database Upgrade Required - Koillection</title></head>\
+                         <body style=\"font-family:sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;\">\
+                         <h1>Database Upgrade Required</h1>\
+                         <p>{}</p>\
+                         <p>Detected version: <strong>{}</strong></p>\
+                         <p>Minimum supported version: <strong>{}</strong></p>\
+                         </body></html>",
+                        info.message, info.detected_version, info.minimum_version
+                    )),
+                )
+            }
+        }))
+    };
+
+    Router::new()
+        .merge(api_routes)
+        .merge(spa_router)
+        .layer(middleware::from_fn(security_headers_middleware))
+        .layer(cors)
+        .layer(TraceLayer::new_for_http())
+}
+
+fn legacy_incompatible_api_response(
+    info: koillection_shared::LegacyDbIncompatibleDto,
+) -> impl IntoResponse {
+    let detail = info.message.clone();
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        axum::Json(serde_json::json!({
+            "status": 503,
+            "title": "Database Upgrade Required",
+            "detail": detail,
+            "legacyDbIncompatible": info,
+        })),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{to_bytes, Body};
+    use tower::ServiceExt;
+
+    fn sample_incompatible_info() -> koillection_shared::LegacyDbIncompatibleDto {
+        koillection_shared::LegacyDbIncompatibleDto {
+            detected_version: "1.6.16–1.6.18".to_string(),
+            detected_migration: Some(
+                r"App\Migrations\Postgresql\Version20250722213515".to_string(),
+            ),
+            minimum_version: "1.7.0".to_string(),
+            minimum_migration: "Version20250824174425".to_string(),
+            message: "Upgrade required".to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_incompatible_router_serves_public_config_with_notice() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app = build_legacy_incompatible_router(tmp.path(), None, sample_incompatible_info());
+
+        let resp = app
+            .oneshot(
+                http::Request::builder()
+                    .uri("/api/config/public")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), usize::MAX).await.expect("body");
+        let dto: koillection_shared::PublicConfigDto =
+            serde_json::from_slice(&bytes).expect("valid PublicConfigDto JSON");
+        let info = dto
+            .legacy_db_incompatible
+            .expect("legacyDbIncompatible should be populated");
+        assert_eq!(info.detected_version, "1.6.16–1.6.18");
+        assert_eq!(info.minimum_version, "1.7.0");
+    }
+
+    #[tokio::test]
+    async fn legacy_incompatible_router_returns_503_for_other_api_routes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app = build_legacy_incompatible_router(tmp.path(), None, sample_incompatible_info());
+
+        let resp = app
+            .clone()
+            .oneshot(
+                http::Request::builder()
+                    .uri("/api/collections")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let bytes = to_bytes(resp.into_body(), usize::MAX).await.expect("body");
+        let json: serde_json::Value = serde_json::from_slice(&bytes).expect("valid JSON");
+        assert_eq!(json["status"], 503);
+        assert_eq!(json["title"], "Database Upgrade Required");
+        assert_eq!(json["legacyDbIncompatible"]["minimumVersion"], "1.7.0");
+
+        let login_resp = app
+            .oneshot(
+                http::Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/auth/login")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(login_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+}

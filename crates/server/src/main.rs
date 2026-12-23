@@ -155,7 +155,33 @@ async fn run_serve() -> anyhow::Result<()> {
         )
     })?;
 
-    let pool = db::connect_and_migrate(&config.database_url()).await?;
+    let pool = match db::connect_and_migrate_checked(&config.database_url()).await? {
+        db::DbConnectResult::Ready(pool) => pool,
+        db::DbConnectResult::LegacyIncompatible(info) => {
+            tracing::error!(
+                detected_version = %info.detected_version,
+                detected_migration = ?info.detected_migration,
+                minimum_version = %info.minimum_version,
+                minimum_migration = %info.minimum_migration,
+                "{}",
+                info.message
+            );
+            let app = routes::build_legacy_incompatible_router(
+                &config.static_dir,
+                config.cors_allow_origin.as_deref(),
+                info,
+            );
+            let addr = SocketAddr::new(config.listen_addr, config.port);
+            let listener = tokio::net::TcpListener::bind(addr)
+                .await
+                .with_context(|| format!("Failed to bind to {addr}"))?;
+            tracing::warn!(
+                "Running in safe upgrade-required mode on http://{addr} (database was not modified)"
+            );
+            axum::serve(listener, app).await?;
+            return Ok(());
+        }
+    };
 
     tokio::spawn(run_error_logger_worker(pool.clone(), error_rx));
 

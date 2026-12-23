@@ -61,6 +61,58 @@ pub fn branding_provider(props: &BrandingProviderProps) -> Html {
         refresh,
     };
 
+    if let Some(ref info) = config.legacy_db_incompatible {
+        return html! {
+            <ContextProvider<BrandingContext> context={ctx}>
+                <div
+                    data-testid="legacy-db-incompatible"
+                    style="min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 2rem; background: var(--bg-color, #f8fafc); color: var(--text-color, #0f172a);"
+                >
+                    <div
+                        style="max-width: 38rem; width: 100%; background: var(--card-bg, #ffffff); border: 1px solid var(--border-color, #e2e8f0); border-radius: 0.75rem; padding: 2rem; box-shadow: 0 4px 20px rgba(0,0,0,0.08);"
+                    >
+                        <h1 style="margin: 0 0 1rem 0; font-size: 1.5rem; font-weight: 700; color: #b91c1c;">
+                            { "Database Upgrade Required" }
+                        </h1>
+                        <p style="margin: 0 0 1rem 0; line-height: 1.6;">
+                            { "This Koillection database is from an older version than koillection-rs can directly migrate. Your database was left completely untouched." }
+                        </p>
+                        <div
+                            style="background: var(--bg-color, #f1f5f9); border-radius: 0.5rem; padding: 1rem; margin: 0 0 1.25rem 0; font-size: 0.925rem; line-height: 1.6;"
+                        >
+                            <div>
+                                <strong>{ "Detected Koillection version: " }</strong>
+                                <span>{ &info.detected_version }</span>
+                            </div>
+                            {
+                                if let Some(ref migration) = info.detected_migration {
+                                    html! {
+                                        <div style="word-break: break-all;">
+                                            <strong>{ "Detected migration: " }</strong>
+                                            <code>{ migration }</code>
+                                        </div>
+                                    }
+                                } else {
+                                    html! {}
+                                }
+                            }
+                            <div>
+                                <strong>{ "Minimum supported version: " }</strong>
+                                <span>{ format!("{} ({})", info.minimum_version, info.minimum_migration) }</span>
+                            </div>
+                        </div>
+                        <p style="margin: 0; line-height: 1.6;">
+                            { format!(
+                                "To proceed, start your existing Koillection instance upgraded to version {} or newer (such as the latest 1.9.x release) so it can run its database migrations. Once that completes, you can switch back to koillection-rs.",
+                                info.minimum_version
+                            ) }
+                        </p>
+                    </div>
+                </div>
+            </ContextProvider<BrandingContext>>
+        };
+    }
+
     html! {
         <ContextProvider<BrandingContext> context={ctx}>
             { for props.children.iter() }
