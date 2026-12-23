@@ -1871,6 +1871,7 @@ dependencies = [
  "clap",
  "csv",
  "ego-tree",
+ "encoding_rs",
  "futures-util",
  "http 1.6.0",
  "image",

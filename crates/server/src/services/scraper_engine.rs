@@ -15,6 +15,7 @@ use sxd_xpath::{Context, Factory, Value as XPathValue};
 use url::Url;
 
 use crate::services::ssrf::{ssrf_safe_get, AllowedLocalServers, DownloadLimits, FetchedResource};
+use crate::services::text_encoding::{decode_html, decode_json};
 
 const DOWNLOAD_LIMITS: DownloadLimits = DownloadLimits {
     max_bytes: 10 * 1024 * 1024,
@@ -116,11 +117,9 @@ pub async fn execute_scrape<T: ScrapeTransport>(
     opts: &ScrapeExecutionOptions,
     transport: &T,
 ) -> Result<ScrapeResultDto, String> {
-    let (raw_content, scraped_url) = match &opts.source {
-        ScrapeSource::File(bytes) => {
-            let text = String::from_utf8_lossy(bytes).into_owned();
-            (text, None)
-        }
+    let fetched;
+    let (body, content_type, scraped_url) = match &opts.source {
+        ScrapeSource::File(bytes) => (bytes, None, None),
         ScrapeSource::Url(url) => {
             let mut headers: Vec<(String, String)> = Vec::new();
             if def.content_type == "json" {
@@ -131,7 +130,7 @@ pub async fn execute_scrape<T: ScrapeTransport>(
                     headers.push((h.header.clone(), h.value.clone()));
                 }
             }
-            let fetched = transport.fetch(url, &headers).await?;
+            fetched = transport.fetch(url, &headers).await?;
             if fetched.status >= 400 {
                 let prefix = if def.content_type == "json" {
                     "API error"
@@ -140,14 +139,24 @@ pub async fn execute_scrape<T: ScrapeTransport>(
                 };
                 return Err(format!("{prefix}: {}", fetched.status));
             }
-            let text = String::from_utf8_lossy(&fetched.body).into_owned();
-            (text, Some(fetched.final_url))
+            (
+                &fetched.body,
+                fetched.content_type.as_deref(),
+                Some(fetched.final_url.clone()),
+            )
         }
     };
 
     let mut result = match def.content_type.as_str() {
-        "html" => scrape_html(def, opts, &raw_content, scraped_url.as_deref())?,
-        "json" => scrape_json(def, opts, &raw_content, scraped_url.as_deref())?,
+        "html" => {
+            let html = decode_html(body, content_type);
+            scrape_html(def, opts, &html, scraped_url.as_deref())?
+        }
+        "json" => {
+            let json = decode_json(body)
+                .map_err(|_| "Invalid JSON response: the text is not valid UTF-8".to_string())?;
+            scrape_json(def, opts, json, scraped_url.as_deref())?
+        }
         other => return Err(format!("Unsupported scraper content type: {other}")),
     };
 
@@ -917,7 +926,11 @@ const COUNTRIES: &[(&str, &str, &str)] = &[
 mod tests {
     use std::collections::HashMap;
 
+    use axum::http::header::CONTENT_TYPE;
+    use axum::{routing, Router};
+
     use super::*;
+    use crate::services::test_support::serve;
 
     struct MockTransport {
         responses: HashMap<String, FetchedResource>,
@@ -1002,6 +1015,86 @@ mod tests {
             )
             .as_deref(),
             Some("https://books.example.com/images/dune.jpg")
+        );
+    }
+
+    fn definition(content_type: &str, name_path: &str) -> ScraperDefinition {
+        ScraperDefinition {
+            scraper_type: "item".to_string(),
+            content_type: content_type.to_string(),
+            name_path: Some(name_path.to_string()),
+            image_path: None,
+            price_path: None,
+            headers: vec![],
+            data_paths: vec![],
+        }
+    }
+
+    fn options(source: ScrapeSource) -> ScrapeExecutionOptions {
+        ScrapeExecutionOptions {
+            source,
+            scrap_name: true,
+            scrap_image: true,
+            scrap_price: true,
+            data_path_ids: None,
+            download_image: true,
+        }
+    }
+
+    /// Scrapes `path` from a local server.
+    async fn scrape_from(
+        server: &str,
+        path: &str,
+        def: &ScraperDefinition,
+    ) -> Result<ScrapeResultDto, String> {
+        let transport = LiveScrapeTransport {
+            allowed_local_servers: AllowedLocalServers::parse(server),
+        };
+        let source = ScrapeSource::Url(format!("http://{server}{path}"));
+        execute_scrape(def, &options(source), &transport).await
+    }
+
+    #[tokio::test]
+    async fn pages_are_decoded_and_json_must_be_utf_8() {
+        let latin_2 = "text/html; charset=iso-8859-2";
+        let router = Router::new()
+            .route(
+                "/header",
+                routing::get(move || async move {
+                    ([(CONTENT_TYPE, latin_2)], &b"<h1>\xB1\xE6</h1>"[..])
+                }),
+            )
+            .route(
+                "/invalid",
+                routing::get(|| async { &b"<meta charset=utf-8><h1>a\xFF</h1>"[..] }),
+            )
+            .route(
+                "/json",
+                routing::get(|| async { "{\"name\": \"\u{105}\"}" }),
+            )
+            .route(
+                "/latin-json",
+                routing::get(move || async move {
+                    ([(CONTENT_TYPE, latin_2)], &b"{\"name\": \"\xB1\"}"[..])
+                }),
+            );
+        let server = serve(router).await;
+
+        let html = definition("html", "#//h1#");
+        for (path, name) in [("/header", "ąć"), ("/invalid", "a\u{fffd}")] {
+            let result = scrape_from(&server, path, &html).await.unwrap();
+            assert_eq!(result.name.as_deref(), Some(name), "{path}");
+        }
+        let file = ScrapeSource::File(b"<meta charset=windows-1250><h1>\xB9</h1>".to_vec());
+        let result = execute_scrape(&html, &options(file), &LiveScrapeTransport::default()).await;
+        assert_eq!(result.unwrap().name.as_deref(), Some("ą"));
+
+        let json = definition("json", "#name#");
+        let result = scrape_from(&server, "/json", &json).await.unwrap();
+        assert_eq!(result.name.as_deref(), Some("ą"));
+        assert_eq!(
+            scrape_from(&server, "/latin-json", &json).await,
+            Err("Invalid JSON response: the text is not valid UTF-8".to_string())
         );
     }
 
