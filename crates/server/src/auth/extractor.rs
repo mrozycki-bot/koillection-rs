@@ -4,10 +4,9 @@ use axum::extract::FromRequestParts;
 use chrono::Utc;
 use http::header::{AUTHORIZATION, COOKIE};
 use http::request::Parts;
-use sqlx::PgPool;
 
 use crate::api::error::ApiError;
-use crate::auth::jwt::JwtClaims;
+use crate::auth::jwt::{password_fingerprint, JwtClaims};
 use crate::models::user::UserRow;
 use crate::state::AppState;
 
@@ -24,48 +23,59 @@ const USER_SELECT_COLS: &str = "id, username, email, password, avatar, enabled, 
     scraping_feature_enabled, import_feature_enabled, search_in_data_by_default_enabled, \
     display_items_name_in_grid_view, search_results_display_mode, created_at, updated_at";
 
-async fn load_user_from_claims(
-    pool: &PgPool,
-    claims: &JwtClaims,
-    require_enabled: bool,
-) -> Result<Option<UserRow>, ApiError> {
-    let enabled_clause = if require_enabled {
-        " AND enabled = TRUE"
-    } else {
-        ""
-    };
+/// Longest lifetime of a token issued by Legacy PHP (the lexik/jwt-authentication-bundle default).
+const LEGACY_PHP_MAX_TTL_SECONDS: i64 = 3600;
 
-    let sub = claims
-        .sub
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
-    let (query, lookup_val) = if let Some(user_id) = sub {
-        (
-            format!("SELECT {USER_SELECT_COLS} FROM koi_user WHERE id = $1{enabled_clause}"),
-            user_id,
-        )
-    } else {
-        // Legacy PHP lexik/jwt-authentication-bundle tokens omit `sub` and identify users by `username`
-        (
-            format!("SELECT {USER_SELECT_COLS} FROM koi_user WHERE username = $1{enabled_clause}"),
-            claims.username.trim(),
-        )
-    };
-
-    sqlx::query_as::<_, UserRow>(&query)
-        .bind(lookup_val)
-        .fetch_optional(pool)
-        .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))
+/// Decides whether a token with a valid signature may still be used for `user`.
+///
+/// The user must be enabled, and the token must have been issued for their current password.
+/// Legacy PHP tokens name no password; they are recognised by the missing `sub` and their short
+/// lifetime, and stay valid until they expire. Everything else without `pwf` was issued before
+/// this check existed and is refused.
+fn is_token_valid_for(claims: &JwtClaims, user: &UserRow) -> bool {
+    if !user.enabled {
+        return false;
+    }
+    match &claims.pwf {
+        Some(fingerprint) => *fingerprint == password_fingerprint(&user.password),
+        None => {
+            claims.sub.is_none()
+                && claims.exp.saturating_sub(claims.iat) <= LEGACY_PHP_MAX_TTL_SECONDS
+        }
+    }
 }
 
-/// Authenticated user extracted from `Authorization: Bearer <jwt>`.
+/// Resolves a token to its user, or `None` if it must not be accepted. Every request that accepts
+/// a token goes through here.
+async fn authenticate(state: &AppState, token: &str) -> Result<Option<AuthUser>, ApiError> {
+    let Ok(claims) = state.jwt.verify(token) else {
+        return Ok(None);
+    };
+
+    // Legacy PHP lexik/jwt-authentication-bundle tokens omit `sub` and identify users by `username`
+    let (column, lookup_val) = match claims.sub.as_deref() {
+        Some(user_id) => ("id", user_id),
+        None => ("username", claims.username.as_str()),
+    };
+    let user = sqlx::query_as::<_, UserRow>(&format!(
+        "SELECT {USER_SELECT_COLS} FROM koi_user WHERE {column} = $1"
+    ))
+    .bind(lookup_val.trim())
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    Ok(user
+        .filter(|user| is_token_valid_for(&claims, user))
+        .map(|user| AuthUser { user, claims }))
+}
+
+/// Authenticated user extracted from `Authorization: Bearer <jwt>` or the session cookie.
 /// Also updates `koi_user.last_date_of_activity` on authenticated requests (matching `ActivityListener`).
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     pub user: UserRow,
+    pub claims: JwtClaims,
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -78,14 +88,10 @@ impl FromRequestParts<AppState> for AuthUser {
         let token = extract_bearer_token(parts)
             .ok_or_else(|| ApiError::unauthorized("JWT Token not found"))?;
 
-        let claims = state
-            .jwt
-            .verify(token)
-            .map_err(|_| ApiError::unauthorized("Invalid JWT Token"))?;
-
-        let user = load_user_from_claims(&state.pool, &claims, false)
+        let auth = authenticate(state, token)
             .await?
-            .ok_or_else(|| ApiError::unauthorized("User not found"))?;
+            .ok_or_else(|| ApiError::unauthorized("Invalid JWT Token"))?;
+        let user = &auth.user;
 
         // Update last_date_of_activity once per UTC day (ActivityListener parity)
         let today = Utc::now().date_naive();
@@ -105,7 +111,7 @@ impl FromRequestParts<AppState> for AuthUser {
             let _ = slot.0.set(user.id.trim().to_string());
         }
 
-        Ok(Self { user })
+        Ok(auth)
     }
 }
 
@@ -124,7 +130,7 @@ impl FromRequestParts<AppState> for AdminUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let auth = AuthUser::from_request_parts(parts, state).await?;
-        if !auth.user.roles.0.iter().any(|r| r == "ROLE_ADMIN") {
+        if !auth.user.is_admin() {
             return Err(ApiError::forbidden("Admin access required."));
         }
         Ok(Self { user: auth.user })
@@ -146,13 +152,9 @@ impl FromRequestParts<AppState> for OptionalAuthUser {
             return Ok(Self(None));
         };
 
-        let Ok(claims) = state.jwt.verify(token) else {
-            return Ok(Self(None));
-        };
+        let auth = authenticate(state, token).await?;
 
-        let user = load_user_from_claims(&state.pool, &claims, true).await?;
-
-        Ok(Self(user))
+        Ok(Self(auth.map(|auth| auth.user)))
     }
 }
 
@@ -192,4 +194,77 @@ fn extract_cookie_token(parts: &Parts) -> Option<&str> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::user::test_user;
+
+    fn rust_claims(user: &UserRow) -> JwtClaims {
+        JwtClaims {
+            sub: Some(user.id.clone()),
+            username: user.username.clone(),
+            roles: user.effective_roles(),
+            iat: 1_000,
+            exp: 1_000 + 86_400,
+            pwf: Some(password_fingerprint(&user.password)),
+        }
+    }
+
+    fn php_claims(user: &UserRow) -> JwtClaims {
+        JwtClaims {
+            sub: None,
+            pwf: None,
+            exp: 1_000 + LEGACY_PHP_MAX_TTL_SECONDS,
+            ..rust_claims(user)
+        }
+    }
+
+    #[test]
+    fn accepts_a_token_issued_for_the_current_password() {
+        let user = test_user("alice");
+        assert!(is_token_valid_for(&rust_claims(&user), &user));
+    }
+
+    #[test]
+    fn rejects_a_token_issued_for_an_earlier_password() {
+        let mut user = test_user("alice");
+        let claims = rust_claims(&user);
+        user.password = "$2y$10$another-hash".to_string();
+        assert!(!is_token_valid_for(&claims, &user));
+    }
+
+    #[test]
+    fn rejects_earlier_rust_tokens_without_fingerprint() {
+        let user = test_user("alice");
+        for exp in [1_000 + 86_400, 1_000 + 60] {
+            let claims = JwtClaims {
+                pwf: None,
+                exp,
+                ..rust_claims(&user)
+            };
+            assert!(!is_token_valid_for(&claims, &user));
+        }
+    }
+
+    #[test]
+    fn accepts_php_tokens_with_their_short_lifetime_only() {
+        let user = test_user("alice");
+        assert!(is_token_valid_for(&php_claims(&user), &user));
+
+        let long_lived = JwtClaims {
+            exp: 1_001 + LEGACY_PHP_MAX_TTL_SECONDS,
+            ..php_claims(&user)
+        };
+        assert!(!is_token_valid_for(&long_lived, &user));
+    }
+
+    #[test]
+    fn rejects_every_token_of_a_disabled_user() {
+        let mut user = test_user("alice");
+        user.enabled = false;
+        assert!(!is_token_valid_for(&rust_claims(&user), &user));
+        assert!(!is_token_valid_for(&php_claims(&user), &user));
+    }
 }

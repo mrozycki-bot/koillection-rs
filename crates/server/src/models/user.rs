@@ -1,6 +1,7 @@
 use chrono::{NaiveDate, NaiveDateTime};
 use koillection_shared::{UserDto, UserSummary};
 use sqlx::types::Json;
+use sqlx::PgPool;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct UserRow {
@@ -38,6 +39,10 @@ pub struct UserRow {
 }
 
 impl UserRow {
+    pub fn is_admin(&self) -> bool {
+        self.roles.0.iter().any(|r| r == "ROLE_ADMIN")
+    }
+
     pub fn effective_roles(&self) -> Vec<String> {
         let mut roles = self.roles.0.clone();
         if !roles.iter().any(|r| r == "ROLE_USER") {
@@ -97,4 +102,52 @@ impl UserRow {
 
 pub fn format_utc_datetime(dt: NaiveDateTime) -> String {
     format!("{}+00:00", dt.format("%Y-%m-%dT%H:%M:%S"))
+}
+
+/// Whether the account exists and is enabled. Background work done for a user checks this, because
+/// they may have been disabled since they asked for it.
+pub async fn is_user_enabled(pool: &PgPool, user_id: &str) -> Result<bool, sqlx::Error> {
+    let enabled: Option<bool> = sqlx::query_scalar("SELECT enabled FROM koi_user WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(enabled.unwrap_or(false))
+}
+
+/// An enabled user without the admin role, with `username` as the ID.
+#[cfg(test)]
+pub(crate) fn test_user(username: &str) -> UserRow {
+    UserRow {
+        id: username.to_string(),
+        username: username.to_string(),
+        email: format!("{username}@example.com"),
+        password: "$2y$10$stored-hash".to_string(),
+        avatar: None,
+        enabled: true,
+        roles: Json(vec!["ROLE_USER".to_string()]),
+        currency: "EUR".to_string(),
+        locale: "en".to_string(),
+        timezone: "UTC".to_string(),
+        date_format: "Y-m-d".to_string(),
+        first_day_of_week: 1,
+        disk_space_allowed: 0,
+        visibility: "private".to_string(),
+        last_date_of_activity: None,
+        theme: "browser".to_string(),
+        wishlists_feature_enabled: true,
+        tags_feature_enabled: true,
+        signs_feature_enabled: true,
+        albums_feature_enabled: true,
+        loans_feature_enabled: true,
+        templates_feature_enabled: true,
+        history_feature_enabled: true,
+        statistics_feature_enabled: true,
+        scraping_feature_enabled: true,
+        import_feature_enabled: true,
+        search_in_data_by_default_enabled: false,
+        display_items_name_in_grid_view: false,
+        search_results_display_mode: "grid".to_string(),
+        created_at: NaiveDateTime::default(),
+        updated_at: None,
+    }
 }

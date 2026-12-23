@@ -82,6 +82,9 @@ pub struct MeUpdateRequest {
     pub email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    /// Required to change `password` or `email`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_password: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visibility: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

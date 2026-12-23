@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::api::error::ApiError;
 use crate::config::AppConfig;
+use crate::models::user::is_user_enabled;
 use crate::services::github_pages::crypto::{decrypt_secret, encrypt_secret};
 use crate::services::github_pages::dataset::{
     assemble, confirmation_set, decide_manual_export, load_raw_rows, needs_confirmation_message,
@@ -612,11 +613,21 @@ async fn load_confirmed_export(
 }
 
 /// Runs a full static site build and git push for `owner_id`, updating DB status columns.
+/// Does nothing if the owner is disabled.
 pub async fn execute_export_for_user(
     pool: &PgPool,
     config: &AppConfig,
     owner_id: &str,
 ) -> Result<(), String> {
+    // The export may have been queued before the owner was disabled
+    if !is_user_enabled(pool, owner_id)
+        .await
+        .map_err(|e| format!("Database error: {e}"))?
+    {
+        tracing::info!(owner_id = %owner_id, "Skipped GitHub Pages export of a disabled user");
+        return Err("The account is disabled".to_string());
+    }
+
     let Some(row) = get_config_row(pool, owner_id)
         .await
         .map_err(|e| format!("{e:?}"))?

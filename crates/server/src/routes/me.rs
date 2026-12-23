@@ -2,15 +2,17 @@ use axum::extract::{Multipart, State};
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::Utc;
-use http::StatusCode;
+use http::header::SET_COOKIE;
+use http::{HeaderMap, StatusCode};
 use koillection_shared::{ConstraintViolation, MeDto, MeUpdateRequest, Visibility};
 use regex::Regex;
 
 use crate::api::content_negotiation::MergePatchJson;
 use crate::api::error::ApiError;
 use crate::auth::extractor::AuthUser;
-use crate::auth::password::hash_password;
+use crate::auth::password::{hash_password, verify_password};
 use crate::models::user::{format_utc_datetime, UserRow};
+use crate::routes::auth::{auth_cookie_header, issue_token};
 use crate::services::configuration::{
     config_bool, load_all_configuration, CONFIG_ENABLE_IMPORT, CONFIG_ENABLE_SCRAPING,
 };
@@ -80,6 +82,7 @@ pub async fn get_me(
 }
 
 /// `PATCH /api/me` and `PUT /api/me`
+/// Changing the password or email needs `currentPassword`. A new password ends all other logins.
 pub async fn update_me(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -102,14 +105,15 @@ pub async fn update_me(
         None => auth.user.username.clone(),
     };
 
-    let email = match payload.email.as_deref().map(str::trim) {
+    // `None` when the email does not change
+    let new_email = match payload.email.as_deref().map(str::trim) {
         Some(e) => {
             if !is_valid_email(e) {
                 violations.push(violation("email", "Please provide a valid email address."));
             }
-            e.to_string()
+            Some(e).filter(|e| *e != auth.user.email)
         }
-        None => auth.user.email.clone(),
+        None => None,
     };
 
     let new_password_hash =
@@ -129,6 +133,24 @@ pub async fn update_me(
             }
             _ => None,
         };
+
+    // A session left open must not be enough to take over the account
+    let changes_credentials =
+        new_email.is_some() || payload.password.as_deref().is_some_and(|pw| !pw.is_empty());
+    if changes_credentials {
+        let current_password = payload.current_password.as_deref().unwrap_or_default();
+        if current_password.is_empty() {
+            violations.push(violation(
+                "currentPassword",
+                "Enter your current password to change your password or email.",
+            ));
+        } else if !verify_password(current_password, &auth.user.password) {
+            violations.push(violation(
+                "currentPassword",
+                "The current password is incorrect.",
+            ));
+        }
+    }
 
     let visibility = match payload.visibility.as_deref() {
         Some(v) => {
@@ -202,10 +224,10 @@ pub async fn update_me(
         }
     }
 
-    if email != auth.user.email {
+    if let Some(email) = new_email {
         let taken: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM koi_user WHERE email = $1 AND id <> $2")
-                .bind(&email)
+                .bind(email)
                 .bind(&user_id)
                 .fetch_one(&state.pool)
                 .await
@@ -218,7 +240,6 @@ pub async fn update_me(
         }
     }
 
-    let password = new_password_hash.unwrap_or_else(|| auth.user.password.clone());
     let currency = payload
         .currency
         .as_deref()
@@ -250,9 +271,13 @@ pub async fn update_me(
 
     let now = Utc::now().naive_utc();
 
-    sqlx::query(
+    // The password and email are written only when they change, so that a request running at the
+    // same time cannot restore the old ones. When they do change, the password that was checked
+    // above must still be the stored one.
+    let update_query = format!(
         "UPDATE koi_user SET \
-            username = $1, email = $2, password = $3, visibility = $4, currency = $5, \
+            username = $1, email = COALESCE($2, email), password = COALESCE($3, password), \
+            visibility = $4, currency = $5, \
             locale = $6, timezone = $7, date_format = $8, first_day_of_week = $9, theme = $10, \
             wishlists_feature_enabled = $11, tags_feature_enabled = $12, \
             signs_feature_enabled = $13, albums_feature_enabled = $14, \
@@ -261,94 +286,98 @@ pub async fn update_me(
             scraping_feature_enabled = $19, import_feature_enabled = $20, \
             search_in_data_by_default_enabled = $21, display_items_name_in_grid_view = $22, \
             search_results_display_mode = $23, updated_at = $24 \
-         WHERE id = $25",
-    )
-    .bind(&username)
-    .bind(&email)
-    .bind(&password)
-    .bind(&visibility)
-    .bind(&currency)
-    .bind(&locale)
-    .bind(&timezone)
-    .bind(&date_format)
-    .bind(first_day_of_week)
-    .bind(&theme)
-    .bind(
-        payload
-            .wishlists_feature_enabled
-            .unwrap_or(auth.user.wishlists_feature_enabled),
-    )
-    .bind(
-        payload
-            .tags_feature_enabled
-            .unwrap_or(auth.user.tags_feature_enabled),
-    )
-    .bind(
-        payload
-            .signs_feature_enabled
-            .unwrap_or(auth.user.signs_feature_enabled),
-    )
-    .bind(
-        payload
-            .albums_feature_enabled
-            .unwrap_or(auth.user.albums_feature_enabled),
-    )
-    .bind(
-        payload
-            .loans_feature_enabled
-            .unwrap_or(auth.user.loans_feature_enabled),
-    )
-    .bind(
-        payload
-            .templates_feature_enabled
-            .unwrap_or(auth.user.templates_feature_enabled),
-    )
-    .bind(
-        payload
-            .history_feature_enabled
-            .unwrap_or(auth.user.history_feature_enabled),
-    )
-    .bind(
-        payload
-            .statistics_feature_enabled
-            .unwrap_or(auth.user.statistics_feature_enabled),
-    )
-    .bind(
-        payload
-            .scraping_feature_enabled
-            .unwrap_or(auth.user.scraping_feature_enabled),
-    )
-    .bind(
-        payload
-            .import_feature_enabled
-            .unwrap_or(auth.user.import_feature_enabled),
-    )
-    .bind(
-        payload
-            .search_in_data_by_default_enabled
-            .unwrap_or(auth.user.search_in_data_by_default_enabled),
-    )
-    .bind(
-        payload
-            .display_items_name_in_grid_view
-            .unwrap_or(auth.user.display_items_name_in_grid_view),
-    )
-    .bind(&search_results_display_mode)
-    .bind(now)
-    .bind(&user_id)
-    .execute(&state.pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    let query = format!("SELECT {USER_SELECT_COLUMNS} FROM koi_user WHERE id = $1");
-    let updated = sqlx::query_as::<_, UserRow>(&query)
+         WHERE id = $25 AND ($26::text IS NULL OR password = $26) \
+         RETURNING {USER_SELECT_COLUMNS}"
+    );
+    let updated = sqlx::query_as::<_, UserRow>(&update_query)
+        .bind(&username)
+        .bind(new_email)
+        .bind(&new_password_hash)
+        .bind(&visibility)
+        .bind(&currency)
+        .bind(&locale)
+        .bind(&timezone)
+        .bind(&date_format)
+        .bind(first_day_of_week)
+        .bind(&theme)
+        .bind(
+            payload
+                .wishlists_feature_enabled
+                .unwrap_or(auth.user.wishlists_feature_enabled),
+        )
+        .bind(
+            payload
+                .tags_feature_enabled
+                .unwrap_or(auth.user.tags_feature_enabled),
+        )
+        .bind(
+            payload
+                .signs_feature_enabled
+                .unwrap_or(auth.user.signs_feature_enabled),
+        )
+        .bind(
+            payload
+                .albums_feature_enabled
+                .unwrap_or(auth.user.albums_feature_enabled),
+        )
+        .bind(
+            payload
+                .loans_feature_enabled
+                .unwrap_or(auth.user.loans_feature_enabled),
+        )
+        .bind(
+            payload
+                .templates_feature_enabled
+                .unwrap_or(auth.user.templates_feature_enabled),
+        )
+        .bind(
+            payload
+                .history_feature_enabled
+                .unwrap_or(auth.user.history_feature_enabled),
+        )
+        .bind(
+            payload
+                .statistics_feature_enabled
+                .unwrap_or(auth.user.statistics_feature_enabled),
+        )
+        .bind(
+            payload
+                .scraping_feature_enabled
+                .unwrap_or(auth.user.scraping_feature_enabled),
+        )
+        .bind(
+            payload
+                .import_feature_enabled
+                .unwrap_or(auth.user.import_feature_enabled),
+        )
+        .bind(
+            payload
+                .search_in_data_by_default_enabled
+                .unwrap_or(auth.user.search_in_data_by_default_enabled),
+        )
+        .bind(
+            payload
+                .display_items_name_in_grid_view
+                .unwrap_or(auth.user.display_items_name_in_grid_view),
+        )
+        .bind(&search_results_display_mode)
+        .bind(now)
         .bind(&user_id)
-        .fetch_one(&state.pool)
+        .bind(changes_credentials.then_some(&auth.user.password))
+        .fetch_optional(&state.pool)
         .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
+        .ok_or_else(|| ApiError::unauthorized("Invalid JWT Token"))?;
+
+    // The new password ended every login of this user; keep the one that made the change
+    let mut headers = HeaderMap::new();
+    if new_password_hash.is_some() {
+        let token = issue_token(&state.jwt, &updated)?;
+        headers.insert(SET_COOKIE, auth_cookie_header(&token));
+    }
 
     let dto = build_me_dto(&state, &updated).await?;
-    Ok((StatusCode::OK, Json(dto)))
+    Ok((StatusCode::OK, headers, Json(dto)))
 }
 
 /// `POST /api/me/avatar`

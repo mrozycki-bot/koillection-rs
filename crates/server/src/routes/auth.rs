@@ -14,11 +14,27 @@ use uuid::Uuid;
 use crate::api::content_negotiation::MergePatchJson;
 use crate::api::error::ApiError;
 use crate::auth::extractor::{AuthUser, OptionalAuthUser, AUTH_COOKIE_NAME};
+use crate::auth::jwt::JwtManager;
 use crate::auth::password::{hash_password, verify_password};
 use crate::models::user::UserRow;
 use crate::state::AppState;
 
-fn auth_cookie_header(token: &str) -> HeaderValue {
+/// Issues a token for `user`, bound to their current password. All tokens are issued here, so a
+/// disabled user cannot get one.
+pub(crate) fn issue_token(jwt: &JwtManager, user: &UserRow) -> Result<String, ApiError> {
+    if !user.enabled {
+        return Err(ApiError::forbidden("This account is disabled."));
+    }
+    jwt.sign(
+        &user.id,
+        &user.username,
+        user.effective_roles(),
+        &user.password,
+    )
+    .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))
+}
+
+pub(crate) fn auth_cookie_header(token: &str) -> HeaderValue {
     HeaderValue::from_str(&format!(
         "{AUTH_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400"
     ))
@@ -41,7 +57,7 @@ const USER_SELECT_COLUMNS: &str = "id, username, email, password, avatar, enable
     display_items_name_in_grid_view, search_results_display_mode, created_at, updated_at";
 
 /// `POST /api/authentication_token`
-/// Legacy API Platform JWT authentication (username only).
+/// Legacy API Platform JWT authentication (username only). Unlike Legacy PHP, refuses disabled users.
 pub async fn authentication_token(
     State(state): State<AppState>,
     MergePatchJson(payload): MergePatchJson<AuthTokenRequest>,
@@ -57,14 +73,12 @@ pub async fn authentication_token(
         return Err(ApiError::unauthorized("Invalid credentials."));
     };
 
-    if !verify_password(&payload.password, &user.password) {
+    // A disabled user gets the same answer as for a wrong password
+    if !verify_password(&payload.password, &user.password) || !user.enabled {
         return Err(ApiError::unauthorized("Invalid credentials."));
     }
 
-    let token = state
-        .jwt
-        .sign(&user.id, &user.username, user.effective_roles())
-        .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))?;
+    let token = issue_token(&state.jwt, &user)?;
 
     Ok((StatusCode::OK, Json(AuthTokenResponse { token })))
 }
@@ -110,10 +124,7 @@ pub async fn spa_login(
         tracing::warn!(error = %err, user_id = %user.id, "Failed to update last_date_of_activity");
     }
 
-    let token = state
-        .jwt
-        .sign(&user.id, &user.username, user.effective_roles())
-        .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))?;
+    let token = issue_token(&state.jwt, &user)?;
 
     let cookie = auth_cookie_header(&token);
 
@@ -240,10 +251,7 @@ pub async fn first_connection(
         .await
         .map_err(|err| ApiError::internal(format!("Failed to commit transaction: {err}")))?;
 
-    let token = state
-        .jwt
-        .sign(&user.id, &user.username, user.effective_roles())
-        .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))?;
+    let token = issue_token(&state.jwt, &user)?;
 
     let cookie = auth_cookie_header(&token);
 
@@ -258,23 +266,17 @@ pub async fn first_connection(
 }
 
 /// `POST /api/auth/refresh`
-/// Issues a fresh JWT for an authenticated enabled user.
+/// Issues a fresh JWT for a user authenticated with a token of this server.
 pub async fn refresh(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> Result<impl IntoResponse, ApiError> {
-    if !auth.user.enabled {
-        return Err(ApiError::forbidden("This account is disabled."));
+    // Legacy PHP tokens may be used until they expire, but not exchanged for a longer login
+    if auth.claims.pwf.is_none() {
+        return Err(ApiError::unauthorized("Invalid JWT Token"));
     }
 
-    let token = state
-        .jwt
-        .sign(
-            &auth.user.id,
-            &auth.user.username,
-            auth.user.effective_roles(),
-        )
-        .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))?;
+    let token = issue_token(&state.jwt, &auth.user)?;
 
     let cookie = auth_cookie_header(&token);
 
@@ -369,6 +371,25 @@ fn is_valid_email(email: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::jwt::password_fingerprint;
+    use crate::models::user::test_user;
+    use rand::rngs::OsRng;
+    use rsa::RsaPrivateKey;
+
+    #[test]
+    fn issues_tokens_for_the_current_password_and_refuses_disabled_users() {
+        let key = RsaPrivateKey::new(&mut OsRng, 2048).expect("generate rsa key");
+        let jwt = JwtManager::from_private_key(&key).expect("jwt manager");
+        let mut user = test_user("alice");
+
+        let token = issue_token(&jwt, &user).expect("issue token");
+        let claims = jwt.verify(&token).expect("verify token");
+        assert_eq!(claims.pwf, Some(password_fingerprint(&user.password)));
+
+        user.enabled = false;
+        let err = issue_token(&jwt, &user).expect_err("disabled user");
+        assert_eq!(err.status, StatusCode::FORBIDDEN);
+    }
 
     #[test]
     fn validates_first_connection_payloads() {

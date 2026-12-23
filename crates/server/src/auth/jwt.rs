@@ -6,12 +6,14 @@ use chrono::Utc;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use pkcs8::LineEnding;
 use rand::rngs::OsRng;
+use ring::digest::{digest, SHA256};
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
 use rsa::RsaPrivateKey;
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_TTL_SECONDS: i64 = 86_400; // 24 hours
+const PASSWORD_FINGERPRINT_BYTES: usize = 16;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JwtClaims {
@@ -21,6 +23,19 @@ pub struct JwtClaims {
     pub roles: Vec<String>,
     pub iat: i64,
     pub exp: i64,
+    /// Fingerprint of the password hash the token was issued for, see [`password_fingerprint`].
+    /// Tokens issued by Legacy PHP do not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pwf: Option<String>,
+}
+
+/// Truncated SHA-256 of a stored password hash. A token carries it so that it stops being valid
+/// once the stored hash changes, whoever changed it (this server, Legacy PHP or plain SQL).
+pub fn password_fingerprint(password_hash: &str) -> String {
+    digest(&SHA256, password_hash.as_bytes()).as_ref()[..PASSWORD_FINGERPRINT_BYTES]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 pub struct JwtManager {
@@ -118,7 +133,15 @@ impl JwtManager {
         })
     }
 
-    pub fn sign(&self, user_id: &str, username: &str, roles: Vec<String>) -> Result<String> {
+    /// Signs a token bound to the user's current password hash. Request handlers must go through
+    /// `routes::auth::issue_token`, which refuses disabled users.
+    pub fn sign(
+        &self,
+        user_id: &str,
+        username: &str,
+        roles: Vec<String>,
+        password_hash: &str,
+    ) -> Result<String> {
         let now = Utc::now().timestamp();
         let claims = JwtClaims {
             sub: Some(user_id.to_string()),
@@ -126,6 +149,7 @@ impl JwtManager {
             roles,
             iat: now,
             exp: now + self.ttl_seconds,
+            pwf: Some(password_fingerprint(password_hash)),
         };
         let header = Header::new(Algorithm::RS256);
         jsonwebtoken::encode(&header, &claims, &self.encoding_key)
@@ -184,6 +208,7 @@ mod tests {
                 "01950000-0000-7000-8000-000000000001",
                 "alice",
                 vec!["ROLE_ADMIN".to_string(), "ROLE_USER".to_string()],
+                "$2y$10$stored-hash",
             )
             .expect("sign jwt");
         assert_eq!(token.split('.').count(), 3);
@@ -195,10 +220,19 @@ mod tests {
         );
         assert_eq!(claims.username, "alice");
         assert!(claims.roles.contains(&"ROLE_ADMIN".to_string()));
+        assert_eq!(claims.pwf, Some(password_fingerprint("$2y$10$stored-hash")));
 
         // 5. Tampered token must fail
         let tampered = format!("{token}x");
         assert!(manager2.verify(&tampered).is_err());
+    }
+
+    #[test]
+    fn password_fingerprint_is_short_and_depends_on_the_hash() {
+        let fingerprint = password_fingerprint("$2y$10$first");
+        assert_eq!(fingerprint.len(), PASSWORD_FINGERPRINT_BYTES * 2);
+        assert_eq!(fingerprint, password_fingerprint("$2y$10$first"));
+        assert_ne!(fingerprint, password_fingerprint("$2y$10$second"));
     }
 
     #[test]
@@ -236,7 +270,12 @@ mod tests {
         let manager = JwtManager::load_or_generate(&priv_path, &pub_path, "legacy-php-passphrase")
             .expect("load 3des-encrypted legacy PHP private key");
         let token = manager
-            .sign("user-1", "dropin_admin", vec!["ROLE_ADMIN".to_string()])
+            .sign(
+                "user-1",
+                "dropin_admin",
+                vec!["ROLE_ADMIN".to_string()],
+                "$2y$10$stored-hash",
+            )
             .expect("sign");
         let claims = manager.verify(&token).expect("verify");
         assert_eq!(claims.username, "dropin_admin");
@@ -267,6 +306,7 @@ mod tests {
             .verify(&token)
             .expect("verify legacy php jwt without sub");
         assert_eq!(claims.sub, None);
+        assert_eq!(claims.pwf, None);
         assert_eq!(claims.username, "dropin_admin");
         assert!(claims.roles.contains(&"ROLE_ADMIN".to_string()));
     }

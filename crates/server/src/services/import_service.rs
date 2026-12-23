@@ -16,6 +16,7 @@ use tokio::sync::{mpsc, RwLock};
 use uuid::Uuid;
 
 use crate::api::error::ApiError;
+use crate::models::user::is_user_enabled;
 use crate::services::cached_values::recompute_user_collections_cached_values;
 use crate::services::import_archive::ExtractedArchiveEntry;
 use crate::services::logging::{log_create, CLASS_ITEM, CLASS_TAG};
@@ -667,6 +668,25 @@ async fn process_import_job(pool: &PgPool, uploads_dir: &Path, job: &ImportJobMe
     let mut imported_items: i32 = 0;
 
     for chunk in job.selected_rows.chunks(BATCH_SIZE) {
+        // Checked for every batch, because the owner may be disabled while the import runs
+        match is_user_enabled(pool, &job.draft.owner_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                mark_import_failed(pool, &job.import_id, chunk, "The account is disabled.").await;
+                return;
+            }
+            Err(err) => {
+                mark_import_failed(
+                    pool,
+                    &job.import_id,
+                    chunk,
+                    &format!("Failed to check the account: {err}"),
+                )
+                .await;
+                return;
+            }
+        }
+
         let mut tx = match pool.begin().await {
             Ok(tx) => tx,
             Err(err) => {

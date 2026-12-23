@@ -350,19 +350,41 @@ pub async fn create_user(
 }
 
 /// `PUT /api/admin/users/{id}` and `PATCH /api/admin/users/{id}`
+/// Refuses to disable the acting admin, so there is always an enabled admin left to undo it.
 pub async fn update_user(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    admin: AdminUser,
     Path(id): Path<String>,
     MergePatchJson(payload): MergePatchJson<AdminUserUpdateRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let target_id = id.trim().to_string();
-    let select_query = format!("SELECT {USER_SELECT_COLUMNS} FROM koi_user WHERE id = $1");
-    let existing = sqlx::query_as::<_, UserRow>(&select_query)
-        .bind(&target_id)
-        .fetch_optional(&state.pool)
+
+    // Lock the target together with all admins, so that requests changing who is an enabled admin
+    // run one after the other. The fixed order keeps them from deadlocking.
+    let mut tx = state
+        .pool
+        .begin()
         .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
+        .map_err(|err| ApiError::internal(format!("Failed to start transaction: {err}")))?;
+    let locked = sqlx::query_as::<_, UserRow>(&format!(
+        "SELECT {USER_SELECT_COLUMNS} FROM koi_user \
+         WHERE id = $1 OR roles::text LIKE '%\"ROLE_ADMIN\"%' ORDER BY id FOR UPDATE"
+    ))
+    .bind(&target_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    // The acting admin may have been disabled or demoted while this request waited for the lock
+    if !locked
+        .iter()
+        .any(|u| u.id == admin.user.id && u.enabled && u.is_admin())
+    {
+        return Err(ApiError::forbidden("Admin access required."));
+    }
+    let existing = locked
+        .iter()
+        .find(|u| u.id.trim() == target_id)
         .ok_or_else(|| ApiError::not_found("User not found"))?;
 
     let mut violations = Vec::new();
@@ -390,21 +412,23 @@ pub async fn update_user(
         None => existing.email.clone(),
     };
 
-    let password_hash = match payload.password.as_deref() {
-        Some(pw) if !pw.is_empty() => {
-            if pw.len() < 8 {
-                violations.push(violation(
-                    "password",
-                    "Password must be at least 8 characters long.",
-                ));
-                existing.password.clone()
-            } else {
-                hash_password(pw)
-                    .map_err(|err| ApiError::internal(format!("Password hashing error: {err}")))?
+    let new_password_hash =
+        match payload.password.as_deref() {
+            Some(pw) if !pw.is_empty() => {
+                if pw.len() < 8 {
+                    violations.push(violation(
+                        "password",
+                        "Password must be at least 8 characters long.",
+                    ));
+                    None
+                } else {
+                    Some(hash_password(pw).map_err(|err| {
+                        ApiError::internal(format!("Password hashing error: {err}"))
+                    })?)
+                }
             }
-        }
-        _ => existing.password.clone(),
-    };
+            _ => None,
+        };
 
     let disk_space_allowed = match payload.disk_space_allowed {
         Some(q) => {
@@ -419,6 +443,13 @@ pub async fn update_user(
         None => existing.disk_space_allowed,
     };
 
+    let enabled = payload.enabled.unwrap_or(existing.enabled);
+    // This also protects the last enabled admin: whoever disables another admin is, as checked
+    // under the lock above, an enabled admin who remains.
+    if !enabled && existing.id == admin.user.id {
+        violations.push(violation("enabled", "You cannot disable your own account."));
+    }
+
     if !violations.is_empty() {
         return Err(violations_error(violations));
     }
@@ -428,7 +459,7 @@ pub async fn update_user(
             sqlx::query_scalar("SELECT COUNT(*) FROM koi_user WHERE username = $1 AND id <> $2")
                 .bind(&username)
                 .bind(&target_id)
-                .fetch_one(&state.pool)
+                .fetch_one(&mut *tx)
                 .await
                 .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
         if taken > 0 {
@@ -444,7 +475,7 @@ pub async fn update_user(
             sqlx::query_scalar("SELECT COUNT(*) FROM koi_user WHERE email = $1 AND id <> $2")
                 .bind(&email)
                 .bind(&target_id)
-                .fetch_one(&state.pool)
+                .fetch_one(&mut *tx)
                 .await
                 .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
         if taken > 0 {
@@ -455,7 +486,6 @@ pub async fn update_user(
         }
     }
 
-    let enabled = payload.enabled.unwrap_or(existing.enabled);
     let roles = match payload.roles {
         Some(mut r) => {
             if !r.iter().any(|x| x == "ROLE_USER") {
@@ -468,29 +498,30 @@ pub async fn update_user(
     let roles_json = serde_json::json!(roles);
     let now = Utc::now().naive_utc();
 
-    sqlx::query(
+    // The password is written only when it changes, so that an edit of other fields cannot restore
+    // an old one
+    let updated = sqlx::query_as::<_, UserRow>(&format!(
         "UPDATE koi_user SET \
-            username = $1, email = $2, password = $3, disk_space_allowed = $4, \
-            enabled = $5, roles = $6, updated_at = $7 \
-         WHERE id = $8",
-    )
+            username = $1, email = $2, password = COALESCE($3, password), \
+            disk_space_allowed = $4, enabled = $5, roles = $6, updated_at = $7 \
+         WHERE id = $8 \
+         RETURNING {USER_SELECT_COLUMNS}"
+    ))
     .bind(&username)
     .bind(&email)
-    .bind(&password_hash)
+    .bind(&new_password_hash)
     .bind(disk_space_allowed)
     .bind(enabled)
     .bind(&roles_json)
     .bind(now)
     .bind(&target_id)
-    .execute(&state.pool)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let updated = sqlx::query_as::<_, UserRow>(&select_query)
-        .bind(&target_id)
-        .fetch_one(&state.pool)
+    tx.commit()
         .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+        .map_err(|err| ApiError::internal(format!("Failed to commit transaction: {err}")))?;
 
     Ok((
         StatusCode::OK,
