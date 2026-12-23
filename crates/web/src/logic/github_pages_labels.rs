@@ -18,6 +18,11 @@ pub fn warning_label(w: &VisibilityWarningItemDto) -> String {
     format!("[{kind}] {} ({})", w.name, w.visibility)
 }
 
+/// Whether an export to this address sends the access token without encryption.
+pub fn sends_token_unencrypted(repo_url: &str, auth_method: &str) -> bool {
+    auth_method == "pat" && repo_url.trim_start().starts_with("http://")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,5 +57,13 @@ mod tests {
             warning_label(&warning("item")),
             "[item] Purchase price (private)"
         );
+    }
+
+    #[test]
+    fn only_tokens_over_http_are_unencrypted() {
+        assert!(sends_token_unencrypted(" http://nas.lan/a.git", "pat"));
+        assert!(!sends_token_unencrypted("http://nas.lan/a.git", "ssh"));
+        assert!(!sends_token_unencrypted("https://nas.lan/a.git", "pat"));
+        assert!(!sends_token_unencrypted("", "pat"));
     }
 }

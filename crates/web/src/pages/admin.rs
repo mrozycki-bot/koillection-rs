@@ -1,6 +1,6 @@
 use koillection_shared::{
     AdminConfigurationDto, AdminDashboardDto, AdminErrorDto, AdminRefreshCachesResultDto,
-    AdminUserCreateRequest, AdminUserDto,
+    AdminUserCreateRequest, AdminUserDto, LocalGitServers, PublicGitServers,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
@@ -17,6 +17,7 @@ use crate::logic::account_changes::{
     configuration_changes, disk_space_mib, roles_with_admin, UserInput,
 };
 use crate::logic::format::format_bytes;
+use crate::logic::git_server_lists::{from_lines, lines};
 use crate::router::Route;
 
 fn is_current_user_admin(auth: &AuthContext) -> bool {
@@ -639,11 +640,12 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
             error.set(None);
             success.set(None);
 
-            let now = (*draft).clone();
+            let mut now = (*draft).clone();
             let payload = configuration_changes(&saved, &now);
             let auth = auth.clone();
             let branding = branding.clone();
             let saved = saved.clone();
+            let draft = draft.clone();
             let saving = saving.clone();
             let error = error.clone();
             let success = success.clone();
@@ -651,9 +653,16 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
             spawn_local(async move {
                 match api::update_admin_configuration(&payload).await {
                     Ok(updated) => {
-                        saved.edit(|saved| {
-                            *saved = now;
-                            saved.app_logo = updated.app_logo;
+                        // Show the lists as they were stored, unless they were edited meanwhile
+                        let sent = now.git_export_servers.clone();
+                        let stored = updated.git_export_servers;
+                        now.app_logo = updated.app_logo;
+                        now.git_export_servers = stored.clone();
+                        saved.edit(move |saved| *saved = now);
+                        draft.edit(move |draft| {
+                            if draft.git_export_servers == sent {
+                                draft.git_export_servers = stored;
+                            }
                         });
                         branding.refresh.emit(());
                         success.set(Some("Configuration saved successfully.".to_string()));
@@ -761,6 +770,8 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
             draft.edit(move |draft| set(draft, checked));
         })
     };
+
+    let git_servers = &draft.git_export_servers;
 
     html! {
         <>
@@ -886,6 +897,87 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
                         {"Enable Imports"}
                     </label>
                 </div>
+
+                <h3 style="margin-top: 1rem; margin-bottom: 0.5rem;">{"Git Servers for the GitHub Pages Export"}</h3>
+                <p class="text-muted">
+                    {"Applies to the exports of all users. Public servers are reached only with https on port 443, or ssh on port 22 or 443. Cloud metadata and link-local addresses are always blocked."}
+                </p>
+                <div class="form-group">
+                    <label for="admin_config_git_public">{"Public servers"}</label>
+                    <select
+                        id="admin_config_git_public"
+                        data-testid="admin-config-git-public"
+                        onchange={on_select(|config, value| {
+                            config.git_export_servers.public = match value.as_str() {
+                                "all" => PublicGitServers::All,
+                                _ => PublicGitServers::Listed,
+                            };
+                        })}
+                    >
+                        <option value="all" selected={git_servers.public == PublicGitServers::All}>{"All"}</option>
+                        <option value="listed" selected={git_servers.public == PublicGitServers::Listed}>{"Only listed"}</option>
+                    </select>
+                </div>
+                if git_servers.public == PublicGitServers::Listed {
+                    <div class="form-group">
+                        <label for="admin_config_git_public_list">{"Allowed public servers, one per line"}</label>
+                        <textarea
+                            id="admin_config_git_public_list"
+                            rows="3"
+                            placeholder="github.com"
+                            data-testid="admin-config-git-public-list"
+                            value={lines(&git_servers.public_list)}
+                            oninput={on_textarea(|config, text| config.git_export_servers.public_list = from_lines(&text))}
+                        />
+                    </div>
+                }
+                <div class="form-group">
+                    <label for="admin_config_git_local">{"Local servers"}</label>
+                    <select
+                        id="admin_config_git_local"
+                        data-testid="admin-config-git-local"
+                        onchange={on_select(|config, value| {
+                            config.git_export_servers.local = match value.as_str() {
+                                "all" => LocalGitServers::All,
+                                "listed" => LocalGitServers::Listed,
+                                _ => LocalGitServers::None,
+                            };
+                        })}
+                    >
+                        <option value="none" selected={git_servers.local == LocalGitServers::None}>{"None"}</option>
+                        <option value="listed" selected={git_servers.local == LocalGitServers::Listed}>{"Only listed"}</option>
+                        <option value="all" selected={git_servers.local == LocalGitServers::All}>{"All"}</option>
+                    </select>
+                </div>
+                if git_servers.local != LocalGitServers::None {
+                    <div class="alert-warning" data-testid="admin-config-git-local-warning">
+                        {"Users can then make this server connect to your local network. Allowed local servers can also be used over http://, which sends access tokens unencrypted."}
+                    </div>
+                    <div class="form-group">
+                        <label for="admin_config_git_local_list">
+                            { if git_servers.local == LocalGitServers::All {
+                                "Allowed addresses of this server itself, one per line"
+                            } else {
+                                "Allowed local servers, one per line"
+                            } }
+                        </label>
+                        <textarea
+                            id="admin_config_git_local_list"
+                            rows="3"
+                            placeholder={ if git_servers.local == LocalGitServers::All { "localhost:3000" } else { "nas.lan:3000" } }
+                            data-testid="admin-config-git-local-list"
+                            value={lines(&git_servers.local_list)}
+                            oninput={on_textarea(|config, text| config.git_export_servers.local_list = from_lines(&text))}
+                        />
+                    </div>
+                }
+                if git_servers.public == PublicGitServers::Listed || git_servers.local != LocalGitServers::None {
+                    <ul class="text-muted" data-testid="admin-config-git-list-help">
+                        <li>{"An entry without a port allows every port of that server. Add a port, such as nas.lan:3000, to allow only that one."}</li>
+                        <li>{"*.example.com allows all names below example.com, but not example.com itself. Add both if you need both."}</li>
+                        <li>{"This server's own loopback address, such as localhost or 127.0.0.1, works only if it is in the list of local servers under exactly the name used in the repository URL. \"All\" and entries with * do not include it."}</li>
+                    </ul>
+                }
 
                 <button
                     type="submit"

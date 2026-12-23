@@ -18,7 +18,7 @@ use crate::components::form_state::{
     list_or_warning, view_load_error, view_loading, view_warnings,
 };
 use crate::components::layout::AppLayout;
-use crate::logic::github_pages_labels::{status_label, warning_label};
+use crate::logic::github_pages_labels::{sends_token_unencrypted, status_label, warning_label};
 use crate::router::Route;
 
 #[function_component(GitHubPagesExportPage)]
@@ -585,6 +585,11 @@ pub fn github_pages_export_page() -> Html {
                                         })
                                     }
                                 />
+                                if sends_token_unencrypted(&repo_url, &auth_method) {
+                                    <div class="alert-warning" data-testid="gh-unencrypted-token">
+                                        {"This address starts with http://, so your access token is sent unencrypted and others on the network can read it. Use https:// or an SSH key if the server supports it. Such addresses work only for local servers that an admin has allowed."}
+                                    </div>
+                                }
                             </div>
 
                             <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:1rem;">
