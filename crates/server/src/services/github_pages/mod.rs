@@ -5,6 +5,7 @@ pub mod git_publisher;
 mod git_runner;
 pub mod git_server_rules;
 mod git_target;
+pub mod host_key;
 pub mod site_builder;
 
 use std::collections::{HashMap, HashSet};
@@ -17,9 +18,9 @@ use std::time::Duration;
 use chrono::{NaiveDateTime, Utc};
 use futures_util::FutureExt;
 use koillection_shared::{
-    GitHubPagesConfigDto, GitHubPagesExportStatsDto, GitHubPagesVisibilityCheckResponse,
-    UpdateGitHubPagesConfigRequest, VisibilityWarningItemDto,
-    GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION,
+    GitHostKeyDto, GitHubPagesConfigDto, GitHubPagesExportStatsDto,
+    GitHubPagesVisibilityCheckResponse, UpdateGitHubPagesConfigRequest, VisibilityWarningItemDto,
+    GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION, GITHUB_PAGES_STATUS_NEEDS_HOST_KEY,
 };
 use serde_json::Value;
 use sqlx::{FromRow, PgExecutor, PgPool, Postgres, Transaction};
@@ -37,11 +38,13 @@ use crate::services::github_pages::dataset::{
     ManualExportDecision,
 };
 use crate::services::github_pages::git_publisher::{
-    is_git_available, normalize_target_subdir, publish_site_to_git, test_git_connection,
-    validate_branch_name, validate_repo_url, GitAuth, GitPublishOptions,
+    fetch_unconfirmed_host_key, is_git_available, normalize_target_subdir, publish_site_to_git,
+    server_to_confirm, test_git_connection, validate_branch_name, validate_repo_url, GitAuth,
+    GitFailure, GitPublishOptions,
 };
 use crate::services::github_pages::git_runner::{remove_stale_work_dirs, WorkDir};
 use crate::services::github_pages::git_server_rules::GitServerRules;
+use crate::services::github_pages::host_key::HostKey;
 use crate::services::github_pages::site_builder::{build_static_site, ImageMode, SiteBuildOptions};
 
 #[derive(Debug, Clone)]
@@ -78,6 +81,8 @@ pub struct GitHubPagesConfigRow {
     pub last_export_stats: Option<Value>,
     /// Non-public elements the user agreed to publish; see [`dataset::ConfirmedElement`].
     pub confirmed_non_public: Value,
+    /// The confirmed key of an SSH server, which may be another one than `repo_url` names.
+    pub ssh_host_key: Option<String>,
 }
 
 impl GitHubPagesConfigRow {
@@ -102,7 +107,23 @@ impl GitHubPagesConfigRow {
         }
     }
 
+    fn confirmed_host_key(&self) -> Option<HostKey> {
+        self.ssh_host_key.as_deref().and_then(HostKey::parse)
+    }
+
+    /// The server whose key the user has to confirm, now or if it changes. See
+    /// [`server_to_confirm`].
+    fn server_to_confirm(&self) -> Option<String> {
+        server_to_confirm(&self.repo_url).filter(|_| self.auth_method == "ssh")
+    }
+
     pub fn to_dto(&self) -> GitHubPagesConfigDto {
+        let server = self.server_to_confirm();
+        let host_key = self
+            .confirmed_host_key()
+            .filter(|key| server.as_deref() == Some(key.server()));
+        let stopped =
+            self.last_export_status.as_deref() == Some(GITHUB_PAGES_STATUS_NEEDS_HOST_KEY);
         let stats: Option<GitHubPagesExportStatsDto> = self
             .last_export_stats
             .as_ref()
@@ -134,6 +155,8 @@ impl GitHubPagesConfigRow {
             image_mode: self.image_mode.clone(),
             interactive_js: self.interactive_js,
             debounce_seconds: self.debounce_seconds,
+            needs_host_key: server.is_some() && (host_key.is_none() || stopped),
+            ssh_host_key: host_key.as_ref().map(host_key_dto),
             last_export_status: self.last_export_status.clone(),
             last_export_at: self
                 .last_export_at
@@ -143,6 +166,15 @@ impl GitHubPagesConfigRow {
             last_export_stats: stats,
             git_available: is_git_available(),
         }
+    }
+}
+
+fn host_key_dto(key: &HostKey) -> GitHostKeyDto {
+    GitHostKeyDto {
+        server: key.server().to_string(),
+        algorithm: key.algorithm().to_string(),
+        fingerprint: key.fingerprint(),
+        key: key.to_string(),
     }
 }
 
@@ -165,6 +197,8 @@ pub fn default_config_dto() -> GitHubPagesConfigDto {
         image_mode: "full".to_string(),
         interactive_js: true,
         debounce_seconds: 30,
+        ssh_host_key: None,
+        needs_host_key: false,
         last_export_status: None,
         last_export_at: None,
         last_export_commit: None,
@@ -195,7 +229,7 @@ pub async fn get_config_row(
          selected_collection_ids, selected_wishlist_ids, selected_album_ids, \
          respect_public_visibility_only, image_mode, interactive_js, debounce_seconds, \
          last_export_status, last_export_at, last_export_commit, last_export_error, last_export_stats, \
-         confirmed_non_public \
+         confirmed_non_public, ssh_host_key \
          FROM koi_github_pages_config WHERE owner_id = $1",
     )
     .bind(owner_id)
@@ -436,11 +470,22 @@ pub fn resolve_git_auth(row: &GitHubPagesConfigRow, app_secret: &str) -> Result<
     }
 }
 
+/// Outcome of [`test_user_connection`].
+pub enum ConnectionTest {
+    Connected(String),
+    /// Nothing was sent to the server yet.
+    NeedsHostKey {
+        message: String,
+        key: GitHostKeyDto,
+        previous_fingerprint: Option<String>,
+    },
+}
+
 pub async fn test_user_connection(
     pool: &PgPool,
     app_secret: &str,
     owner_id: &str,
-) -> Result<String, ApiError> {
+) -> Result<ConnectionTest, ApiError> {
     let row = get_config_row(pool, owner_id)
         .await?
         .ok_or_else(|| ApiError::bad_request("Save your GitHub Pages configuration first"))?;
@@ -448,9 +493,76 @@ pub async fn test_user_connection(
     let rules = GitServerRules::load(pool)
         .await
         .map_err(ApiError::internal)?;
-    test_git_connection(&row.repo_url, &auth, &rules)
+    let confirmed = row.confirmed_host_key();
+    let failure = match test_git_connection(&row.repo_url, &auth, &rules, confirmed.as_ref()).await
+    {
+        Ok(message) => return Ok(ConnectionTest::Connected(message)),
+        Err(failure) => failure,
+    };
+    if !failure.needs_host_key() {
+        return Err(ApiError::bad_request(failure.to_string()));
+    }
+
+    let key = fetch_unconfirmed_host_key(&row.repo_url, &rules)
         .await
-        .map_err(ApiError::bad_request)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    if confirmed.as_ref() == Some(&key) {
+        return Err(ApiError::bad_request(
+            "The git server answered with different keys, one of which is the key you confirmed. Ask whoever runs the server, and test the connection again.",
+        ));
+    }
+    let previous = confirmed.filter(|previous| previous.server() == key.server());
+    let message = if previous.is_some() {
+        "The git server has another key than the one you confirmed. Exports wait until you confirm the new key. Another server may be posing as yours, so ask whoever runs the server before you confirm."
+    } else {
+        "Koillection does not know this git server yet. Compare the fingerprint of its key with the one that whoever runs the server gives you, and confirm the key if they are the same."
+    };
+    Ok(ConnectionTest::NeedsHostKey {
+        message: message.to_string(),
+        key: host_key_dto(&key),
+        previous_fingerprint: previous.map(|key| key.fingerprint()),
+    })
+}
+
+/// Stores the key of the SSH server that the user has confirmed. Returns whether an export had
+/// stopped because of the key.
+pub async fn confirm_host_key(pool: &PgPool, owner_id: &str, key: &str) -> Result<bool, ApiError> {
+    let key = HostKey::parse(key)
+        .ok_or_else(|| ApiError::bad_request("This is not the key of an SSH server"))?;
+    let conflict = || {
+        ApiError::conflict(
+            "This key does not belong to the server of the saved repository URL. Test the connection again.",
+        )
+    };
+    let row = get_config_row(pool, owner_id)
+        .await?
+        .filter(|row| row.server_to_confirm().as_deref() == Some(key.server()))
+        .ok_or_else(conflict)?;
+    // Guarded so that a confirmation never lands on a configuration saved meanwhile.
+    let updated = sqlx::query(
+        "UPDATE koi_github_pages_config SET ssh_host_key = $1, \
+         last_export_error = CASE WHEN last_export_status = $4 THEN $5 ELSE last_export_error END, \
+         last_export_status = CASE WHEN last_export_status = $4 THEN 'error' ELSE last_export_status END \
+         WHERE id = $2 AND repo_url = $3",
+    )
+    .bind(key.to_string())
+    .bind(&row.id)
+    .bind(&row.repo_url)
+    .bind(GITHUB_PAGES_STATUS_NEEDS_HOST_KEY)
+    .bind("This export stopped because the key of the git server was not confirmed. The key is confirmed now, so you can export again.")
+    .execute(pool)
+    .await
+    .map_err(|e| ApiError::internal(format!("Failed to store the key of the server: {e}")))?;
+    if updated.rows_affected() == 0 {
+        return Err(conflict());
+    }
+    tracing::info!(
+        owner_id = %owner_id,
+        server = %key.server(),
+        fingerprint = %key.fingerprint(),
+        "The user confirmed the key of an SSH server for the GitHub Pages export"
+    );
+    Ok(row.last_export_status.as_deref() == Some(GITHUB_PAGES_STATUS_NEEDS_HOST_KEY))
 }
 
 /// Opens a transaction in which every query sees the same snapshot of the database, so the
@@ -566,12 +678,24 @@ pub async fn authorize_manual_export(
 /// Why an export run did not publish anything.
 enum ExportFailure {
     NeedsConfirmation(String),
+    NeedsHostKey(String),
     Failed(String),
 }
 
 impl From<String> for ExportFailure {
     fn from(message: String) -> Self {
         Self::Failed(message)
+    }
+}
+
+impl From<GitFailure> for ExportFailure {
+    fn from(failure: GitFailure) -> Self {
+        let message = failure.to_string();
+        if failure.needs_host_key() {
+            Self::NeedsHostKey(message)
+        } else {
+            Self::Failed(message)
+        }
     }
 }
 
@@ -780,7 +904,13 @@ pub async fn execute_export_for_user(
 
         // Read as late as possible, so that a change by an admin also applies to waiting exports.
         let rules = GitServerRules::load(pool).await?;
-        let publish_res = publish_site_to_git(site_dir.path(), &publish_opts, &rules).await?;
+        let publish_res = publish_site_to_git(
+            site_dir.path(),
+            &publish_opts,
+            &rules,
+            row.confirmed_host_key().as_ref(),
+        )
+        .await?;
 
         Ok((stats, publish_res.commit_sha))
     })
@@ -817,6 +947,7 @@ pub async fn execute_export_for_user(
                 ExportFailure::NeedsConfirmation(msg) => {
                     (GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION, msg)
                 }
+                ExportFailure::NeedsHostKey(msg) => (GITHUB_PAGES_STATUS_NEEDS_HOST_KEY, msg),
                 ExportFailure::Failed(msg) => ("error", msg),
             };
             let _ = sqlx::query(
@@ -928,6 +1059,26 @@ mod tests {
         }))
         .unwrap();
         assert!(req.respect_public_visibility_only);
+    }
+
+    #[test]
+    fn only_a_missing_or_changed_host_key_waits_for_the_user() {
+        use super::git_runner::GitError;
+        for (error, waits) in [
+            (GitError::HostKeyNotConfirmed, true),
+            (GitError::HostKeyChanged, true),
+            // Cannot be confirmed
+            (GitError::NotGitHub, false),
+            (GitError::UntrustedServer, false),
+            (GitError::AccessDenied, false),
+        ] {
+            let failure = ExportFailure::from(GitFailure::from(error));
+            assert_eq!(
+                matches!(failure, ExportFailure::NeedsHostKey(_)),
+                waits,
+                "{error}"
+            );
+        }
     }
 
     #[tokio::test]

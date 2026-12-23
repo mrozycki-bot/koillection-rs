@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 /// the user has not confirmed.
 pub const GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION: &str = "needs_confirmation";
 
+/// `lastExportStatus` of an export that sent nothing because the user has not confirmed the key of
+/// the SSH server, or because the server has another key now.
+pub const GITHUB_PAGES_STATUS_NEEDS_HOST_KEY: &str = "needs_host_key";
+
 /// Summary of the most recent GitHub Pages static export run.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -45,7 +49,15 @@ pub struct GitHubPagesConfigDto {
     /// `true` = HTML/CSS + lightweight JS (search, tag filters, lightbox), `false` = pure HTML/CSS
     pub interactive_js: bool,
     pub debounce_seconds: i32,
-    /// `"running"`, `"success"`, `"error"` or [`GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION`]
+    /// The confirmed key of the SSH server that `repoUrl` names
+    #[serde(default)]
+    pub ssh_host_key: Option<GitHostKeyDto>,
+    /// Exports wait until the user confirms the key of the SSH server, see
+    /// [`ConfirmGitHostKeyRequest`].
+    #[serde(default)]
+    pub needs_host_key: bool,
+    /// `"running"`, `"success"`, `"error"`, [`GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION`] or
+    /// [`GITHUB_PAGES_STATUS_NEEDS_HOST_KEY`]
     pub last_export_status: Option<String>,
     pub last_export_at: Option<String>,
     pub last_export_commit: Option<String>,
@@ -102,6 +114,28 @@ fn default_debounce_seconds() -> i32 {
 #[serde(rename_all = "camelCase")]
 pub struct GenerateSshKeyResponse {
     pub ssh_public_key: String,
+}
+
+/// The public key by which an SSH server proves its identity.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHostKeyDto {
+    /// The host, or `[host]:port` if the port is not 22
+    pub server: String,
+    /// For example `"ssh-ed25519"`
+    pub algorithm: String,
+    /// For example `"SHA256:+DiY3wvv..."`
+    pub fingerprint: String,
+    /// The whole key as a line of a `known_hosts` file
+    pub key: String,
+}
+
+/// Request to trust the key of the SSH server that the saved repository URL names.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmGitHostKeyRequest {
+    /// [`GitHostKeyDto::key`] of the key that the user compared
+    pub key: String,
 }
 
 /// Request to check visibility of selected entities before saving or exporting.
@@ -171,4 +205,10 @@ pub struct GitHubPagesActionResponse {
     /// With `requires_confirmation`: send back with `allowNonPublic` to confirm these warnings.
     #[serde(default)]
     pub confirmation_token: Option<String>,
+    /// The key of the SSH server, if the user has to confirm it before anything is sent there.
+    #[serde(default)]
+    pub host_key: Option<GitHostKeyDto>,
+    /// With `host_key`: the fingerprint of the key that was confirmed before, if it changed.
+    #[serde(default)]
+    pub previous_fingerprint: Option<String>,
 }

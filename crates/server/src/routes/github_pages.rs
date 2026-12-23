@@ -3,8 +3,9 @@ use axum::response::IntoResponse;
 use axum::Json;
 use http::StatusCode;
 use koillection_shared::{
-    GenerateSshKeyResponse, GitHubPagesActionResponse, GitHubPagesVisibilityCheckRequest,
-    TriggerGitHubPagesExportRequest, UpdateGitHubPagesConfigRequest,
+    ConfirmGitHostKeyRequest, GenerateSshKeyResponse, GitHubPagesActionResponse,
+    GitHubPagesVisibilityCheckRequest, TriggerGitHubPagesExportRequest,
+    UpdateGitHubPagesConfigRequest,
 };
 
 use crate::api::error::ApiError;
@@ -12,9 +13,9 @@ use crate::auth::extractor::AuthUser;
 use crate::services::github_pages::dataset::ExportSelection;
 use crate::services::github_pages::git_publisher::generate_ssh_deploy_keypair;
 use crate::services::github_pages::{
-    authorize_manual_export, check_visibility_warnings, default_config_dto, get_config_row,
-    save_generated_ssh_keypair, test_user_connection, upsert_config, GitHubPagesJobMessage,
-    ManualExportAuthorization,
+    authorize_manual_export, check_visibility_warnings, confirm_host_key, default_config_dto,
+    get_config_row, notify_content_changed, save_generated_ssh_keypair, test_user_connection,
+    upsert_config, ConnectionTest, GitHubPagesJobMessage, ManualExportAuthorization,
 };
 use crate::state::AppState;
 
@@ -96,28 +97,42 @@ pub async fn test_connection(
     auth: AuthUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let owner_id = auth.user.id.trim();
-    match test_user_connection(&state.pool, &state.config.app_secret, owner_id).await {
-        Ok(message) => Ok((
-            StatusCode::OK,
-            Json(GitHubPagesActionResponse {
-                ok: true,
-                message,
-                requires_confirmation: false,
-                warnings: vec![],
-                confirmation_token: None,
-            }),
-        )),
-        Err(err) => Ok((
-            StatusCode::OK,
-            Json(GitHubPagesActionResponse {
-                ok: false,
-                message: err.detail,
-                requires_confirmation: false,
-                warnings: vec![],
-                confirmation_token: None,
-            }),
-        )),
+    let test = test_user_connection(&state.pool, &state.config.app_secret, owner_id).await;
+    let (ok, message, host_key, previous_fingerprint) = match test {
+        Ok(ConnectionTest::Connected(message)) => (true, message, None, None),
+        Ok(ConnectionTest::NeedsHostKey {
+            message,
+            key,
+            previous_fingerprint,
+        }) => (false, message, Some(key), previous_fingerprint),
+        Err(err) => (false, err.detail, None, None),
+    };
+    Ok((
+        StatusCode::OK,
+        Json(GitHubPagesActionResponse {
+            ok,
+            message,
+            requires_confirmation: false,
+            warnings: vec![],
+            confirmation_token: None,
+            host_key,
+            previous_fingerprint,
+        }),
+    ))
+}
+
+/// `PUT /api/exports/github-pages/host-key`
+pub async fn update_host_key(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<ConfirmGitHostKeyRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let owner_id = auth.user.id.trim();
+    if confirm_host_key(&state.pool, owner_id, &req.key).await? {
+        // Automatic exports waited for this
+        notify_content_changed(&state.github_pages_tx, owner_id);
     }
+    get_config(State(state), auth).await
 }
 
 /// `POST /api/exports/github-pages/trigger`
@@ -147,6 +162,8 @@ pub async fn trigger_export(
                 requires_confirmation: true,
                 warnings: unconfirmed,
                 confirmation_token: Some(token),
+                host_key: None,
+                previous_fingerprint: None,
             }),
         ));
     }
@@ -164,6 +181,8 @@ pub async fn trigger_export(
             requires_confirmation: false,
             warnings: vec![],
             confirmation_token: None,
+            host_key: None,
+            previous_fingerprint: None,
         }),
     ))
 }

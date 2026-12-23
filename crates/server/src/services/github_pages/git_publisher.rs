@@ -3,9 +3,11 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 pub use super::git_runner::is_git_available;
-use super::git_runner::{run_ssh_keygen, GitRunner, RunOptions, WorkDir};
+pub use super::git_runner::GitFailure;
+use super::git_runner::{fetch_host_key, run_ssh_keygen, GitError, GitRunner, RunOptions, WorkDir};
 use super::git_server_rules::GitServerRules;
 use super::git_target::{CheckedTarget, GitTarget, Protocol};
+use super::host_key::{is_github, HostKey};
 
 #[derive(Debug, Clone)]
 pub enum GitAuth {
@@ -108,7 +110,8 @@ pub async fn generate_ssh_deploy_keypair() -> Result<(String, String), String> {
 
 /// The repository of a run. Nothing connects to a server without a [`CheckedTarget`].
 enum Remote {
-    Server(CheckedTarget),
+    /// With the key that the user confirmed, if any
+    Server(CheckedTarget, Option<HostKey>),
     /// A repository on disk
     #[cfg(test)]
     Directory(PathBuf),
@@ -117,7 +120,12 @@ enum Remote {
 impl Remote {
     /// Checks the repository URL. A login only works with its own kind of URL: git would otherwise
     /// try the keys of the server's own account.
-    async fn check(url: &str, auth: &GitAuth, rules: &GitServerRules) -> Result<Self, String> {
+    async fn check(
+        url: &str,
+        auth: &GitAuth,
+        rules: &GitServerRules,
+        confirmed: Option<&HostKey>,
+    ) -> Result<Self, String> {
         let target = GitTarget::parse(url)?;
         match (auth, target.protocol()) {
             (GitAuth::Pat(_), Protocol::Ssh) => Err(
@@ -128,13 +136,13 @@ impl Remote {
                 "An SSH key only works with a repository URL that starts with ssh:// or git@. Change the URL or use an access token."
                     .to_string(),
             ),
-            _ => Ok(Self::Server(target.check(rules).await?)),
+            _ => Ok(Self::Server(target.check(rules).await?, confirmed.cloned())),
         }
     }
 
     fn url(&self) -> String {
         match self {
-            Self::Server(checked) => checked.target().to_string(),
+            Self::Server(checked, _) => checked.target().to_string(),
             #[cfg(test)]
             Self::Directory(path) => path.to_string_lossy().to_string(),
         }
@@ -145,9 +153,11 @@ impl Remote {
         work_dir: WorkDir,
         auth: &GitAuth,
         options: RunOptions,
-    ) -> Result<GitRunner, String> {
+    ) -> Result<GitRunner, GitFailure> {
         match self {
-            Self::Server(checked) => GitRunner::connect(work_dir, auth, checked, options).await,
+            Self::Server(checked, confirmed) => {
+                GitRunner::connect(work_dir, auth, checked, confirmed.as_ref(), options).await
+            }
             #[cfg(test)]
             Self::Directory(_) => GitRunner::new(
                 work_dir,
@@ -155,7 +165,8 @@ impl Remote {
                 "file",
                 &super::git_runner::Pin::None,
                 options,
-            ),
+            )
+            .map_err(GitFailure::from),
         }
     }
 }
@@ -169,16 +180,35 @@ pub async fn test_git_connection(
     repo_url: &str,
     auth: &GitAuth,
     rules: &GitServerRules,
-) -> Result<String, String> {
-    let remote = Remote::check(repo_url, auth, rules).await?;
+    confirmed: Option<&HostKey>,
+) -> Result<String, GitFailure> {
+    let remote = Remote::check(repo_url, auth, rules, confirmed).await?;
     test_remote(&remote, auth, RunOptions::default()).await
+}
+
+/// Asks the server of an export over SSH for its key, so that the user can confirm it.
+pub async fn fetch_unconfirmed_host_key(
+    repo_url: &str,
+    rules: &GitServerRules,
+) -> Result<HostKey, GitFailure> {
+    let checked = GitTarget::parse(repo_url)?.check(rules).await?;
+    fetch_host_key(&checked, &RunOptions::default()).await
+}
+
+/// The name, as in `known_hosts`, of the server whose key the user has to confirm. `None` for
+/// GitHub and for repository URLs that do not use SSH.
+pub fn server_to_confirm(repo_url: &str) -> Option<String> {
+    GitTarget::parse(repo_url)
+        .ok()
+        .filter(|target| target.protocol() == Protocol::Ssh && !is_github(target))
+        .map(|target| target.known_hosts_name())
 }
 
 async fn test_remote(
     remote: &Remote,
     auth: &GitAuth,
     options: RunOptions,
-) -> Result<String, String> {
+) -> Result<String, GitFailure> {
     let repo_url = remote.url();
     let work_dir = WorkDir::create(&options.temp_root)?;
     let probe_dir = work_dir.path().join("probe");
@@ -222,6 +252,9 @@ async fn test_remote(
         )
         .await
     {
+        if err == GitError::HostKeyChanged || err == GitError::NotGitHub {
+            return Err(err.into());
+        }
         let hint = match auth {
             GitAuth::Pat(_) => {
                 "Verify your PAT has 'Contents: Read and write' on this repository \
@@ -234,7 +267,8 @@ async fn test_remote(
         };
         return Err(format!(
             "Repository is reachable, but write/push permission check failed. {hint} ({err})"
-        ));
+        )
+        .into());
     }
 
     Ok(format!(
@@ -248,8 +282,9 @@ pub async fn publish_site_to_git(
     site_dir: &Path,
     options: &GitPublishOptions,
     rules: &GitServerRules,
-) -> Result<GitPublishResult, String> {
-    let remote = Remote::check(&options.repo_url, &options.auth, rules).await?;
+    confirmed: Option<&HostKey>,
+) -> Result<GitPublishResult, GitFailure> {
+    let remote = Remote::check(&options.repo_url, &options.auth, rules, confirmed).await?;
     publish_to_remote(site_dir, options, &remote, RunOptions::default()).await
 }
 
@@ -258,7 +293,7 @@ async fn publish_to_remote(
     options: &GitPublishOptions,
     remote: &Remote,
     run_options: RunOptions,
-) -> Result<GitPublishResult, String> {
+) -> Result<GitPublishResult, GitFailure> {
     let repo_url = remote.url();
     let branch = validate_branch_name(&options.branch)?;
     let target_subdir = normalize_target_subdir(&options.target_subdir)?;
@@ -497,7 +532,7 @@ mod tests {
     async fn publish_to_directory(
         site_dir: &Path,
         options: &GitPublishOptions,
-    ) -> Result<GitPublishResult, String> {
+    ) -> Result<GitPublishResult, GitFailure> {
         let remote = Remote::Directory(PathBuf::from(&options.repo_url));
         publish_to_remote(site_dir, options, &remote, RunOptions::default()).await
     }
@@ -575,7 +610,7 @@ mod tests {
                 Self { tmp, opts }
             }
 
-            async fn publish(&self) -> Result<GitPublishResult, String> {
+            async fn publish(&self) -> Result<GitPublishResult, GitFailure> {
                 publish_to_directory(&self.tmp.path().join("site"), &self.opts).await
             }
 
@@ -608,7 +643,7 @@ mod tests {
                 let before = self.remote_tree();
                 let result = self.publish().await;
                 self.assert_outside_untouched();
-                let err = result.expect_err("export must be refused");
+                let err = result.expect_err("export must be refused").to_string();
                 assert!(err.contains(expected), "{err}");
                 assert_eq!(self.remote_tree(), before);
             }
@@ -791,9 +826,10 @@ mod tests {
             );
             let first = HttpServer::start(http_response(status, &location, ""));
 
-            let err = test_git_connection(&first.url, &auth, &loopback_rules())
+            let err = test_git_connection(&first.url, &auth, &loopback_rules(), None)
                 .await
-                .expect_err("a redirect must be refused");
+                .expect_err("a redirect must be refused")
+                .to_string();
 
             assert_eq!(target.requests(), Vec::<String>::new());
             assert_eq!(first.requests().len(), 1);
@@ -819,9 +855,12 @@ mod tests {
         })
         .unwrap();
         for rules in [GitServerRules::default(), all_local] {
-            let export = publish_site_to_git(site.path(), &options, &rules).await;
-            let test = test_git_connection(&server.url, &options.auth, &rules).await;
-            for err in [export.unwrap_err(), test.unwrap_err()] {
+            let export = publish_site_to_git(site.path(), &options, &rules, None).await;
+            let test = test_git_connection(&server.url, &options.auth, &rules, None).await;
+            for err in [
+                export.unwrap_err().to_string(),
+                test.unwrap_err().to_string(),
+            ] {
                 assert!(err.contains("git server cannot be used"), "{err}");
                 assert!(!err.contains("127.0.0.1"), "{err}");
             }
@@ -843,13 +882,17 @@ mod tests {
             vec![format!("[::1]:{port}"), address.to_string()],
         ] {
             let seen = server.requests().len();
-            let remote = Remote::Server(CheckedTarget::new(
-                GitTarget::parse(&format!("http://git.invalid:{port}/a/b.git")).unwrap(),
-                addresses.iter().map(|a| a.parse().unwrap()).collect(),
-            ));
+            let remote = Remote::Server(
+                CheckedTarget::new(
+                    GitTarget::parse(&format!("http://git.invalid:{port}/a/b.git")).unwrap(),
+                    addresses.iter().map(|a| a.parse().unwrap()).collect(),
+                ),
+                None,
+            );
             let err = test_remote(&remote, &auth, RunOptions::default())
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .to_string();
             assert!(
                 err.contains("repository was not found"),
                 "{addresses:?}: {err}"
@@ -880,9 +923,11 @@ mod tests {
                 &server.url,
                 &GitAuth::Pat(TOKEN.to_string()),
                 &loopback_rules(),
+                None,
             )
             .await
-            .expect_err("the server refuses");
+            .expect_err("the server refuses")
+            .to_string();
             assert!(
                 server.requests()[0].contains(&encoded),
                 "token was not sent"
@@ -905,9 +950,11 @@ mod tests {
             &server.url,
             &GitAuth::Pat(TOKEN.to_string()),
             &loopback_rules(),
+            None,
         )
         .await
-        .expect_err("the server refuses");
+        .expect_err("the server refuses")
+        .to_string();
         assert!(!err.contains("SERVER-REPLY"), "{err}");
         assert_no_token(&err);
     }
@@ -942,15 +989,17 @@ mod tests {
             auth: GitAuth::Pat(TOKEN.to_string()),
             commit_message: "Export".to_string(),
         };
-        let remote = Remote::check(&url, &options.auth, &loopback_rules())
+        let remote = Remote::check(&url, &options.auth, &loopback_rules(), None)
             .await
             .unwrap();
         let export = publish_to_remote(site.path(), &options, &remote, limits.clone())
             .await
-            .expect_err("the export must time out");
+            .expect_err("the export must time out")
+            .to_string();
         let test = test_remote(&remote, &options.auth, limits)
             .await
-            .expect_err("the connection test must time out");
+            .expect_err("the connection test must time out")
+            .to_string();
         for err in [export, test] {
             assert!(err.contains("did not answer in time"), "{err}");
             // The helper that held the connection has stopped.
@@ -966,17 +1015,53 @@ mod tests {
         let pat = GitAuth::Pat(TOKEN.to_string());
         let key = GitAuth::SshPrivateKey("key".to_string());
         for url in ["git@localhost:a/b.git", "ssh://git@localhost/a/b.git"] {
-            let err = test_git_connection(url, &pat, &loopback_rules())
+            let err = test_git_connection(url, &pat, &loopback_rules(), None)
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("access token only works"), "{err}");
         }
         for url in ["https://localhost/a/b.git", "http://localhost/a/b.git"] {
-            let err = test_git_connection(url, &key, &loopback_rules())
+            let err = test_git_connection(url, &key, &loopback_rules(), None)
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("SSH key only works"), "{err}");
         }
+    }
+
+    #[test]
+    fn only_ssh_servers_other_than_github_are_confirmed() {
+        for (url, server) in [
+            ("git@git.lan:a/b", Some("git.lan")),
+            ("ssh://git@git.lan:2222/a", Some("[git.lan]:2222")),
+            ("git@github.com:a/b", None),
+            ("ssh://git@ssh.github.com:443/a", None),
+            ("https://git.lan/a", None),
+            ("", None),
+        ] {
+            assert_eq!(server_to_confirm(url).as_deref(), server, "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ssh_server_without_a_confirmed_key_gets_no_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let url = format!("ssh://git@127.0.0.1:{port}/a.git");
+        // Confirmed for the usual port
+        let other = HostKey::parse(
+            "127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+        )
+        .unwrap();
+        let auth = GitAuth::SshPrivateKey("key".to_string());
+        for confirmed in [None, Some(&other)] {
+            let result = test_git_connection(&url, &auth, &loopback_rules(), confirmed).await;
+            assert_eq!(result, Err(GitError::HostKeyNotConfirmed.into()));
+        }
+        let accepted = listener.accept().map(drop).map_err(|e| e.kind());
+        assert_eq!(accepted, Err(ErrorKind::WouldBlock));
     }
 
     #[tokio::test]

@@ -454,6 +454,10 @@ pub fn build_router(state: AppState) -> Router {
             post(github_pages::test_connection),
         )
         .route(
+            "/api/exports/github-pages/host-key",
+            axum::routing::put(github_pages::update_host_key),
+        )
+        .route(
             "/api/exports/github-pages/trigger",
             post(github_pages::trigger_export),
         )

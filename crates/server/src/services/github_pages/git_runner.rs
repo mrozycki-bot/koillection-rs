@@ -34,6 +34,7 @@ use tokio::process::{Child, Command};
 
 use super::git_publisher::GitAuth;
 use super::git_target::{CheckedTarget, Protocol};
+use super::host_key::{HostKey, TrustedKeys};
 
 /// Start of the name of every temporary directory, followed by the process ID of the server.
 const WORK_DIR_PREFIX: &str = "koillection-git-";
@@ -77,6 +78,12 @@ pub enum GitError {
     Unreachable,
     #[error("The identity of the git server could not be verified.")]
     UntrustedServer,
+    #[error("The identity of the git server is not confirmed yet, so nothing was sent to it. Use \"Test Saved Connection\" on the export page, compare the fingerprint of the server's key, and confirm it.")]
+    HostKeyNotConfirmed,
+    #[error("The git server has another key than the one you confirmed, so nothing was sent to it. The server may have a new key, or another server may be posing as it. Ask whoever runs the server. If the change is expected, use \"Test Saved Connection\" on the export page to compare and confirm the new key.")]
+    HostKeyChanged,
+    #[error("The server did not identify itself with one of GitHub's published keys, so nothing was sent to it. Another server may be posing as GitHub: check the network and the DNS settings of the Koillection server. If GitHub has announced new keys, update Koillection.")]
+    NotGitHub,
     #[error("The git server rejected the push. The branch may be protected, or it changed at the same time.")]
     PushRejected,
     #[error("{0} failed.")]
@@ -86,6 +93,31 @@ pub enum GitError {
 impl From<GitError> for String {
     fn from(error: GitError) -> Self {
         error.to_string()
+    }
+}
+
+/// Why a connection test or an export failed.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum GitFailure {
+    #[error("{0}")]
+    Git(#[from] GitError),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<String> for GitFailure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl GitFailure {
+    /// Whether the user has to confirm the key of the server before anything is sent to it.
+    pub fn needs_host_key(&self) -> bool {
+        matches!(
+            self,
+            Self::Git(GitError::HostKeyNotConfirmed | GitError::HostKeyChanged)
+        )
     }
 }
 
@@ -236,12 +268,16 @@ pub enum Pin {
         address: IpAddr,
         /// The name to use in `known_hosts`
         known_hosts_name: String,
+        /// The only keys the server may have
+        trusted_keys: TrustedKeys,
     },
 }
 
 struct ConnectionOptions {
     git_config: Vec<(&'static str, String)>,
     ssh_command: Option<String>,
+    /// What it means when ssh does not accept the key of the server
+    untrusted: GitError,
 }
 
 /// Builds the git settings and the ssh command line for a login and a server.
@@ -276,6 +312,7 @@ fn connection_options(
             Ok(ConnectionOptions {
                 git_config,
                 ssh_command: None,
+                untrusted: GitError::UntrustedServer,
             })
         }
         GitAuth::SshPrivateKey(private_key) => {
@@ -293,22 +330,23 @@ fn connection_options(
                 .and_then(|mut file| writeln!(file, "{private_key}"))
                 .map_err(|e| format!("Failed to write temporary SSH key: {e}"))?;
 
+            let Pin::Ssh {
+                address,
+                known_hosts_name,
+                trusted_keys,
+            } = pin
+            else {
+                return Err(GitError::HostKeyNotConfirmed.into());
+            };
             let known_hosts = work_dir.join("known_hosts");
+            fs::write(&known_hosts, trusted_keys.known_hosts(known_hosts_name))
+                .map_err(|e| format!("Failed to write temporary SSH file: {e}"))?;
             let mut ssh_options = vec![
                 "IdentitiesOnly=yes".to_string(),
                 "IdentityAgent=none".to_string(),
-                "BatchMode=yes".to_string(),
-                "StrictHostKeyChecking=accept-new".to_string(),
-                format!("UserKnownHostsFile=\"{}\"", known_hosts.display()),
+                "StrictHostKeyChecking=yes".to_string(),
             ];
-            if let Pin::Ssh {
-                address,
-                known_hosts_name,
-            } = pin
-            {
-                ssh_options.push(format!("HostName={address}"));
-                ssh_options.push(format!("HostKeyAlias={known_hosts_name}"));
-            }
+            ssh_options.extend(server_options(&known_hosts, *address, known_hosts_name));
             // `-F /dev/null` ignores the ssh configuration of the machine and of the account.
             let mut ssh_command = format!(
                 "ssh -F /dev/null -i {}",
@@ -321,9 +359,26 @@ fn connection_options(
             Ok(ConnectionOptions {
                 git_config,
                 ssh_command: Some(ssh_command),
+                untrusted: match trusted_keys {
+                    TrustedKeys::GitHub => GitError::NotGitHub,
+                    TrustedKeys::Confirmed(_) => GitError::HostKeyChanged,
+                },
             })
         }
     }
+}
+
+/// The ssh options that name the server and the only file with keys of servers.
+fn server_options(known_hosts: &Path, address: IpAddr, known_hosts_name: &str) -> [String; 6] {
+    [
+        "BatchMode=yes".to_string(),
+        format!("UserKnownHostsFile=\"{}\"", known_hosts.display()),
+        // `-F` does not turn off the file of the machine
+        "GlobalKnownHostsFile=/dev/null".to_string(),
+        "UpdateHostKeys=no".to_string(),
+        format!("HostName={address}"),
+        format!("HostKeyAlias={known_hosts_name}"),
+    ]
 }
 
 fn shell_quote(text: &str) -> String {
@@ -331,16 +386,20 @@ fn shell_quote(text: &str) -> String {
 }
 
 impl GitRunner {
-    /// Prepares runs that can connect to `remote` and to no other server.
+    /// Prepares runs that can connect to `remote` and to no other server. An SSH server other than
+    /// GitHub must have the key that the user `confirmed`.
     pub async fn connect(
         work_dir: WorkDir,
         auth: &GitAuth,
         remote: &CheckedTarget,
+        confirmed: Option<&HostKey>,
         options: RunOptions,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, GitFailure> {
         let protocol = remote.target().protocol();
         let pin = if protocol == Protocol::Ssh {
             Pin::Ssh {
+                trusted_keys: TrustedKeys::find(remote.target(), confirmed)
+                    .ok_or(GitError::HostKeyNotConfirmed)?,
                 address: remote.ssh_address().await?,
                 known_hosts_name: remote.known_hosts_name(),
             }
@@ -403,8 +462,55 @@ impl GitRunner {
             cmd.env("GIT_SSH_COMMAND", ssh_command)
                 .env("GIT_SSH_VARIANT", "ssh");
         }
-        run(cmd, "git", &self.work_dir, limit).await
+        run(cmd, "git", &self.work_dir, limit)
+            .await
+            .map_err(|error| match error {
+                GitError::UntrustedServer => self.connection.untrusted,
+                other => other,
+            })
     }
+}
+
+/// Asks an SSH server for its key, without logging in. The key is not trusted by that: the user
+/// has to confirm it.
+pub async fn fetch_host_key(
+    remote: &CheckedTarget,
+    options: &RunOptions,
+) -> Result<HostKey, GitFailure> {
+    let target = remote.target();
+    let name = remote.known_hosts_name();
+    let work_dir = WorkDir::create(&options.temp_root)?;
+    let known_hosts = work_dir.path().join("known_hosts");
+
+    let mut cmd = clean_command("ssh", options);
+    cmd.current_dir(work_dir.path())
+        .args(["-F", "/dev/null", "-T", "-p", &target.port().to_string()])
+        .args(["-l", target.ssh_user()]);
+    let address = remote.ssh_address().await?;
+    let options_for_key = [
+        // Writes the key to the empty file
+        "StrictHostKeyChecking=accept-new".to_string(),
+        "HashKnownHosts=no".to_string(),
+        // Never offers a key or a password
+        "PreferredAuthentications=none".to_string(),
+        "IdentityAgent=none".to_string(),
+    ];
+    for option in options_for_key
+        .into_iter()
+        .chain(server_options(&known_hosts, address, &name))
+    {
+        cmd.args(["-o", &option]);
+    }
+    cmd.args(["--", &target.host().to_string(), "true"]);
+    let result = run(cmd, "ssh", &work_dir, options.short_limit).await;
+
+    // The login is refused as a rule, which comes after the key
+    fs::read_to_string(&known_hosts)
+        .unwrap_or_default()
+        .lines()
+        .find_map(HostKey::parse)
+        .filter(|key| key.server() == name)
+        .ok_or_else(|| result.err().unwrap_or(GitError::Failed("ssh")).into())
 }
 
 /// Whether git knows `http.curloptResolve`, from the output of `git --version`.
@@ -682,6 +788,7 @@ mod tests {
                 GitAuth::SshPrivateKey(_) => Pin::Ssh {
                     address: "192.0.2.7".parse().unwrap(),
                     known_hosts_name: "[git.invalid]:2222".to_string(),
+                    trusted_keys: TrustedKeys::Confirmed(host_key("[git.invalid]:2222")),
                 },
             };
             GitRunner::new(work_dir, auth, "ssh", &pin, self.options.clone()).unwrap()
@@ -733,6 +840,20 @@ mod tests {
                 .is_some_and(|(_, state)| state.starts_with('Z'))
         });
         !zombie && test_kill_process(pid).is_ok()
+    }
+
+    fn host_key(server: &str) -> HostKey {
+        HostKey::parse(&format!(
+            "{server} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+        ))
+        .unwrap()
+    }
+
+    fn checked(url: &str) -> CheckedTarget {
+        CheckedTarget::new(
+            GitTarget::parse(url).unwrap(),
+            vec!["192.0.2.7:443".parse().unwrap()],
+        )
     }
 
     fn token() -> GitAuth {
@@ -939,7 +1060,7 @@ mod tests {
         f.program(
             "ssh",
             "env > $OUT/env\nfor a in \"$@\"; do echo \"$a\"; done > $OUT/args\n\
-             cat \"$4\" > $OUT/key\necho $$ > $OUT/pids\nexec sleep 600",
+             cat \"$4\" > $OUT/key\ncat \"$(dirname \"$4\")/known_hosts\" > $OUT/known_hosts\necho $$ > $OUT/pids\nexec sleep 600",
         );
         f.options.short_limit = Duration::from_secs(3);
         let runner = f.runner(&GitAuth::SshPrivateKey("PRIVATE KEY".to_string()));
@@ -956,6 +1077,10 @@ mod tests {
         f.assert_nothing_left(&pids).await;
 
         assert_eq!(f.output("key"), "PRIVATE KEY\n");
+        assert_eq!(
+            f.output("known_hosts"),
+            format!("{}\n", host_key("[git.invalid]:2222"))
+        );
         let args = f.output("args");
         let args: Vec<_> = args.lines().collect();
         assert_eq!(args[..3], ["-F", "/dev/null", "-i"]);
@@ -968,6 +1093,9 @@ mod tests {
             // Connects to the checked address, and checks the key under the name
             "HostName=192.0.2.7",
             "HostKeyAlias=[git.invalid]:2222",
+            "StrictHostKeyChecking=yes",
+            "GlobalKnownHostsFile=/dev/null",
+            "UpdateHostKeys=no",
         ] {
             assert!(args.contains(&option), "{option}: {args:?}");
         }
@@ -978,6 +1106,69 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_refused_host_key_says_what_to_do() {
+        let f = Fixture::new();
+        f.program("git", "echo 'Host key verification failed.' >&2\nexit 128");
+        let ssh = GitAuth::SshPrivateKey("KEY".to_string());
+        for (url, auth, expected) in [
+            ("git@git.invalid:a", &ssh, GitError::HostKeyChanged),
+            ("git@github.com:a", &ssh, GitError::NotGitHub),
+        ] {
+            let work_dir = WorkDir::create(&f.options.temp_root).unwrap();
+            let key = host_key("git.invalid");
+            let options = f.options.clone();
+            let runner = GitRunner::connect(work_dir, auth, &checked(url), Some(&key), options)
+                .await
+                .unwrap();
+            let result = runner.git(f.tmp.path(), &["ls-remote"]).await;
+            assert_eq!(result, Err(expected), "{url}");
+        }
+        // Certificates of https servers are another matter
+        let result = f.runner(&token()).git(f.tmp.path(), &["push"]).await;
+        assert_eq!(result, Err(GitError::UntrustedServer));
+    }
+
+    #[tokio::test]
+    async fn a_host_key_is_fetched_without_a_login() {
+        let f = Fixture::new();
+        // Like ssh, it reports the refused login after it has stored the key
+        let script = |line: &str| {
+            format!(
+                "for a in \"$@\"; do echo \"$a\"; done > $OUT/args\n\
+                 [ -z '{line}' ] || echo '{line}' > known_hosts\n\
+                 echo 'me@h: Permission denied (publickey).' >&2\nexit 255"
+            )
+        };
+        let remote = checked("ssh://me@git.invalid:2222/a");
+        let key = host_key("[git.invalid]:2222");
+        f.program("ssh", &script(&key.to_string()));
+        assert_eq!(fetch_host_key(&remote, &f.options).await, Ok(key));
+        let args = f.output("args");
+        let args: Vec<_> = args.lines().collect();
+        assert_eq!(
+            args[..7],
+            ["-F", "/dev/null", "-T", "-p", "2222", "-l", "me"]
+        );
+        assert!(!args.contains(&"-i"), "{args:?}");
+        for option in [
+            "PreferredAuthentications=none",
+            "IdentityAgent=none",
+            "GlobalKnownHostsFile=/dev/null",
+            "HostName=192.0.2.7",
+            "HostKeyAlias=[git.invalid]:2222",
+        ] {
+            assert!(args.contains(&option), "{option}: {args:?}");
+        }
+
+        for line in [String::new(), host_key("other.invalid").to_string()] {
+            f.program("ssh", &script(&line));
+            let result = fetch_host_key(&remote, &f.options).await;
+            assert_eq!(result, Err(GitError::AccessDenied.into()), "{line}");
+        }
+        f.assert_nothing_left(&[]).await;
     }
 
     #[test]
@@ -1011,14 +1202,13 @@ mod tests {
                 false,
             ),
         ] {
-            let remote = CheckedTarget::new(
-                GitTarget::parse(url).unwrap(),
-                vec!["192.0.2.7:443".parse().unwrap()],
-            );
+            let remote = checked(url);
+            let key = host_key("git.invalid");
             let work_dir = WorkDir::create(&f.options.temp_root).unwrap();
-            let result = GitRunner::connect(work_dir, &auth, &remote, f.options.clone()).await;
+            let result =
+                GitRunner::connect(work_dir, &auth, &remote, Some(&key), f.options.clone()).await;
             let expected = refused.then(|| GitError::TooOld.to_string());
-            assert_eq!(result.err(), expected, "{url}");
+            assert_eq!(result.err().map(|e| e.to_string()), expected, "{url}");
         }
     }
 

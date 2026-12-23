@@ -40,6 +40,8 @@ Unlike the PHP version, scraping from a URL does not run the JavaScript of the p
 
 `ALLOWED_LOCAL_SERVERS` does not apply to the GitHub Pages export. Which git servers it may use is a setting on the admin configuration page. By default all public servers are allowed, over `https` on port 443 or `ssh` on port 22 or 443, and no local ones. Exports to a local git server stop until an admin allows it there. Access tokens that were used over `http://` were sent unencrypted and should be replaced. Exports over `https` need git 2.37 or later on the server.
 
+Exports over SSH check the key of the git server. GitHub's published keys are built in. For every other server, the user who set up the export compares the fingerprint of the key and confirms it once on the export page. **After updating from a version without this check, SSH exports to servers other than GitHub stop until that is done.** They also stop when the server's key changes, until the new key is confirmed. Automatic exports then wait, and the export page says why. The `known_hosts` files of the machine are not used.
+
 Outgoing requests for scraping do not use a proxy: `HTTP_PROXY` and similar variables are ignored, because the address checks cannot hold when a proxy makes the connection.
 
 ### Application secret

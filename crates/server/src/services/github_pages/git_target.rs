@@ -153,6 +153,23 @@ impl GitTarget {
         self.port
     }
 
+    /// The user name to ask an SSH server for its key with.
+    pub fn ssh_user(&self) -> &str {
+        self.user.as_deref().unwrap_or("git")
+    }
+
+    /// The name under which `known_hosts` lists the server.
+    pub fn known_hosts_name(&self) -> String {
+        let host = match &self.host {
+            Host::Ipv6(ip) => ip.to_string(),
+            host => host.to_string(),
+        };
+        match self.port {
+            22 => host,
+            port => format!("[{host}]:{port}"),
+        }
+    }
+
     /// Checks the server against the rules of the admin, and finds the addresses to connect to.
     pub async fn check(self, rules: &GitServerRules) -> Result<CheckedTarget, String> {
         rules.check_name(&self)?;
@@ -317,16 +334,9 @@ impl CheckedTarget {
         Err(GitError::Unreachable)
     }
 
-    /// The name under which `known_hosts` lists the server.
+    /// See [`GitTarget::known_hosts_name`].
     pub fn known_hosts_name(&self) -> String {
-        let host = match &self.target.host {
-            Host::Ipv6(ip) => ip.to_string(),
-            host => host.to_string(),
-        };
-        match self.target.port {
-            22 => host,
-            port => format!("[{host}]:{port}"),
-        }
+        self.target.known_hosts_name()
     }
 }
 
