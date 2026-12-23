@@ -1,14 +1,18 @@
 pub mod crypto;
 pub mod dataset;
 pub mod git_publisher;
+mod git_runner;
 pub mod site_builder;
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::sync::Arc;
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use chrono::{NaiveDateTime, Utc};
+use futures_util::FutureExt;
 use koillection_shared::{
     GitHubPagesConfigDto, GitHubPagesExportStatsDto, GitHubPagesVisibilityCheckResponse,
     UpdateGitHubPagesConfigRequest, VisibilityWarningItemDto,
@@ -33,6 +37,7 @@ use crate::services::github_pages::git_publisher::{
     is_git_available, normalize_target_subdir, publish_site_to_git, test_git_connection,
     validate_branch_name, validate_repo_url, GitAuth, GitPublishOptions,
 };
+use crate::services::github_pages::git_runner::{remove_stale_work_dirs, WorkDir};
 use crate::services::github_pages::site_builder::{build_static_site, ImageMode, SiteBuildOptions};
 
 #[derive(Debug, Clone)]
@@ -563,6 +568,74 @@ impl From<String> for ExportFailure {
     }
 }
 
+/// Turns a panic into a failure, so that the export does not stay "running".
+async fn fail_on_panic<T>(
+    export: impl Future<Output = Result<T, ExportFailure>>,
+) -> Result<T, ExportFailure> {
+    AssertUnwindSafe(export)
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|_| {
+            Err(ExportFailure::Failed(
+                "The export stopped because of an internal error".to_string(),
+            ))
+        })
+}
+
+/// Cleans up after a server that stopped during an export. Only call this before the first export.
+async fn recover_interrupted_exports(pool: &PgPool, temp_root: &Path) {
+    remove_stale_work_dirs(temp_root);
+
+    let result = sqlx::query(
+        "UPDATE koi_github_pages_config SET \
+         last_export_status = 'error', last_export_at = $1, last_export_error = $2 \
+         WHERE last_export_status = 'running'",
+    )
+    .bind(Utc::now().naive_utc())
+    .bind("The server stopped before the export finished")
+    .execute(pool)
+    .await;
+    match result {
+        Ok(done) if done.rows_affected() > 0 => tracing::warn!(
+            exports = done.rows_affected(),
+            "Marked interrupted GitHub Pages exports as failed"
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "Failed to reset interrupted GitHub Pages exports"),
+    }
+}
+
+/// The users whose export is running.
+#[derive(Clone, Default)]
+struct RunningExports(Arc<Mutex<HashSet<String>>>);
+
+/// Marks the export of one user as running until it is dropped, however the export ends.
+struct RunningExport {
+    owner_id: String,
+    running: RunningExports,
+}
+
+impl RunningExports {
+    /// Returns `None` if an export of this user is already running.
+    fn start(&self, owner_id: &str) -> Option<RunningExport> {
+        let mut owners = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        owners.insert(owner_id.to_string()).then(|| RunningExport {
+            owner_id: owner_id.to_string(),
+            running: self.clone(),
+        })
+    }
+}
+
+impl Drop for RunningExport {
+    fn drop(&mut self) {
+        self.running
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.owner_id);
+    }
+}
+
 /// Loads the configuration and the data to publish from one snapshot, and refuses if that data
 /// contains non-public elements the user has not confirmed. This is the check every export goes
 /// through, whatever triggered it.
@@ -647,7 +720,7 @@ pub async fn execute_export_for_user(
     .execute(pool)
     .await;
 
-    let run_result = async {
+    let run_result = fail_on_panic(async {
         // Use the configuration from the same snapshot as the data from here on.
         let (row, assembled) = load_confirmed_export(pool, owner_id).await?;
         let AssembledExport {
@@ -665,9 +738,7 @@ pub async fn execute_export_for_user(
             .map_err(|e| format!("Failed to load user: {e}"))?
             .unwrap_or_else(|| "Koillection".to_string());
 
-        let site_dir = std::env::temp_dir().join(format!("koillection-gh-site-{}", Uuid::now_v7()));
-        fs::create_dir_all(&site_dir)
-            .map_err(|e| format!("Failed to create temporary site directory: {e}"))?;
+        let site_dir = WorkDir::create(&std::env::temp_dir())?;
 
         let build_opts = SiteBuildOptions {
             site_title: row.site_title.clone(),
@@ -679,9 +750,10 @@ pub async fn execute_export_for_user(
         };
 
         let uploads_dir = config.uploads_dir.clone();
+        // The build cannot be cancelled: its clone keeps the directory until it has finished.
         let site_dir_clone = site_dir.clone();
         let stats = tokio::task::spawn_blocking(move || {
-            build_static_site(&dataset, &uploads_dir, &site_dir_clone, &build_opts)
+            build_static_site(&dataset, &uploads_dir, site_dir_clone.path(), &build_opts)
         })
         .await
         .map_err(|e| format!("Static site build task failed: {e}"))??;
@@ -699,12 +771,10 @@ pub async fn execute_export_for_user(
             commit_message: commit_msg,
         };
 
-        let publish_res = publish_site_to_git(&site_dir, &publish_opts).await;
-        let _ = fs::remove_dir_all(&site_dir);
-        let publish_res = publish_res?;
+        let publish_res = publish_site_to_git(site_dir.path(), &publish_opts).await?;
 
-        Ok::<(GitHubPagesExportStatsDto, String), ExportFailure>((stats, publish_res.commit_sha))
-    }
+        Ok((stats, publish_res.commit_sha))
+    })
     .await;
 
     let now = Utc::now().naive_utc();
@@ -771,9 +841,10 @@ pub async fn run_github_pages_worker(
     config: Arc<AppConfig>,
     mut rx: mpsc::Receiver<GitHubPagesJobMessage>,
 ) {
+    recover_interrupted_exports(&pool, &std::env::temp_dir()).await;
+
     let mut pending: HashMap<String, Instant> = HashMap::new();
-    let in_flight: Arc<tokio::sync::Mutex<HashSet<String>>> =
-        Arc::new(tokio::sync::Mutex::new(HashSet::new()));
+    let running = RunningExports::default();
     let mut tick = tokio::time::interval(Duration::from_secs(2));
 
     loop {
@@ -811,22 +882,18 @@ pub async fn run_github_pages_worker(
                     .collect();
 
                 for owner_id in due {
-                    let mut guard = in_flight.lock().await;
-                    if guard.contains(&owner_id) {
+                    let Some(running_export) = running.start(&owner_id) else {
                         // Already exporting this user; keep pending so it re-runs right after
                         continue;
-                    }
-                    guard.insert(owner_id.clone());
-                    drop(guard);
+                    };
 
                     pending.remove(&owner_id);
 
                     let pool_c = pool.clone();
                     let config_c = Arc::clone(&config);
-                    let in_flight_c = Arc::clone(&in_flight);
                     tokio::spawn(async move {
                         let _ = execute_export_for_user(&pool_c, &config_c, &owner_id).await;
-                        in_flight_c.lock().await.remove(&owner_id);
+                        drop(running_export);
                     });
                 }
             }
@@ -852,5 +919,44 @@ mod tests {
         }))
         .unwrap();
         assert!(req.respect_public_visibility_only);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_export_fails_and_can_run_again() {
+        let running = RunningExports::default();
+        let export = running.start("alice").expect("first export");
+        assert!(running.start("alice").is_none());
+        assert!(running.start("bob").is_some());
+
+        let result = fail_on_panic(async {
+            if running.start("alice").is_none() {
+                panic!("internal detail");
+            }
+            Ok(())
+        })
+        .await;
+        let Err(ExportFailure::Failed(message)) = result else {
+            panic!("a panic must be a failure");
+        };
+        assert!(!message.contains("internal detail"), "{message}");
+        drop(export);
+        assert!(running.start("alice").is_some());
+
+        // Also when the task itself panics or is cancelled
+        for cancel in [false, true] {
+            let export = running.start("alice").expect("free again");
+            let task = tokio::spawn(async move {
+                let _export = export;
+                if !cancel {
+                    panic!("outside of the export");
+                }
+                std::future::pending::<()>().await;
+            });
+            if cancel {
+                task.abort();
+            }
+            assert!(task.await.is_err());
+        }
+        assert!(running.start("alice").is_some());
     }
 }

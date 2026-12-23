@@ -2,9 +2,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
-use tokio::process::Command;
+pub use super::git_runner::is_git_available;
+use super::git_runner::{run_ssh_keygen, GitRunner, RunOptions, WorkDir};
 
 #[derive(Debug, Clone)]
 pub enum GitAuth {
@@ -25,15 +24,6 @@ pub struct GitPublishOptions {
 pub struct GitPublishResult {
     pub commit_sha: String,
     pub pushed_changes: bool,
-}
-
-/// Returns true if the `git` CLI binary is available on PATH.
-pub fn is_git_available() -> bool {
-    std::process::Command::new("git")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
 }
 
 /// Validates a repository URL before passing it to `git`.
@@ -106,41 +96,57 @@ pub fn normalize_target_subdir(raw: &str) -> Result<String, String> {
 
 /// Generates a fresh Ed25519 SSH keypair using `ssh-keygen` and returns `(private_key_pem, public_key_line)`.
 pub async fn generate_ssh_deploy_keypair() -> Result<(String, String), String> {
-    let temp_dir = create_temp_dir("koillection-ssh-keygen")?;
-    let key_path = temp_dir.join("id_ed25519");
-    let pub_path = temp_dir.join("id_ed25519.pub");
+    let options = RunOptions::default();
+    let work_dir = WorkDir::create(&options.temp_root)?;
+    run_ssh_keygen(
+        &work_dir,
+        &[
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-C",
+            "koillection-github-pages",
+            "-f",
+            "id_ed25519",
+        ],
+        &options,
+    )
+    .await?;
 
-    let output = Command::new("ssh-keygen")
-        .arg("-t")
-        .arg("ed25519")
-        .arg("-N")
-        .arg("")
-        .arg("-C")
-        .arg("koillection-github-pages")
-        .arg("-f")
-        .arg(&key_path)
-        .output()
-        .await
-        .map_err(|e| {
-            let _ = fs::remove_dir_all(&temp_dir);
-            format!("Failed to run ssh-keygen (is openssh-client installed?): {e}")
-        })?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let _ = fs::remove_dir_all(&temp_dir);
-        return Err(format!("ssh-keygen failed: {stderr}"));
-    }
-
-    let private_key = fs::read_to_string(&key_path)
+    let private_key = fs::read_to_string(work_dir.path().join("id_ed25519"))
         .map_err(|e| format!("Failed to read generated private key: {e}"))?;
-    let public_key = fs::read_to_string(&pub_path)
+    let public_key = fs::read_to_string(work_dir.path().join("id_ed25519.pub"))
         .map_err(|e| format!("Failed to read generated public key: {e}"))?
         .trim()
         .to_string();
-
-    let _ = fs::remove_dir_all(&temp_dir);
     Ok((private_key, public_key))
+}
+
+/// Checks the repository URL and returns it with the transports git may use for it. A login only
+/// works with its own kind of URL: git would otherwise try the keys of the server's own account.
+fn check_target(
+    url: &str,
+    auth: &GitAuth,
+    strict_url: bool,
+) -> Result<(String, &'static str), String> {
+    if !strict_url {
+        return Ok((url.trim().to_string(), "file:http:https:ssh"));
+    }
+    let url = validate_repo_url(url)?;
+    let is_http = url.starts_with("https://") || url.starts_with("http://");
+    match (auth, is_http) {
+        (GitAuth::Pat(_), true) => Ok((url, "http:https")),
+        (GitAuth::SshPrivateKey(_), false) => Ok((url, "ssh")),
+        (GitAuth::Pat(_), false) => Err(
+            "An access token only works with a repository URL that starts with https://. Change the URL or use an SSH key."
+                .to_string(),
+        ),
+        (GitAuth::SshPrivateKey(_), true) => Err(
+            "An SSH key only works with a repository URL that starts with ssh:// or git@. Change the URL or use an access token."
+                .to_string(),
+        ),
+    }
 }
 
 /// Tests connectivity AND write/push authorization against the remote repository without mutating it.
@@ -157,83 +163,77 @@ async fn test_git_connection_internal(
     auth: &GitAuth,
     strict_url: bool,
 ) -> Result<String, String> {
-    let repo_url = if strict_url {
-        validate_repo_url(repo_url)?
-    } else {
-        repo_url.trim().to_string()
-    };
-    let work_dir = create_temp_dir("koillection-git-test")?;
-    let probe_dir = work_dir.join("probe");
+    test_git_connection_with(repo_url, auth, strict_url, RunOptions::default()).await
+}
 
-    let result = async {
-        let auth_ctx = prepare_auth_env(&work_dir, auth)?;
+async fn test_git_connection_with(
+    repo_url: &str,
+    auth: &GitAuth,
+    strict_url: bool,
+    options: RunOptions,
+) -> Result<String, String> {
+    let (repo_url, protocols) = check_target(repo_url, auth, strict_url)?;
+    let work_dir = WorkDir::create(&options.temp_root)?;
+    let probe_dir = work_dir.path().join("probe");
+    let runner = GitRunner::new(work_dir.clone(), auth, protocols, options)?;
 
-        let ls_out = run_git(
-            &work_dir,
-            &auth_ctx,
-            &["ls-remote", "--heads", "--", &repo_url],
-        )
+    let ls_out = runner
+        .git(work_dir.path(), &["ls-remote", "--heads", "--", &repo_url])
         .await?;
-        let branch_count = ls_out.lines().filter(|l| !l.trim().is_empty()).count();
+    let branch_count = ls_out.lines().filter(|l| !l.trim().is_empty()).count();
 
-        // Probe git-receive-pack write authorization with a zero-mutation --dry-run push
-        fs::create_dir_all(&probe_dir)
-            .map_err(|e| format!("Failed to create probe directory: {e}"))?;
-        run_git(&probe_dir, &auth_ctx, &["init"]).await?;
-        run_git(
+    // Probe git-receive-pack write authorization with a zero-mutation --dry-run push
+    fs::create_dir_all(&probe_dir).map_err(|e| format!("Failed to create probe directory: {e}"))?;
+    runner.git(&probe_dir, &["init"]).await?;
+    runner
+        .git(
             &probe_dir,
-            &auth_ctx,
             &["config", "user.name", "Koillection Connection Test"],
         )
         .await?;
-        run_git(
+    runner
+        .git(
             &probe_dir,
-            &auth_ctx,
             &["config", "user.email", "koillection-test@localhost"],
         )
         .await?;
-        run_git(
+    runner
+        .git(
             &probe_dir,
-            &auth_ctx,
             &["commit", "--allow-empty", "-m", "koillection write test"],
         )
         .await?;
 
-        let probe_ref = format!(
-            "HEAD:refs/heads/__koillection_write_test_{}",
-            uuid::Uuid::now_v7()
-        );
-        if let Err(err) = run_git(
+    let probe_ref = format!(
+        "HEAD:refs/heads/__koillection_write_test_{}",
+        uuid::Uuid::now_v7()
+    );
+    if let Err(err) = runner
+        .git(
             &probe_dir,
-            &auth_ctx,
             &["push", "--dry-run", "--", &repo_url, &probe_ref],
         )
         .await
-        {
-            let hint = match auth {
-                GitAuth::Pat(_) => {
-                    "Verify your PAT has 'Contents: Read and write' on this repository \
+    {
+        let hint = match auth {
+            GitAuth::Pat(_) => {
+                "Verify your PAT has 'Contents: Read and write' on this repository \
                      (fine-grained token) or 'public_repo'/'repo' (classic token)."
-                }
-                GitAuth::SshPrivateKey(_) => {
-                    "Verify your SSH deploy key is added to this repository with \
+            }
+            GitAuth::SshPrivateKey(_) => {
+                "Verify your SSH deploy key is added to this repository with \
                      'Allow write access' enabled."
-                }
-            };
-            return Err(format!(
-                "Repository is reachable, but write/push permission check failed. {hint} ({err})"
-            ));
-        }
-
-        Ok(format!(
-            "Successfully connected with write/push access ({branch_count} remote branch{} found).",
-            if branch_count == 1 { "" } else { "es" }
-        ))
+            }
+        };
+        return Err(format!(
+            "Repository is reachable, but write/push permission check failed. {hint} ({err})"
+        ));
     }
-    .await;
 
-    let _ = fs::remove_dir_all(&work_dir);
-    result
+    Ok(format!(
+        "Successfully connected with write/push access ({branch_count} remote branch{} found).",
+        if branch_count == 1 { "" } else { "es" }
+    ))
 }
 
 /// Publishes the contents of `site_dir` to `options.repo_url` on `options.branch`.
@@ -249,23 +249,27 @@ async fn publish_site_to_git_internal(
     options: &GitPublishOptions,
     strict_url: bool,
 ) -> Result<GitPublishResult, String> {
-    let repo_url = if strict_url {
-        validate_repo_url(&options.repo_url)?
-    } else {
-        options.repo_url.trim().to_string()
-    };
+    publish_site_to_git_with(site_dir, options, strict_url, RunOptions::default()).await
+}
+
+async fn publish_site_to_git_with(
+    site_dir: &Path,
+    options: &GitPublishOptions,
+    strict_url: bool,
+    run_options: RunOptions,
+) -> Result<GitPublishResult, String> {
+    let (repo_url, protocols) = check_target(&options.repo_url, &options.auth, strict_url)?;
     let branch = validate_branch_name(&options.branch)?;
     let target_subdir = normalize_target_subdir(&options.target_subdir)?;
 
-    let work_dir = create_temp_dir("koillection-gh-pages")?;
-    let repo_dir = work_dir.join("repo");
-    let result = async {
-        let auth_ctx = prepare_auth_env(&work_dir, &options.auth)?;
+    let work_dir = WorkDir::create(&run_options.temp_root)?;
+    let repo_dir = work_dir.path().join("repo");
+    let runner = GitRunner::new(work_dir.clone(), &options.auth, protocols, run_options)?;
 
-        // Check if target branch already exists on remote
-        let ls_out = run_git(
-            &work_dir,
-            &auth_ctx,
+    // Check if target branch already exists on remote
+    let ls_out = runner
+        .git(
+            work_dir.path(),
             &[
                 "ls-remote",
                 "--heads",
@@ -276,15 +280,15 @@ async fn publish_site_to_git_internal(
         )
         .await?;
 
-        let branch_exists = !ls_out.trim().is_empty();
+    let branch_exists = !ls_out.trim().is_empty();
 
-        if branch_exists {
-            // Do not add `-c core.symlinks=false` here: git would then keep the symlink mode of
-            // any repository link that the export replaces with a regular file, and commit the
-            // page's HTML as a link target. `resolve_dest_dir` and `sync_directory` handle links.
-            run_git(
-                &work_dir,
-                &auth_ctx,
+    if branch_exists {
+        // Do not add `-c core.symlinks=false` here: git would then keep the symlink mode of
+        // any repository link that the export replaces with a regular file, and commit the
+        // page's HTML as a link target. `resolve_dest_dir` and `sync_directory` handle links.
+        runner
+            .git_transfer(
+                work_dir.path(),
                 &[
                     "clone",
                     "--depth",
@@ -298,190 +302,73 @@ async fn publish_site_to_git_internal(
                 ],
             )
             .await?;
-        } else {
-            fs::create_dir_all(&repo_dir)
-                .map_err(|e| format!("Failed to create repo working directory: {e}"))?;
-            run_git(&repo_dir, &auth_ctx, &["init"]).await?;
-            run_git(&repo_dir, &auth_ctx, &["checkout", "--orphan", &branch]).await?;
-            run_git(
-                &repo_dir,
-                &auth_ctx,
-                &["remote", "add", "origin", &repo_url],
-            )
+    } else {
+        fs::create_dir_all(&repo_dir)
+            .map_err(|e| format!("Failed to create repo working directory: {e}"))?;
+        runner.git(&repo_dir, &["init"]).await?;
+        runner
+            .git(&repo_dir, &["checkout", "--orphan", &branch])
             .await?;
-        }
+        runner
+            .git(&repo_dir, &["remote", "add", "origin", &repo_url])
+            .await?;
+    }
 
-        // Configure commit author inside the temporary repo
-        run_git(
-            &repo_dir,
-            &auth_ctx,
-            &["config", "user.name", "Koillection Export"],
-        )
+    // Configure commit author inside the temporary repo
+    runner
+        .git(&repo_dir, &["config", "user.name", "Koillection Export"])
         .await?;
-        run_git(
+    runner
+        .git(
             &repo_dir,
-            &auth_ctx,
             &["config", "user.email", "koillection-export@localhost"],
         )
         .await?;
 
-        // Sync generated site files into destination directory
-        let dest_dir = resolve_dest_dir(&repo_dir, &target_subdir)?;
-        sync_directory(site_dir, &dest_dir, target_subdir.is_empty())?;
+    // Sync generated site files into destination directory
+    let dest_dir = resolve_dest_dir(&repo_dir, &target_subdir)?;
+    sync_directory(site_dir, &dest_dir, target_subdir.is_empty())?;
 
-        // Stage everything (including deletions)
-        run_git(&repo_dir, &auth_ctx, &["add", "-A"]).await?;
+    // Stage everything (including deletions)
+    runner.git_transfer(&repo_dir, &["add", "-A"]).await?;
 
-        let status = run_git(&repo_dir, &auth_ctx, &["status", "--porcelain"]).await?;
-        if status.trim().is_empty() {
-            let head = run_git(&repo_dir, &auth_ctx, &["rev-parse", "HEAD"])
-                .await
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            return Ok(GitPublishResult {
-                commit_sha: head,
-                pushed_changes: false,
-            });
-        }
+    let status = runner
+        .git_transfer(&repo_dir, &["status", "--porcelain"])
+        .await?;
+    if status.trim().is_empty() {
+        let head = runner
+            .git(&repo_dir, &["rev-parse", "HEAD"])
+            .await
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        return Ok(GitPublishResult {
+            commit_sha: head,
+            pushed_changes: false,
+        });
+    }
 
-        run_git(
-            &repo_dir,
-            &auth_ctx,
-            &["commit", "-m", &options.commit_message],
-        )
+    runner
+        .git_transfer(&repo_dir, &["commit", "-m", &options.commit_message])
         .await?;
 
-        run_git(
+    runner
+        .git_transfer(
             &repo_dir,
-            &auth_ctx,
             &["push", "origin", &format!("HEAD:refs/heads/{branch}")],
         )
         .await?;
 
-        let commit_sha = run_git(&repo_dir, &auth_ctx, &["rev-parse", "HEAD"])
-            .await?
-            .trim()
-            .to_string();
+    let commit_sha = runner
+        .git(&repo_dir, &["rev-parse", "HEAD"])
+        .await?
+        .trim()
+        .to_string();
 
-        Ok(GitPublishResult {
-            commit_sha,
-            pushed_changes: true,
-        })
-    }
-    .await;
-
-    let _ = fs::remove_dir_all(&work_dir);
-    result
-}
-
-struct AuthEnv {
-    envs: Vec<(String, String)>,
-    redact_token: Option<String>,
-}
-
-fn prepare_auth_env(work_dir: &Path, auth: &GitAuth) -> Result<AuthEnv, String> {
-    let mut envs = vec![("GIT_TERMINAL_PROMPT".to_string(), "0".to_string())];
-
-    match auth {
-        GitAuth::Pat(token) => {
-            let trimmed = token.trim();
-            if trimmed.is_empty() {
-                return Err("GitHub Personal Access Token (PAT) is not configured".to_string());
-            }
-            // Pass PAT via GIT_CONFIG_* environment variables so it never appears on the
-            // process command line or inside .git/config.
-            let basic = BASE64.encode(format!("x-access-token:{trimmed}"));
-            envs.push(("GIT_CONFIG_COUNT".to_string(), "1".to_string()));
-            envs.push((
-                "GIT_CONFIG_KEY_0".to_string(),
-                "http.extraHeader".to_string(),
-            ));
-            envs.push((
-                "GIT_CONFIG_VALUE_0".to_string(),
-                format!("AUTHORIZATION: basic {basic}"),
-            ));
-            Ok(AuthEnv {
-                envs,
-                redact_token: Some(trimmed.to_string()),
-            })
-        }
-        GitAuth::SshPrivateKey(private_key) => {
-            let trimmed = private_key.trim();
-            if trimmed.is_empty() {
-                return Err("SSH private key is not configured".to_string());
-            }
-            let key_path = work_dir.join("deploy_key");
-            let known_hosts = work_dir.join("known_hosts");
-            // Ensure trailing newline (OpenSSH requires it)
-            let content = format!("{trimmed}\n");
-            fs::write(&key_path, content)
-                .map_err(|e| format!("Failed to write temporary SSH key: {e}"))?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600))
-                    .map_err(|e| format!("Failed to chmod temporary SSH key: {e}"))?;
-            }
-            let ssh_cmd = format!(
-                "ssh -i '{}' -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile='{}' -o BatchMode=yes",
-                key_path.to_string_lossy().replace('\'', "'\\''"),
-                known_hosts.to_string_lossy().replace('\'', "'\\''"),
-            );
-            envs.push(("GIT_SSH_COMMAND".to_string(), ssh_cmd));
-            Ok(AuthEnv {
-                envs,
-                redact_token: None,
-            })
-        }
-    }
-}
-
-async fn run_git(cwd: &Path, auth: &AuthEnv, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(cwd);
-    cmd.args(args);
-    for (k, v) in &auth.envs {
-        cmd.env(k, v);
-    }
-
-    let output = cmd
-        .output()
-        .await
-        .map_err(|e| format!("Failed to execute git (is git installed?): {e}"))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-
-    if !output.status.success() {
-        let mut msg = if stderr.trim().is_empty() {
-            stdout.trim().to_string()
-        } else {
-            stderr.trim().to_string()
-        };
-        if let Some(ref token) = auth.redact_token {
-            if !token.is_empty() {
-                msg = msg.replace(token, "***");
-            }
-        }
-        return Err(format!(
-            "git {} failed: {msg}",
-            args.first().copied().unwrap_or("")
-        ));
-    }
-
-    Ok(stdout)
-}
-
-fn create_temp_dir(prefix: &str) -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::now_v7()));
-    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create temp directory: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
-    }
-    Ok(dir)
+    Ok(GitPublishResult {
+        commit_sha,
+        pushed_changes: true,
+    })
 }
 
 /// Returns the export destination inside `repo_dir`, creating missing directories.
@@ -588,7 +475,10 @@ fn copy_new_file(from: &Path, to: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::git_runner::test_git;
     use super::*;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    use base64::Engine;
 
     #[test]
     fn validates_repo_urls_and_branches() {
@@ -618,6 +508,7 @@ mod tests {
 
     #[cfg(unix)]
     mod symlinks {
+        use super::test_git as git;
         use super::*;
         use std::os::unix::fs::symlink;
 
@@ -626,21 +517,6 @@ mod tests {
         struct Fixture {
             tmp: tempfile::TempDir,
             opts: GitPublishOptions,
-        }
-
-        fn git(cwd: &Path, args: &[&str]) -> String {
-            let out = std::process::Command::new("git")
-                .current_dir(cwd)
-                .args(["-c", "user.name=t", "-c", "user.email=t@localhost"])
-                .args(args)
-                .output()
-                .expect("run git");
-            assert!(
-                out.status.success(),
-                "git {args:?}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            String::from_utf8_lossy(&out.stdout).to_string()
         }
 
         impl Fixture {
@@ -823,6 +699,188 @@ mod tests {
         }
     }
 
+    /// A token whose plain and encoded forms are easy to search for.
+    const TOKEN: &str = "ghp_secretTestToken";
+
+    fn assert_no_token(text: &str) {
+        let encoded = BASE64.encode(format!("x-access-token:{TOKEN}"));
+        assert!(!text.contains(TOKEN), "{text}");
+        assert!(!text.contains(&encoded), "{text}");
+    }
+
+    /// An HTTP server on the loopback address that gives every request the same `response`, and
+    /// records the requests.
+    struct HttpServer {
+        url: String,
+        requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl HttpServer {
+        fn start(response: String) -> Self {
+            use std::io::{Read, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/site.git", listener.local_addr().unwrap());
+            let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let seen = std::sync::Arc::clone(&requests);
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let mut request = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut buf) {
+                            Ok(n) if n > 0 => request.extend_from_slice(&buf[..n]),
+                            _ => break,
+                        }
+                    }
+                    seen.lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&request).to_string());
+                    let _ = stream.write_all(response.as_bytes());
+                }
+            });
+            Self { url, requests }
+        }
+
+        fn requests(&self) -> Vec<String> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    fn http_response(status: &str, headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[tokio::test]
+    async fn redirects_are_refused_and_their_target_gets_no_request() {
+        let target = HttpServer::start(http_response("404 Not Found", "", ""));
+        let auth = GitAuth::Pat(TOKEN.to_string());
+        for status in [
+            "301 Moved Permanently",
+            "302 Found",
+            "307 Temporary Redirect",
+        ] {
+            let location = format!(
+                "Location: {}/info/refs?service=git-upload-pack\r\n",
+                target.url
+            );
+            let first = HttpServer::start(http_response(status, &location, ""));
+
+            let err = test_git_connection(&first.url, &auth)
+                .await
+                .expect_err("a redirect must be refused");
+
+            assert_eq!(target.requests(), Vec::<String>::new());
+            assert_eq!(first.requests().len(), 1);
+            assert!(err.contains("redirects to another address"), "{err}");
+            assert_no_token(&err);
+        }
+    }
+
+    #[tokio::test]
+    async fn error_messages_contain_neither_the_token_nor_server_replies() {
+        let encoded = BASE64.encode(format!("x-access-token:{TOKEN}"));
+        let reply = format!("SERVER-REPLY {TOKEN} {encoded}");
+        let plain = "Content-Type: text/plain\r\n";
+        for status in [
+            "400 Bad Request",
+            "401 Unauthorized",
+            "403 Forbidden",
+            "404 Not Found",
+            "500 SERVER-REPLY",
+        ] {
+            let server = HttpServer::start(http_response(status, plain, &reply));
+            let err = test_git_connection(&server.url, &GitAuth::Pat(TOKEN.to_string()))
+                .await
+                .expect_err("the server refuses");
+            assert!(
+                server.requests()[0].contains(&encoded),
+                "token was not sent"
+            );
+            assert!(!err.contains("SERVER-REPLY"), "{status}: {err}");
+            assert!(!err.contains("remote:"), "{status}: {err}");
+            assert!(!err.contains("127.0.0.1"), "{status}: {err}");
+            assert_no_token(&err);
+        }
+
+        // A git-level error message, which git prints as "fatal: remote error: ...".
+        let packet = format!("ERR {reply}");
+        let body = format!(
+            "001e# service=git-upload-pack\n0000{:04x}{packet}",
+            packet.len() + 4
+        );
+        let advert = "Content-Type: application/x-git-upload-pack-advertisement\r\n";
+        let server = HttpServer::start(http_response("200 OK", advert, &body));
+        let err = test_git_connection(&server.url, &GitAuth::Pat(TOKEN.to_string()))
+            .await
+            .expect_err("the server refuses");
+        assert!(!err.contains("SERVER-REPLY"), "{err}");
+        assert_no_token(&err);
+    }
+
+    #[tokio::test]
+    async fn a_silent_server_times_out_and_nothing_is_left() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/site.git", listener.local_addr().unwrap());
+        // Accepts connections, never answers, and reports when the other side is gone.
+        let (closed_tx, mut closed_rx) = tokio::sync::mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buf = [0u8; 4096];
+                while matches!(stream.read(&mut buf), Ok(n) if n > 0) {}
+                let _ = closed_tx.send(());
+            }
+        });
+
+        let temp_root = tempfile::tempdir().unwrap();
+        let limits = RunOptions {
+            temp_root: temp_root.path().to_path_buf(),
+            short_limit: std::time::Duration::from_secs(2),
+            ..RunOptions::default()
+        };
+        let site = tempfile::tempdir().unwrap();
+        let options = GitPublishOptions {
+            repo_url: url.clone(),
+            branch: "gh-pages".to_string(),
+            target_subdir: String::new(),
+            auth: GitAuth::Pat(TOKEN.to_string()),
+            commit_message: "Export".to_string(),
+        };
+        let export = publish_site_to_git_with(site.path(), &options, true, limits.clone())
+            .await
+            .expect_err("the export must time out");
+        let test = test_git_connection_with(&url, &options.auth, true, limits)
+            .await
+            .expect_err("the connection test must time out");
+        for err in [export, test] {
+            assert!(err.contains("did not answer in time"), "{err}");
+            // The helper that held the connection has stopped.
+            tokio::time::timeout(std::time::Duration::from_secs(10), closed_rx.recv())
+                .await
+                .expect("the connection is still open");
+        }
+        assert_eq!(fs::read_dir(temp_root.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_login_is_only_used_with_its_own_kind_of_url() {
+        let pat = GitAuth::Pat(TOKEN.to_string());
+        let key = GitAuth::SshPrivateKey("key".to_string());
+        for url in ["git@localhost:a/b.git", "ssh://git@localhost/a/b.git"] {
+            let err = test_git_connection(url, &pat).await.unwrap_err();
+            assert!(err.contains("access token only works"), "{err}");
+        }
+        for url in ["https://localhost/a/b.git", "http://localhost/a/b.git"] {
+            let err = test_git_connection(url, &key).await.unwrap_err();
+            assert!(err.contains("SSH key only works"), "{err}");
+        }
+    }
+
     #[tokio::test]
     async fn publishes_and_updates_local_bare_git_repo() {
         if !is_git_available() {
@@ -830,11 +888,7 @@ mod tests {
         }
         let tmp = tempfile::tempdir().expect("tempdir");
         let bare_repo = tmp.path().join("remote.git");
-        let status = std::process::Command::new("git")
-            .args(["init", "--bare", &bare_repo.to_string_lossy()])
-            .status()
-            .expect("git init --bare");
-        assert!(status.success());
+        test_git(tmp.path(), &["init", "--bare", "remote.git"]);
 
         let site_dir = tmp.path().join("site");
         fs::create_dir_all(&site_dir).unwrap();
@@ -878,11 +932,7 @@ mod tests {
         }
         let tmp = tempfile::tempdir().expect("tempdir");
         let bare_repo = tmp.path().join("remote.git");
-        let status = std::process::Command::new("git")
-            .args(["init", "--bare", &bare_repo.to_string_lossy()])
-            .status()
-            .expect("git init --bare");
-        assert!(status.success());
+        test_git(tmp.path(), &["init", "--bare", "remote.git"]);
 
         let repo_url = bare_repo.to_string_lossy().to_string();
         let auth = GitAuth::Pat("dummy-token".to_string());
@@ -893,10 +943,7 @@ mod tests {
         assert!(msg.contains("write/push access"));
 
         // Confirm dry-run did not create any branches on the remote
-        let refs = std::process::Command::new("git")
-            .args(["--git-dir", &repo_url, "for-each-ref"])
-            .output()
-            .expect("git for-each-ref");
-        assert!(String::from_utf8_lossy(&refs.stdout).trim().is_empty());
+        let refs = test_git(&bare_repo, &["for-each-ref"]);
+        assert!(refs.trim().is_empty());
     }
 }
