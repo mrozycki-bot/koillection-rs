@@ -13,7 +13,7 @@ use koillection_shared::{
     SearchNormalizer, Visibility,
 };
 use sqlx::{PgPool, Postgres, Transaction};
-use tokio::sync::{mpsc, Mutex, RwLock};
+use tokio::sync::{mpsc, RwLock};
 use uuid::Uuid;
 
 use crate::api::error::ApiError;
@@ -659,6 +659,7 @@ impl ImportWorker {
     /// Processes queued bulk import jobs one after another.
     pub async fn run(self, mut rx: mpsc::Receiver<ImportJobMessage>) {
         while let Some(job) = rx.recv().await {
+            let job = Arc::new(job);
             process_import_job(&self, &job).await;
             notify_content_changed(&self.github_pages_tx, &job.draft.owner_id);
             job.draft.remove_temp_files();
@@ -707,7 +708,7 @@ struct ImportFailure {
     message: String,
 }
 
-async fn process_import_job(worker: &ImportWorker, job: &ImportJobMessage) {
+async fn process_import_job(worker: &ImportWorker, job: &Arc<ImportJobMessage>) {
     let pool = &worker.pool;
     if let Err(err) = sqlx::query("UPDATE koi_import SET status = 'processing' WHERE id = $1")
         .bind(&job.import_id)
@@ -765,7 +766,10 @@ async fn refresh_cached_values(pool: &PgPool, owner_id: &str) -> Result<(), Stri
 }
 
 /// Imports the selected rows in batches. Batches before a failed one stay imported.
-async fn import_rows(worker: &ImportWorker, job: &ImportJobMessage) -> Result<(), ImportFailure> {
+async fn import_rows(
+    worker: &ImportWorker,
+    job: &Arc<ImportJobMessage>,
+) -> Result<(), ImportFailure> {
     let pool = &worker.pool;
     let collection: Option<(String, String)> = sqlx::query_as(
         "SELECT visibility, final_visibility FROM koi_collection WHERE id = $1 AND owner_id = $2",
@@ -840,40 +844,38 @@ struct BatchImages {
 async fn save_batch_images(
     uploads_dir: &Path,
     allowed_local: &AllowedLocalServers,
-    job: &ImportJobMessage,
+    job: &Arc<ImportJobMessage>,
     thumb_format: Option<&str>,
     chunk: &[usize],
 ) -> BatchImages {
-    // Saved one at a time, so that each quota check sees the files saved before it
-    let saving = Mutex::new(());
-    let load_and_save = |row_idx: usize| {
-        let saving = &saving;
-        async move {
-            let Some(image) = load_row_image(allowed_local, job, row_idx).await? else {
-                return Ok(None);
-            };
-            let _guard = saving.lock().await;
-            save_image(uploads_dir, job, thumb_format, image)
-                .await
-                .map(Some)
-        }
-    };
-    // Collected first, because the compiler cannot prove that a lazy iterator here is `Send`
-    let pending: Vec<_> = chunk
-        .iter()
-        .map(|&row_idx| load_and_save(row_idx))
-        .collect();
-    let results: Vec<Result<Option<UploadedImagePaths>, String>> =
-        futures_util::stream::iter(pending)
-            .buffered(PARALLEL_IMAGE_DOWNLOADS)
-            .collect()
-            .await;
+    // Loading runs in tasks of its own, so that downloads go on while an image is saved. At most
+    // PARALLEL_IMAGE_DOWNLOADS images are in memory, including the one being saved
+    let mut loading = futures_util::stream::iter(chunk.to_vec())
+        .map(|row_idx| {
+            let job = Arc::clone(job);
+            let allowed_local = allowed_local.clone();
+            tokio::spawn(async move { load_row_image(&allowed_local, &job, row_idx).await })
+        })
+        .buffered(PARALLEL_IMAGE_DOWNLOADS);
 
     let mut images = BatchImages {
         saved: Vec::with_capacity(chunk.len()),
         warnings: Vec::new(),
     };
-    for (&row_idx, result) in chunk.iter().zip(results) {
+    // Saved one after the other in row order. Each quota check sees the files saved before it, and
+    // the first rows get the space that is left
+    for &row_idx in chunk {
+        let loaded = match loading.next().await {
+            Some(Ok(loaded)) => loaded,
+            _ => Err("the image could not be loaded".to_string()),
+        };
+        let result = match loaded {
+            Ok(Some(image)) => save_image(uploads_dir, job, thumb_format, image)
+                .await
+                .map(Some),
+            Ok(None) => Ok(None),
+            Err(reason) => Err(reason),
+        };
         images.saved.push(result.unwrap_or_else(|reason| {
             images.warnings.push(ImportJobErrorDto {
                 lines: vec![row_idx + 2],
@@ -1354,15 +1356,15 @@ mod tests {
         assert!(!root.path().join("importing").exists());
     }
 
-    fn sample_job(csv: &str, disk_space_allowed: i64) -> ImportJobMessage {
+    fn sample_job(csv: &str, disk_space_allowed: i64) -> Arc<ImportJobMessage> {
         let draft = sample_draft(csv);
-        ImportJobMessage {
+        Arc::new(ImportJobMessage {
             import_id: "import-1".to_string(),
             selected_rows: (0..draft.rows.len()).collect(),
             draft,
             owner_currency: "EUR".to_string(),
             disk_space_allowed,
-        }
+        })
     }
 
     #[tokio::test]
@@ -1454,6 +1456,40 @@ mod tests {
         assert_eq!(images.saved.iter().flatten().count(), 3);
         assert_eq!(images.warnings.len(), 7);
         assert_eq!(user_used_disk_space(uploads.path(), "user-1"), quota as u64);
+    }
+
+    #[tokio::test]
+    async fn the_quota_goes_to_the_first_rows_even_if_their_server_is_slow() {
+        let router = Router::new()
+            .route(
+                "/slow",
+                routing::get(|| async {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    png(4, 4)
+                }),
+            )
+            .route("/fast", routing::get(|| async { png(4, 4) }));
+        let server = serve(router).await;
+        let uploads = tempdir().unwrap();
+        // Room for exactly one image
+        let job = sample_job(
+            &format!("name,image\na,http://{server}/slow\nb,http://{server}/fast\n"),
+            png(4, 4).len() as i64,
+        );
+
+        let images = save_batch_images(
+            uploads.path(),
+            &AllowedLocalServers::parse(&server),
+            &job,
+            None,
+            &job.selected_rows,
+        )
+        .await;
+
+        let saved: Vec<bool> = images.saved.iter().map(Option::is_some).collect();
+        assert_eq!(saved, [true, false]);
+        assert_eq!(images.warnings.len(), 1);
+        assert_eq!(images.warnings[0].lines, [3]);
     }
 
     #[test]
