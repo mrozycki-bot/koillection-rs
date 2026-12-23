@@ -174,6 +174,16 @@ curl -sf http://localhost:8082/api/collections \
     -H 'Accept: application/ld+json' > /dev/null
 echo "PASS: Token minted by Legacy PHP is accepted directly by koillection-rs."
 
+# The same token must not be exchangeable for a longer login
+PHP_REFRESH_STATUS="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8082/api/auth/refresh \
+    -H "Authorization: Bearer ${PHP_TOKEN}" \
+    -H 'Accept: application/json')"
+if [ "${PHP_REFRESH_STATUS}" != "401" ]; then
+    echo "ERROR: Refreshing a Legacy PHP token returned ${PHP_REFRESH_STATUS}, expected 401"
+    exit 1
+fi
+echo "PASS: Token minted by Legacy PHP cannot be refreshed."
+
 # 3. Verify Collection & cover image served from shared /uploads
 RUST_COL="$(curl -sf "http://localhost:8082/api/collections/${COL_ID}" \
     -H "Authorization: Bearer ${RUST_TOKEN}" \
