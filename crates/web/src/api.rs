@@ -34,6 +34,8 @@ use serde::Serialize;
 use web_sys::{File, FormData};
 use yew::Callback;
 
+use crate::logic::paging::fetch_all_pages;
+
 /// Where earlier versions kept the token. The login now lives only in the `HttpOnly` cookie.
 const LEGACY_TOKEN_STORAGE_KEY: &str = "koillection_jwt_token";
 
@@ -51,8 +53,20 @@ pub fn set_on_unauthorized(callback: Callback<()>) {
     ON_UNAUTHORIZED.with_borrow_mut(|slot| *slot = Some(callback));
 }
 
+/// Page size of lists that are loaded completely.
+const PAGE_SIZE: usize = 200;
+
 /// Sends a request and turns every unsuccessful response into an error message.
 async fn send(request: Result<Request, gloo_net::Error>) -> Result<Response, String> {
+    let resp = send_any(request).await?;
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    Ok(resp)
+}
+
+/// Sends a request and returns also unsuccessful responses.
+async fn send_any(request: Result<Request, gloo_net::Error>) -> Result<Response, String> {
     let resp = request
         .map_err(|err| format!("Request build error: {err}"))?
         .send()
@@ -62,9 +76,6 @@ async fn send(request: Result<Request, gloo_net::Error>) -> Result<Response, Str
         if let Some(callback) = ON_UNAUTHORIZED.with_borrow(Clone::clone) {
             callback.emit(());
         }
-    }
-    if !resp.ok() {
-        return Err(extract_error_message(resp).await);
     }
     Ok(resp)
 }
@@ -81,6 +92,16 @@ async fn send_for_json<T: DeserializeOwned>(
 
 async fn get_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
     send_for_json(accept_json(Request::get(url)).build()).await
+}
+
+/// Loads all pages of a list, and fails if any of them fails. `url` must not contain the page.
+async fn get_all_pages<T: DeserializeOwned>(url: &str) -> Result<Vec<T>, String> {
+    let separator = if url.contains('?') { '&' } else { '?' };
+    fetch_all_pages(PAGE_SIZE, |page| {
+        let url = format!("{url}{separator}itemsPerPage={PAGE_SIZE}&page={page}");
+        async move { get_json(&url).await }
+    })
+    .await
 }
 
 async fn post_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
@@ -104,6 +125,15 @@ async fn patch_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> R
 
 async fn delete_req(url: &str) -> Result<(), String> {
     send(accept_json(Request::delete(url)).build()).await?;
+    Ok(())
+}
+
+/// Deletes an entry. One that is already gone counts as deleted, so that a save can be retried.
+async fn delete_if_exists(url: &str) -> Result<(), String> {
+    let resp = send_any(accept_json(Request::delete(url)).build()).await?;
+    if !resp.ok() && resp.status() != 404 {
+        return Err(extract_error_message(resp).await);
+    }
     Ok(())
 }
 
@@ -270,14 +300,11 @@ pub async fn upload_item_image(id: &str, file: &File) -> Result<ItemDto, String>
 // --- Data ---
 
 pub async fn fetch_collection_data(collection_id: &str) -> Result<Vec<DatumDto>, String> {
-    get_json(&format!(
-        "/api/collections/{collection_id}/data?itemsPerPage=200"
-    ))
-    .await
+    get_all_pages(&format!("/api/collections/{collection_id}/data")).await
 }
 
 pub async fn fetch_item_data(item_id: &str) -> Result<Vec<DatumDto>, String> {
-    get_json(&format!("/api/items/{item_id}/data?itemsPerPage=200")).await
+    get_all_pages(&format!("/api/items/{item_id}/data")).await
 }
 
 pub async fn create_datum(req: &DatumCreateRequest) -> Result<DatumDto, String> {
@@ -289,7 +316,7 @@ pub async fn update_datum(id: &str, req: &DatumUpdateRequest) -> Result<DatumDto
 }
 
 pub async fn delete_datum(id: &str) -> Result<(), String> {
-    delete_req(&format!("/api/data/{id}")).await
+    delete_if_exists(&format!("/api/data/{id}")).await
 }
 
 pub async fn upload_datum_image(id: &str, file: &File) -> Result<DatumDto, String> {
@@ -346,10 +373,7 @@ pub async fn delete_template(id: &str) -> Result<(), String> {
 }
 
 pub async fn fetch_template_fields(template_id: &str) -> Result<Vec<FieldDto>, String> {
-    get_json(&format!(
-        "/api/templates/{template_id}/fields?itemsPerPage=200"
-    ))
-    .await
+    get_all_pages(&format!("/api/templates/{template_id}/fields")).await
 }
 
 pub async fn create_field(req: &FieldCreateRequest) -> Result<FieldDto, String> {
@@ -361,7 +385,7 @@ pub async fn update_field(id: &str, req: &FieldUpdateRequest) -> Result<FieldDto
 }
 
 pub async fn delete_field(id: &str) -> Result<(), String> {
-    delete_req(&format!("/api/fields/{id}")).await
+    delete_if_exists(&format!("/api/fields/{id}")).await
 }
 
 // --- Choice Lists ---
@@ -476,14 +500,11 @@ pub async fn autocomplete_tags(q: &str) -> Result<Vec<TagAutocompleteItem>, Stri
 }
 
 pub async fn fetch_item_tags(item_id: &str) -> Result<Vec<TagDto>, String> {
-    get_json(&format!("/api/items/{item_id}/tags?itemsPerPage=200")).await
+    get_all_pages(&format!("/api/items/{item_id}/tags")).await
 }
 
 pub async fn fetch_item_related_items(item_id: &str) -> Result<Vec<ItemDto>, String> {
-    get_json(&format!(
-        "/api/items/{item_id}/related_items?itemsPerPage=200"
-    ))
-    .await
+    get_all_pages(&format!("/api/items/{item_id}/related_items")).await
 }
 
 pub async fn fetch_item_all_related_items(item_id: &str) -> Result<Vec<ItemDto>, String> {

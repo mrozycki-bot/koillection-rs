@@ -7,5 +7,6 @@ pub mod display_settings;
 pub mod format;
 pub mod github_pages_labels;
 pub mod import_messages;
+pub mod paging;
 pub mod search_builder;
 pub mod url_pattern;
