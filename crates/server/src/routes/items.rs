@@ -29,6 +29,7 @@ use crate::routes::collections::{
 use crate::routes::tags::{AutocompleteQuery, TAG_SELECT_COLUMNS_ALIASED};
 use crate::services::cached_values::recompute_user_collections_cached_values;
 use crate::services::logging::{log_create, log_delete, CLASS_ITEM};
+use crate::services::source_address::{new_source_address, updated_source_address};
 use crate::services::upload::{save_item_image, unlink_upload};
 use crate::services::visibility::{cascade_item_data_visibility, compute_final_visibility};
 use crate::state::AppState;
@@ -245,6 +246,8 @@ pub async fn create_item(
         ));
     }
 
+    let scraped_from_url = new_source_address(payload.scraped_from_url)?;
+
     let mut tx = state
         .pool
         .begin()
@@ -282,8 +285,8 @@ pub async fn create_item(
         "INSERT INTO koi_item ( \
             id, collection_id, owner_id, name, normalized_name, quantity, description, \
             image, image_small_thumbnail, image_large_thumbnail, seen_counter, \
-            visibility, parent_visibility, final_visibility, created_at \
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, NULL, NULL, 0, $8, $9, $10, $11) \
+            visibility, parent_visibility, final_visibility, created_at, scraped_from_url \
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, NULL, NULL, 0, $8, $9, $10, $11, $12) \
          RETURNING {ITEM_SELECT_COLUMNS}"
     );
 
@@ -299,6 +302,7 @@ pub async fn create_item(
         .bind(&parent_vis)
         .bind(final_visibility)
         .bind(now)
+        .bind(&scraped_from_url)
         .fetch_one(&mut *tx)
         .await
         .map_err(|err| ApiError::internal(format!("Failed to create item: {err}")))?;
@@ -456,6 +460,8 @@ pub async fn update_item(
         Some(opt) => opt,
         None => existing.description.clone(),
     };
+    let scraped_from_url =
+        updated_source_address(payload.scraped_from_url, existing.scraped_from_url.clone())?;
 
     let visibility = match payload.visibility {
         Some(v) => {
@@ -537,8 +543,8 @@ pub async fn update_item(
          SET name = $1, normalized_name = $2, quantity = $3, description = $4, \
              collection_id = $5, image = $6, image_small_thumbnail = $7, \
              image_large_thumbnail = $8, visibility = $9, parent_visibility = $10, \
-             final_visibility = $11, updated_at = $12 \
-         WHERE id = $13 AND owner_id = $14 \
+             final_visibility = $11, updated_at = $12, scraped_from_url = $13 \
+         WHERE id = $14 AND owner_id = $15 \
          RETURNING {ITEM_SELECT_COLUMNS}"
     );
 
@@ -555,6 +561,7 @@ pub async fn update_item(
         .bind(&new_parent_vis)
         .bind(final_visibility)
         .bind(now)
+        .bind(&scraped_from_url)
         .bind(&trimmed_id)
         .bind(&owner_id)
         .fetch_one(&mut *tx)

@@ -23,7 +23,11 @@ pub fn apply_scraped(
     result: ScrapeResultDto,
     name: &UseStateHandle<String>,
     drafts: &Edited<DraftList>,
+    scraped_from_url: &UseStateHandle<Option<String>>,
 ) {
+    if result.scraped_url.is_some() {
+        scraped_from_url.set(result.scraped_url);
+    }
     if let Some(scraped_name) = result.name.as_deref().and_then(non_blank) {
         name.set(scraped_name);
     }

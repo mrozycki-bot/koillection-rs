@@ -94,6 +94,9 @@ pub struct WishCreateRequest {
     pub visibility: Option<String>,
     #[serde(default)]
     pub position: Option<i32>,
+    /// Address that the values were scraped from, `http` or `https`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scraped_from_url: Option<String>,
 }
 
 /// Request payload for `PUT /api/wishes/{id}` and `PATCH /api/wishes/{id}`.
@@ -134,6 +137,12 @@ pub struct WishUpdateRequest {
     pub position: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_image: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scraped_from_url: Option<Option<String>>,
 }
 
 /// Request payload for `POST /api/wishlists/{id}/sort-wishes`.

@@ -35,6 +35,7 @@ use crate::services::cached_values::{
 use crate::services::color_picker::ColorPicker;
 use crate::services::item_name_guesser::ItemNameGuesser;
 use crate::services::logging::{log_create, log_delete, CLASS_COLLECTION, CLASS_ITEM};
+use crate::services::source_address::{new_source_address, updated_source_address};
 use crate::services::subtree::{collect_subtree, fetch_owned_subtree, TreeTable};
 use crate::services::upload::{save_collection_image, unlink_upload};
 use crate::services::visibility::{
@@ -297,6 +298,8 @@ pub async fn create_collection(
         None => ColorPicker::pick_random_color(),
     };
 
+    let scraped_from_url = new_source_address(payload.scraped_from_url)?;
+
     let owner_id = auth.user.id.trim().to_string();
     let parent_id = payload
         .parent
@@ -370,8 +373,8 @@ pub async fn create_collection(
             id, children_display_configuration_id, parent_id, owner_id, \
             items_display_configuration_id, items_default_template_id, title, normalized_title, \
             color, image, seen_counter, cached_values, visibility, parent_visibility, \
-            final_visibility, created_at \
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, 0, $10, $11, $12, $13, $14) \
+            final_visibility, created_at, scraped_from_url \
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, 0, $10, $11, $12, $13, $14, $15) \
          RETURNING {COLLECTION_SELECT_COLUMNS}"
     );
 
@@ -390,6 +393,7 @@ pub async fn create_collection(
         .bind(&parent_visibility)
         .bind(final_visibility)
         .bind(now)
+        .bind(&scraped_from_url)
         .fetch_one(&mut *tx)
         .await
         .map_err(|err| ApiError::internal(format!("Failed to create collection: {err}")))?;
@@ -531,6 +535,9 @@ pub async fn update_collection(
         None => existing.color.clone(),
     };
 
+    let scraped_from_url =
+        updated_source_address(payload.scraped_from_url, existing.scraped_from_url.clone())?;
+
     let (new_parent_id, new_parent_visibility, parent_changed) = match payload.parent {
         Some(Some(raw_parent)) => {
             let pid = extract_id_from_iri(raw_parent.trim()).to_string();
@@ -618,8 +625,9 @@ pub async fn update_collection(
         "UPDATE koi_collection \
          SET title = $1, normalized_title = $2, parent_id = $3, color = $4, \
              image = $5, items_default_template_id = $6, visibility = $7, \
-             parent_visibility = $8, final_visibility = $9, updated_at = $10 \
-         WHERE id = $11 AND owner_id = $12 \
+             parent_visibility = $8, final_visibility = $9, updated_at = $10, \
+             scraped_from_url = $11 \
+         WHERE id = $12 AND owner_id = $13 \
          RETURNING {COLLECTION_SELECT_COLUMNS}"
     );
 
@@ -634,6 +642,7 @@ pub async fn update_collection(
         .bind(&new_parent_visibility)
         .bind(final_visibility)
         .bind(now)
+        .bind(&scraped_from_url)
         .bind(&trimmed_id)
         .bind(&owner_id)
         .fetch_one(&mut *tx)

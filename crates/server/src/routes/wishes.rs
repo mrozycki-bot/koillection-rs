@@ -25,6 +25,7 @@ use crate::services::cached_values::{
 };
 use crate::services::features::require_feature;
 use crate::services::logging::{log_create, log_delete, CLASS_ITEM, CLASS_WISH};
+use crate::services::source_address::{new_source_address, updated_source_address};
 use crate::services::upload::{save_image_with_small_thumbnail, unlink_upload};
 use crate::services::visibility::compute_final_visibility;
 use crate::state::AppState;
@@ -191,6 +192,8 @@ pub async fn create_wish(
         }
     }
 
+    let scraped_from_url = new_source_address(payload.scraped_from_url)?;
+
     let mut tx = state
         .pool
         .begin()
@@ -244,8 +247,9 @@ pub async fn create_wish(
     let insert_sql = format!(
         "INSERT INTO koi_wish ( \
             id, wishlist_id, owner_id, name, url, price, currency, comment, \
-            visibility, parent_visibility, final_visibility, position, created_at \
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+            visibility, parent_visibility, final_visibility, position, created_at, \
+            scraped_from_url \
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
          RETURNING {WISH_SELECT_COLUMNS}"
     );
 
@@ -263,6 +267,7 @@ pub async fn create_wish(
         .bind(final_visibility)
         .bind(position)
         .bind(now)
+        .bind(&scraped_from_url)
         .fetch_one(&mut *tx)
         .await
         .map_err(|err| ApiError::internal(format!("Failed to create wish: {err}")))?;
@@ -423,6 +428,8 @@ pub async fn update_wish(
         Some(opt) => opt.filter(|s| !s.trim().is_empty()),
         None => existing.comment.clone(),
     };
+    let scraped_from_url =
+        updated_source_address(payload.scraped_from_url, existing.scraped_from_url.clone())?;
     let position = payload.position.unwrap_or(existing.position);
 
     let final_visibility = compute_final_visibility(&visibility, new_parent_vis.as_deref())
@@ -450,8 +457,9 @@ pub async fn update_wish(
         "UPDATE koi_wish \
          SET wishlist_id = $1, name = $2, url = $3, price = $4, currency = $5, \
              comment = $6, image = $7, image_small_thumbnail = $8, visibility = $9, \
-             parent_visibility = $10, final_visibility = $11, position = $12, updated_at = $13 \
-         WHERE id = $14 AND owner_id = $15 \
+             parent_visibility = $10, final_visibility = $11, position = $12, updated_at = $13, \
+             scraped_from_url = $14 \
+         WHERE id = $15 AND owner_id = $16 \
          RETURNING {WISH_SELECT_COLUMNS}"
     );
 
@@ -469,6 +477,7 @@ pub async fn update_wish(
         .bind(final_visibility)
         .bind(position)
         .bind(now)
+        .bind(&scraped_from_url)
         .bind(&trimmed_id)
         .bind(&owner_id)
         .fetch_one(&mut *tx)

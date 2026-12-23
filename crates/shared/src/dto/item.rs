@@ -46,6 +46,9 @@ pub struct ItemCreateRequest {
     pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub related_items: Option<Vec<String>>,
+    /// Address that the values were scraped from, `http` or `https`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scraped_from_url: Option<String>,
 }
 
 /// Request payload for `PUT /api/items/{id}` (merge semantics) and `PATCH /api/items/{id}`.
@@ -72,4 +75,10 @@ pub struct ItemUpdateRequest {
     pub tags: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub related_items: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scraped_from_url: Option<Option<String>>,
 }

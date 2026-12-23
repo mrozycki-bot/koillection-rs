@@ -6,7 +6,7 @@ use koillection_shared::{
     collection_iri, item_iri, tag_iri, ItemCreateRequest, ItemDto, ItemUpdateRequest,
 };
 
-use crate::logic::changes::{changed, changed_text, linked_id, non_blank};
+use crate::logic::changes::{changed, changed_source, changed_text, linked_id, non_blank};
 
 /// An item as the server has it.
 #[derive(Clone, PartialEq)]
@@ -27,6 +27,8 @@ pub struct ItemInput {
     /// `None` while tags are switched off: the form does not show them, and must not change them.
     pub tag_ids: Option<Vec<String>>,
     pub related_ids: Vec<String>,
+    /// Set only when the form was filled in by scraping, so that other edits keep the old address.
+    pub scraped_from_url: Option<String>,
 }
 
 impl ItemInput {
@@ -39,6 +41,7 @@ impl ItemInput {
             visibility: Some(self.visibility.clone()),
             tags: self.changed_tags(&[]),
             related_items: changed_ids(&[], &self.related_ids, item_iri),
+            scraped_from_url: self.scraped_from_url.clone(),
         }
     }
 
@@ -63,6 +66,10 @@ impl ItemInput {
             delete_image: self.delete_image.then_some(true),
             tags: self.changed_tags(&saved.tag_ids),
             related_items: changed_ids(&saved.related_ids, &self.related_ids, item_iri),
+            scraped_from_url: changed_source(
+                item.scraped_from_url.as_deref(),
+                self.scraped_from_url.as_deref(),
+            ),
         }
     }
 }
@@ -109,6 +116,7 @@ mod tests {
             delete_image: false,
             tag_ids: Some(ids(&["b", "a"])),
             related_ids: ids(&["x"]),
+            scraped_from_url: None,
         }
     }
 
@@ -158,6 +166,25 @@ mod tests {
         };
         assert_eq!(update(renamed()), json!({"name": "Arrakis"}));
         assert_eq!(renamed().create_request().tags, None);
+    }
+
+    #[test]
+    fn the_source_address_is_sent_only_after_scraping() {
+        let mut saved = saved();
+        saved.item.scraped_from_url = Some("https://a.b".to_string());
+        let update = |address: Option<&str>| {
+            let input = ItemInput {
+                scraped_from_url: address.map(str::to_string),
+                ..input()
+            };
+            serde_json::to_value(input.update_request(&saved)).unwrap()
+        };
+        assert_eq!(update(None), json!({}));
+        assert_eq!(update(Some("https://a.b")), json!({}));
+        assert_eq!(
+            update(Some("https://c.d")),
+            json!({"scrapedFromUrl": "https://c.d"})
+        );
     }
 
     #[test]

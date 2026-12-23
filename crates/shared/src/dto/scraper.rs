@@ -141,6 +141,7 @@ pub struct ScrapeResultDto {
     pub image: Option<String>,
     pub image_data_url: Option<String>,
     pub price: Option<String>,
+    /// The address as the user typed it. `None` for a file.
     pub scraped_url: Option<String>,
     pub data: Vec<ScrapedDatumDto>,
 }

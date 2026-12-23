@@ -209,6 +209,8 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
     let selected_related = use_state(|| data.related.clone());
     let related_query = use_state(String::new);
     let related_suggestions = use_state(Vec::<ItemAutocompleteItem>::new);
+    // Only what was scraped in this form. The saved address stays without it.
+    let scraped_from_url = use_state(|| None::<String>);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
@@ -224,6 +226,7 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
         let drafts = drafts.clone();
         let selected_tags = selected_tags.clone();
         let selected_related = selected_related.clone();
+        let scraped_from_url = scraped_from_url.clone();
         let submitting = submitting.clone();
         let error = error.clone();
 
@@ -242,6 +245,7 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
                 delete_image: *delete_image && selected_file.is_none(),
                 tag_ids: None,
                 related_ids: selected_related.iter().map(|r| r.id.clone()).collect(),
+                scraped_from_url: (*scraped_from_url).clone(),
             };
             let saved = saved.clone();
             let delete_image = delete_image.clone();
@@ -346,16 +350,28 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
         })
     };
 
+    let source_address = (*scraped_from_url).clone().or_else(|| {
+        saved
+            .as_ref()
+            .and_then(|saved| saved.item.scraped_from_url.clone())
+    });
     let on_scraped = {
+        let scraped_from_url = scraped_from_url.clone();
         let name = name.clone();
         let drafts = drafts.clone();
-        Callback::from(move |res: ScrapeResultDto| apply_scraped(res, &name, &drafts))
+        Callback::from(move |res: ScrapeResultDto| {
+            apply_scraped(res, &name, &drafts, &scraped_from_url)
+        })
     };
 
     html! {
         <>
             <IfFeature feature={Feature::Scraping}>
-                <ScrapePanel scraper_type="item" {on_scraped} />
+                <ScrapePanel
+                    scraper_type="item"
+                    {on_scraped}
+                    scraped_from_url={source_address}
+                />
             </IfFeature>
             { view_warnings(&data.warnings) }
             <div class="card">

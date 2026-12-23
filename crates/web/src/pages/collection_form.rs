@@ -18,7 +18,9 @@ use crate::components::form_state::{
 };
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
-use crate::logic::changes::{changed, changed_color, changed_link, link, linked_id, non_blank};
+use crate::logic::changes::{
+    changed, changed_color, changed_link, changed_source, link, linked_id, non_blank,
+};
 use crate::logic::display_settings::{changed_mode_patch, DEFAULT_DISPLAY_MODE};
 use crate::router::Route;
 
@@ -100,6 +102,8 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
     let delete_image = use_state(|| false);
     let selected_file = use_state(|| None::<File>);
     let drafts = use_edited(|| data.drafts.clone());
+    // Only what was scraped in this form. The saved address stays without it.
+    let scraped_from_url = use_state(|| None::<String>);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
@@ -114,6 +118,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
         let delete_image = delete_image.clone();
         let selected_file = selected_file.clone();
         let drafts = drafts.clone();
+        let scraped_from_url = scraped_from_url.clone();
         let submitting = submitting.clone();
         let error = error.clone();
 
@@ -132,6 +137,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
             let delete_image = delete_image.clone();
             let selected_file = selected_file.clone();
             let drafts = drafts.clone();
+            let scraped_from_url = scraped_from_url.clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
@@ -159,6 +165,10 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                                 &old.items_display_configuration.display_mode,
                                 &display_mode,
                             ),
+                            scraped_from_url: changed_source(
+                                old.scraped_from_url.as_deref(),
+                                scraped_from_url.as_deref(),
+                            ),
                         };
                         api::update_collection(&old.id, &req).await?
                     } else {
@@ -173,6 +183,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                                 DEFAULT_DISPLAY_MODE,
                                 &display_mode,
                             ),
+                            scraped_from_url: (*scraped_from_url).clone(),
                         };
                         api::create_collection(&req).await?
                     };
@@ -213,16 +224,28 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
     let saved_id = saved.as_ref().map(|c| c.id.as_str());
     let existing_image = saved.as_ref().and_then(|c| c.image.as_ref());
 
+    let source_address = (*scraped_from_url).clone().or_else(|| {
+        saved
+            .as_ref()
+            .and_then(|saved| saved.scraped_from_url.clone())
+    });
     let on_scraped = {
+        let scraped_from_url = scraped_from_url.clone();
         let title = title.clone();
         let drafts = drafts.clone();
-        Callback::from(move |res: ScrapeResultDto| apply_scraped(res, &title, &drafts))
+        Callback::from(move |res: ScrapeResultDto| {
+            apply_scraped(res, &title, &drafts, &scraped_from_url)
+        })
     };
 
     html! {
         <>
             <IfFeature feature={Feature::Scraping}>
-                <ScrapePanel scraper_type="collection" {on_scraped} />
+                <ScrapePanel
+                    scraper_type="collection"
+                    {on_scraped}
+                    scraped_from_url={source_address}
+                />
             </IfFeature>
             { view_warnings(&data.warnings) }
             <div class="card">

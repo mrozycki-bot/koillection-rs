@@ -13,6 +13,13 @@ pub fn changed_text(saved: Option<&str>, now: &str) -> Option<Option<String>> {
     (saved.unwrap_or_default() != now).then(|| non_blank(now))
 }
 
+/// Change of the address that an entry was scraped from. `now` is `None` unless the user scraped,
+/// so this never clears the address.
+pub fn changed_source(saved: Option<&str>, now: Option<&str>) -> Option<Option<String>> {
+    now.filter(|now| saved != Some(now))
+        .map(|now| Some(now.to_string()))
+}
+
 /// Change of a color, which cannot be cleared.
 pub fn changed_color(saved: &str, now: &str) -> Option<String> {
     changed(saved, now).filter(|color| !color.trim().is_empty())

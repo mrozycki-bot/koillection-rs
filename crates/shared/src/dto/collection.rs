@@ -42,6 +42,9 @@ pub struct CollectionCreateRequest {
     pub children_display_configuration: Option<DisplayConfigurationPatch>,
     #[serde(default)]
     pub items_display_configuration: Option<DisplayConfigurationPatch>,
+    /// Address that the values were scraped from, `http` or `https`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scraped_from_url: Option<String>,
 }
 
 /// Request payload for `PUT /api/collections/{id}` (merge semantics) and `PATCH /api/collections/{id}`.
@@ -72,6 +75,12 @@ pub struct CollectionUpdateRequest {
     pub children_display_configuration: Option<DisplayConfigurationPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items_display_configuration: Option<DisplayConfigurationPatch>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scraped_from_url: Option<Option<String>>,
 }
 
 /// Response for `GET /api/collections/{id}/guess-item-name`.

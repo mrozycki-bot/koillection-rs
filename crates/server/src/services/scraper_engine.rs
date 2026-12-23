@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use ego_tree::NodeRef;
-use koillection_shared::{ScrapeResultDto, ScrapedDatumDto, ScraperHeaderDto};
+use koillection_shared::{is_web_address, ScrapeResultDto, ScrapedDatumDto, ScraperHeaderDto};
 use regex::Regex;
 use scraper::{Html, Node};
 use sxd_document::dom::{Document, Element};
@@ -122,7 +122,7 @@ pub async fn execute_scrape<T: ScrapeTransport>(
     transport: &T,
 ) -> Result<ScrapeResultDto, String> {
     let fetched;
-    let (body, content_type, scraped_url) = match &opts.source {
+    let (body, content_type, final_url) = match &opts.source {
         ScrapeSource::File(bytes) => (bytes, None, None),
         ScrapeSource::Url(url) => {
             let mut headers: Vec<(String, String)> = Vec::new();
@@ -146,7 +146,7 @@ pub async fn execute_scrape<T: ScrapeTransport>(
             (
                 &fetched.body,
                 fetched.content_type.as_deref(),
-                Some(fetched.final_url.clone()),
+                Some(fetched.final_url.as_str()),
             )
         }
     };
@@ -154,17 +154,19 @@ pub async fn execute_scrape<T: ScrapeTransport>(
     let mut result = match def.content_type.as_str() {
         "html" => {
             let html = decode_html(body, content_type);
-            scrape_html(def, opts, &html, scraped_url.as_deref())?
+            scrape_html(def, opts, &html, final_url)?
         }
         "json" => {
             let json = decode_json(body)
                 .map_err(|_| "Invalid JSON response: the text is not valid UTF-8".to_string())?;
-            scrape_json(def, opts, json, scraped_url.as_deref())?
+            scrape_json(def, opts, json, final_url)?
         }
         other => return Err(format!("Unsupported scraper content type: {other}")),
     };
 
-    result.scraped_url = scraped_url;
+    if let ScrapeSource::Url(url) = &opts.source {
+        result.scraped_url = Some(url.clone());
+    }
 
     if opts.download_image {
         if let Some(ref img_url) = result.image {
@@ -596,25 +598,18 @@ fn jmespath_var_to_string(var: &jmespath::Variable) -> Option<String> {
 }
 
 /// Resolves relative URLs against the scraped source URL (matching `ContentScraper::guessHost`).
+/// Other addresses than `http` and `https` are dropped: `javascript:` links would run code.
 pub fn guess_host(raw_url: Option<&str>, scraped_url: Option<&str>) -> Option<String> {
     let candidate = raw_url?.trim();
     if candidate.is_empty() {
         return None;
     }
 
-    if let Ok(abs) = Url::parse(candidate) {
-        if abs.host_str().is_some() {
-            return Some(abs.to_string());
-        }
-    }
-
-    let base_str = scraped_url?.trim();
-    if base_str.is_empty() {
-        return None;
-    }
-
-    let base = Url::parse(base_str).ok()?;
-    base.join(candidate).ok().map(|u| u.to_string())
+    let address = match Url::parse(candidate) {
+        Ok(absolute) => absolute,
+        Err(_) => Url::parse(scraped_url?.trim()).ok()?.join(candidate).ok()?,
+    };
+    Some(address.to_string()).filter(|address| is_web_address(address))
 }
 
 /// Post-processes extracted values according to the target `DatumType` (matching `ContentScraper::formatValues`).
@@ -942,6 +937,7 @@ mod tests {
     use std::collections::HashMap;
 
     use axum::http::header::CONTENT_TYPE;
+    use axum::response::Redirect;
     use axum::{routing, Router};
 
     use super::*;
@@ -1031,6 +1027,42 @@ mod tests {
             .as_deref(),
             Some("https://books.example.com/images/dune.jpg")
         );
+    }
+
+    #[tokio::test]
+    async fn the_answer_has_the_typed_address_and_links_use_the_final_one() {
+        let router = Router::new()
+            .route(
+                "/old",
+                routing::get(|| async { Redirect::permanent("/new/") }),
+            )
+            .route("/new/", routing::get(|| async { "<h1>Dune</h1>" }));
+        let server = serve(router).await;
+
+        let mut def = definition("html", "#//h1#");
+        def.image_path = Some("cover.png".to_string());
+        let result = scrape_from(&server, "/old", &def).await.unwrap();
+        assert_eq!(result.scraped_url, Some(format!("http://{server}/old")));
+        assert_eq!(result.image, Some(format!("http://{server}/new/cover.png")));
+    }
+
+    #[test]
+    fn only_web_addresses_are_resolved() {
+        let page = Some("https://a.b/books/1?x=y");
+        for (address, page, expected) in [
+            ("/c.png", page, Some("https://a.b/c.png")),
+            ("c.png?w=1", page, Some("https://a.b/books/c.png?w=1")),
+            ("//c.d/e", page, Some("https://c.d/e")),
+            ("http://c.d/e", None, Some("http://c.d/e")),
+            ("c.png", None, None),
+            ("//c.d/e", None, None),
+            ("javascript:alert(1)", page, None),
+            ("javascript://c.d/%0Aalert(1)", page, None),
+            ("data:image/png;base64,AAAA", page, None),
+        ] {
+            let resolved = guess_host(Some(address), page);
+            assert_eq!(resolved.as_deref(), expected, "{address}");
+        }
     }
 
     #[test]

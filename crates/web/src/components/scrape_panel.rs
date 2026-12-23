@@ -1,4 +1,4 @@
-use koillection_shared::{ScrapeRequest, ScrapeResultDto, ScraperDto};
+use koillection_shared::{is_web_address, ScrapeRequest, ScrapeResultDto, ScraperDto};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
@@ -10,6 +10,8 @@ use crate::logic::url_pattern::url_matches_pattern;
 pub struct ScrapePanelProps {
     pub scraper_type: AttrValue,
     pub on_scraped: Callback<ScrapeResultDto>,
+    /// Address that the entry was scraped from.
+    pub scraped_from_url: Option<String>,
 }
 
 #[function_component(ScrapePanel)]
@@ -184,6 +186,18 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
                         <div class="alert alert-success" data-testid="scrape-success">
                             {"Scraped fields applied to form."}
                         </div>
+                    }
+                    if let Some(ref address) = props.scraped_from_url {
+                        <p data-testid="scraped-from-url">
+                            {"Scraped from: "}
+                            if is_web_address(address) {
+                                <a href={address.clone()} target="_blank" rel="noopener noreferrer">
+                                    { address }
+                                </a>
+                            } else {
+                                { address }
+                            }
+                        </p>
                     }
 
                     <div class="form-group">

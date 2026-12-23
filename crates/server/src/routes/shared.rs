@@ -5,7 +5,7 @@ use axum::Json;
 use koillection_shared::{
     AlbumDto, BreadcrumbItem, CollectionDto, Feature, ItemDto, SharedAlbumDetailDto,
     SharedCollectionDetailDto, SharedFeaturesDto, SharedItemDetailDto, SharedProfileDto,
-    SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, TagDto, WishlistDto,
+    SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, TagDto, WishDto, WishlistDto,
 };
 use serde_json::{Map, Value};
 use sqlx::PgPool;
@@ -79,6 +79,33 @@ pub fn sanitize_cached_values(cached_values: &Value, viewer_authenticated: bool)
     }
 
     Value::Object(sanitized_root)
+}
+
+// Shared pages do not tell where an entry was scraped from: the address can hold tokens.
+
+fn public_item(row: &ItemRow) -> ItemDto {
+    ItemDto {
+        scraped_from_url: None,
+        ..row.to_dto()
+    }
+}
+
+fn public_wish(row: &WishRow) -> WishDto {
+    WishDto {
+        scraped_from_url: None,
+        ..row.to_dto()
+    }
+}
+
+async fn public_collections(
+    pool: &PgPool,
+    rows: &[CollectionRow],
+) -> Result<Vec<CollectionDto>, ApiError> {
+    let mut collections = hydrate_collection_dtos(pool, rows).await?;
+    for collection in &mut collections {
+        collection.scraped_from_url = None;
+    }
+    Ok(collections)
 }
 
 /// Resolves the target shared user by `username`, enforcing the `koi_user.visibility` gate.
@@ -287,7 +314,7 @@ pub async fn get_shared_profile(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let collections: Vec<CollectionDto> = hydrate_collection_dtos(&state.pool, &root_cols).await?;
+    let collections: Vec<CollectionDto> = public_collections(&state.pool, &root_cols).await?;
 
     let collections_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*)::bigint FROM koi_collection WHERE owner_id = $1 AND final_visibility = ANY($2)",
@@ -402,7 +429,7 @@ pub async fn list_shared_collections(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let dtos = hydrate_collection_dtos(&state.pool, &rows).await?;
+    let dtos = public_collections(&state.pool, &rows).await?;
     Ok(Json(dtos))
 }
 
@@ -429,7 +456,7 @@ pub async fn get_shared_collection(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
     .ok_or_else(|| ApiError::not_found("Not Found"))?;
 
-    let collection = hydrate_collection_dtos(&state.pool, &[col_row])
+    let collection = public_collections(&state.pool, &[col_row])
         .await?
         .into_iter()
         .next()
@@ -447,7 +474,7 @@ pub async fn get_shared_collection(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let children = hydrate_collection_dtos(&state.pool, &child_rows).await?;
+    let children = public_collections(&state.pool, &child_rows).await?;
 
     let item_rows: Vec<ItemRow> = sqlx::query_as(&format!(
         "SELECT {ITEM_SELECT_COLUMNS} FROM koi_item \
@@ -480,7 +507,7 @@ pub async fn get_shared_collection(
         collection,
         breadcrumbs,
         children,
-        items: item_rows.iter().map(ItemRow::to_dto).collect(),
+        items: item_rows.iter().map(public_item).collect(),
         data: data_rows.iter().map(DatumRow::to_dto).collect(),
     }))
 }
@@ -522,7 +549,7 @@ pub async fn list_shared_collection_items(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    Ok(Json(item_rows.iter().map(ItemRow::to_dto).collect()))
+    Ok(Json(item_rows.iter().map(public_item).collect()))
 }
 
 async fn load_shared_item_detail(
@@ -614,12 +641,12 @@ async fn load_shared_item_detail(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     Ok(SharedItemDetailDto {
-        item: item_row.to_dto(),
+        item: public_item(&item_row),
         collection_title,
         breadcrumbs,
         data: data_rows.iter().map(DatumRow::to_dto).collect(),
         tags: tag_rows.iter().map(TagRow::to_dto).collect(),
-        related_items: related_rows.iter().map(ItemRow::to_dto).collect(),
+        related_items: related_rows.iter().map(public_item).collect(),
     })
 }
 
@@ -699,7 +726,7 @@ pub async fn get_shared_tag(
 
     Ok(Json(SharedTagDetailDto {
         tag: tag_row.to_dto(),
-        items: item_rows.iter().map(ItemRow::to_dto).collect(),
+        items: item_rows.iter().map(public_item).collect(),
     }))
 }
 
@@ -824,7 +851,7 @@ pub async fn get_shared_wishlist(
         wishlist: wl_row.to_dto(),
         breadcrumbs,
         children: child_rows.iter().map(WishlistRow::to_dto).collect(),
-        wishes: wish_rows.iter().map(WishRow::to_dto).collect(),
+        wishes: wish_rows.iter().map(public_wish).collect(),
     }))
 }
 

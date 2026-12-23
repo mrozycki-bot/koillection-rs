@@ -15,6 +15,7 @@ pub mod latest_release;
 pub mod logging;
 pub mod metrics;
 pub mod scraper_engine;
+pub mod source_address;
 pub mod ssrf;
 pub mod statistics;
 pub mod subtree;

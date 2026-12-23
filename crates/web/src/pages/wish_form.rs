@@ -11,7 +11,7 @@ use crate::components::features::IfFeature;
 use crate::components::form_state::{image_error, use_load, use_page_open};
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
-use crate::logic::changes::{changed, changed_text, linked_id, non_blank};
+use crate::logic::changes::{changed, changed_source, changed_text, linked_id, non_blank};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -77,6 +77,8 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
     let visibility = use_state(|| initial(|w| &w.visibility, "public"));
     let delete_image = use_state(|| false);
     let selected_file = use_state(|| None::<File>);
+    // Only what was scraped in this form. The saved address stays without it.
+    let scraped_from_url = use_state(|| None::<String>);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
@@ -91,6 +93,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
         let visibility = visibility.clone();
         let delete_image = delete_image.clone();
         let selected_file = selected_file.clone();
+        let scraped_from_url = scraped_from_url.clone();
         let submitting = submitting.clone();
         let error = error.clone();
 
@@ -109,6 +112,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
             let visibility = visibility.clone();
             let delete_image = delete_image.clone();
             let selected_file = selected_file.clone();
+            let scraped_from_url = scraped_from_url.clone();
             let submitting = submitting.clone();
             let error = error.clone();
             let navigator = navigator.clone();
@@ -130,6 +134,10 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
                             // A new image replaces the old one, which stays if the upload fails
                             delete_image: (*delete_image && selected_file.is_none())
                                 .then_some(true),
+                            scraped_from_url: changed_source(
+                                old.scraped_from_url.as_deref(),
+                                scraped_from_url.as_deref(),
+                            ),
                         };
                         api::update_wish(&old.id, &req).await?
                     } else {
@@ -142,6 +150,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
                             comment: non_blank(&comment),
                             visibility: Some((*visibility).clone()),
                             position: None,
+                            scraped_from_url: (*scraped_from_url).clone(),
                         };
                         api::create_wish(&req).await?
                     };
@@ -182,7 +191,13 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
         }
     };
 
+    let source_address = (*scraped_from_url).clone().or_else(|| {
+        saved
+            .as_ref()
+            .and_then(|saved| saved.scraped_from_url.clone())
+    });
     let on_scraped = {
+        let scraped_from_url = scraped_from_url.clone();
         let name = name.clone();
         let price = price.clone();
         let url = url.clone();
@@ -194,6 +209,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
                 price.set(scraped_price);
             }
             if let Some(scraped_url) = res.scraped_url.filter(|s| !s.trim().is_empty()) {
+                scraped_from_url.set(Some(scraped_url.clone()));
                 url.set(scraped_url);
             }
         })
@@ -202,7 +218,11 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
     html! {
         <>
             <IfFeature feature={Feature::Scraping}>
-                <ScrapePanel scraper_type="wish" {on_scraped} />
+                <ScrapePanel
+                    scraper_type="wish"
+                    {on_scraped}
+                    scraped_from_url={source_address}
+                />
             </IfFeature>
             <div class="form-container">
                 <h2>{ heading }</h2>
