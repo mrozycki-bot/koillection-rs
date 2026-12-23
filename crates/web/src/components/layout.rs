@@ -21,6 +21,9 @@ pub fn app_layout(props: &LayoutProps) -> Html {
     let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
     let branding = use_context::<BrandingContext>().expect("BrandingContext must be provided");
     let navigator = use_navigator().expect("Navigator must be available");
+    let current_route = use_route::<Route>();
+    let search_term = use_state(String::new);
+    let autocomplete = use_state(|| Option::<AutocompleteResultDto>::None);
 
     if auth.loading {
         return html! { <div class="loading-screen">{"Loading Koillection..."}</div> };
@@ -46,7 +49,6 @@ pub fn app_layout(props: &LayoutProps) -> Html {
         })
     };
 
-    let current_route = use_route::<Route>();
     let is_collections = matches!(
         current_route,
         Some(
@@ -141,9 +143,6 @@ pub fn app_layout(props: &LayoutProps) -> Html {
     );
     let is_user_admin = user.roles.iter().any(|r| r == "ROLE_ADMIN");
     let loc = user.locale.as_str();
-
-    let search_term = use_state(String::new);
-    let autocomplete = use_state(|| Option::<AutocompleteResultDto>::None);
 
     let on_search_input = {
         let search_term = search_term.clone();
