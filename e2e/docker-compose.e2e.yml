@@ -86,6 +86,19 @@ services:
       timeout: 5s
       retries: 40
 
+  # Receives the GitHub Pages exports of koillection-rs
+  git-server:
+    profiles: ["rust-yew"]
+    build:
+      context: ./git-server
+    volumes:
+      - e2e_git:/srv/git
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/22'"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
   playwright:
     profiles: ["runner"]
     image: mcr.microsoft.com/playwright:v1.52.0-noble
@@ -98,9 +111,12 @@ services:
       MOCK_IMAGES_URL: http://mock-images
       MOCK_SERVER_DIR: /mock-http
       UPLOADS_DIR: /uploads
+      GIT_REPOS_DIR: /srv/git
+      GIT_SERVER_URL: ssh://git@git-server/srv/git
     volumes:
       - ./:/work
       - e2e_uploads:/uploads
+      - e2e_git:/srv/git
       - mock_http_files:/mock-http
       - playwright_node_modules:/work/node_modules
     depends_on:
@@ -111,5 +127,6 @@ services:
 
 volumes:
   e2e_uploads:
+  e2e_git:
   mock_http_files:
   playwright_node_modules:
