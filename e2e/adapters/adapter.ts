@@ -57,6 +57,8 @@ export interface AppAdapter {
   openSharedUserProfile(username: string): Promise<number>;
   openSharedCollection(username: string, collectionId: string): Promise<number>;
   openSharedItem(username: string, itemId: string): Promise<number>;
+  /** Opens a page below `/user/{username}/`, such as `tags`, and returns its status. */
+  openSharedPage(username: string, path: string): Promise<number>;
 
   // Search, Advanced Search & Statistics
   quickSearch(term: string): Promise<void>;

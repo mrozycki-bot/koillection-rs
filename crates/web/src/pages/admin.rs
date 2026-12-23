@@ -8,7 +8,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
-use crate::auth::AuthContext;
+use crate::auth::{refresh_user, AuthContext};
 use crate::branding::BrandingContext;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::form_state::{use_edited, use_load, use_page_open};
@@ -615,6 +615,7 @@ struct AdminConfigurationFormProps {
 
 #[function_component(AdminConfigurationForm)]
 fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
+    let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
     let branding = use_context::<BrandingContext>().expect("BrandingContext must be provided");
     // The values of the form when it was opened or last saved, and the current logo
     let saved = use_edited(|| props.config.clone());
@@ -640,6 +641,7 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
 
             let now = (*draft).clone();
             let payload = configuration_changes(&saved, &now);
+            let auth = auth.clone();
             let branding = branding.clone();
             let saved = saved.clone();
             let saving = saving.clone();
@@ -655,6 +657,8 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
                         });
                         branding.refresh.emit(());
                         success.set(Some("Configuration saved successfully.".to_string()));
+                        // The menu depends on the features of the instance
+                        refresh_user(auth).await;
                     }
                     Err(err) => error.set(Some(err)),
                 }

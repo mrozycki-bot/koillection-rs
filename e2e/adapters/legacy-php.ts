@@ -282,6 +282,11 @@ export class LegacyPhpAdapter implements AppAdapter {
     return res?.status() ?? 0;
   }
 
+  async openSharedPage(username: string, path: string): Promise<number> {
+    const res = await this.page.goto(`/user/${username}/${path}`);
+    return res?.status() ?? 0;
+  }
+
   async quickSearch(term: string): Promise<void> {
     await this.page.goto('/search');
     await this.page.locator('.content-block #search_term').fill(term);

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use koillection_shared::UserSummary;
+use koillection_shared::{Feature, UserSummary};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
@@ -11,6 +11,15 @@ pub struct AuthState {
     pub loading: bool,
     pub has_users: bool,
     pub user: Option<UserSummary>,
+}
+
+impl AuthState {
+    /// Whether there is a signed-in user who has the feature switched on.
+    pub fn has_feature(&self, feature: Feature) -> bool {
+        self.user
+            .as_ref()
+            .is_some_and(|user| user.features.is_enabled(feature))
+    }
 }
 
 impl Default for AuthState {
@@ -64,6 +73,16 @@ async fn load_auth_status(state: AuthContext) {
         Err(_) => (true, None),
     };
     state.dispatch(AuthAction::Loaded { has_users, user });
+}
+
+/// Loads the signed-in user again after a change that affects them. Keeps the known one if that fails.
+pub async fn refresh_user(state: AuthContext) {
+    if let Ok(status) = api::fetch_auth_status().await {
+        state.dispatch(AuthAction::Loaded {
+            has_users: status.has_users,
+            user: status.user,
+        });
+    }
 }
 
 #[derive(Properties, PartialEq)]

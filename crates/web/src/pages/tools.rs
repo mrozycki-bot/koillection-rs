@@ -1,9 +1,10 @@
-use koillection_shared::{CollectionDto, PrintableListDto};
+use koillection_shared::{CollectionDto, Feature, PrintableListDto};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::features::IfFeature;
 use crate::components::layout::AppLayout;
 use crate::router::Route;
 
@@ -40,9 +41,11 @@ pub fn tools_page() -> Html {
                 <div class="page-header">
                     <h2>{"Tools"}</h2>
                     <div class="page-actions">
-                        <Link<Route> to={Route::Imports} classes="btn btn-secondary">
-                            <span data-testid="tools-imports-link">{"Import History & Status"}</span>
-                        </Link<Route>>
+                        <IfFeature feature={Feature::Import}>
+                            <Link<Route> to={Route::Imports} classes="btn btn-secondary">
+                                <span data-testid="tools-imports-link">{"Import History & Status"}</span>
+                            </Link<Route>>
+                        </IfFeature>
                     </div>
                 </div>
 
@@ -88,29 +91,31 @@ pub fn tools_page() -> Html {
                     </div>
                 </div>
 
-                <div class="card">
-                    <h3>{"Bulk CSV Imports"}</h3>
-                    <p>{"Select a collection to start a 4-step CSV + optional images ZIP import."}</p>
-                    if *loading {
-                        <p>{"Loading collections..."}</p>
-                    } else if collections.is_empty() {
-                        <p>{"Create a collection first to import items."}</p>
-                    } else {
-                        <ul class="entity-list" data-testid="tools-import-collections">
-                            { for collections.iter().map(|col| {
-                                let id = col.id.clone();
-                                html! {
-                                    <li style="display:flex;justify-content:space-between;align-items:center;padding:0.5rem 0;border-bottom:1px solid var(--border-color, #e5e7eb);">
-                                        <span>{ &col.title }</span>
-                                        <Link<Route> to={Route::CollectionImport { id }} classes="btn btn-secondary btn-sm">
-                                            {"Import CSV"}
-                                        </Link<Route>>
-                                    </li>
-                                }
-                            }) }
-                        </ul>
-                    }
-                </div>
+                <IfFeature feature={Feature::Import}>
+                    <div class="card">
+                        <h3>{"Bulk CSV Imports"}</h3>
+                        <p>{"Select a collection to start a 4-step CSV + optional images ZIP import."}</p>
+                        if *loading {
+                            <p>{"Loading collections..."}</p>
+                        } else if collections.is_empty() {
+                            <p>{"Create a collection first to import items."}</p>
+                        } else {
+                            <ul class="entity-list" data-testid="tools-import-collections">
+                                { for collections.iter().map(|col| {
+                                    let id = col.id.clone();
+                                    html! {
+                                        <li style="display:flex;justify-content:space-between;align-items:center;padding:0.5rem 0;border-bottom:1px solid var(--border-color, #e5e7eb);">
+                                            <span>{ &col.title }</span>
+                                            <Link<Route> to={Route::CollectionImport { id }} classes="btn btn-secondary btn-sm">
+                                                {"Import CSV"}
+                                            </Link<Route>>
+                                        </li>
+                                    }
+                                }) }
+                            </ul>
+                        }
+                    </div>
+                </IfFeature>
             </div>
         </AppLayout>
     }

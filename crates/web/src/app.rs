@@ -3,6 +3,7 @@ use yew_router::prelude::*;
 
 use crate::auth::{AuthContext, AuthProvider};
 use crate::branding::BrandingProvider;
+use crate::components::features::FeaturePage;
 use crate::pages::admin::{
     AdminConfigurationPage, AdminDashboardPage, AdminErrorDetailPage, AdminErrorsPage,
     AdminUserFormPage, AdminUsersPage,
@@ -67,9 +68,18 @@ fn home_redirect() -> Html {
     html! { <Redirect<Route> to={Route::Login} /> }
 }
 
+fn switch(route: Route) -> Html {
+    let feature = route.required_feature();
+    let page = view_page(route);
+    match feature {
+        Some(feature) => html! { <FeaturePage {feature}>{ page }</FeaturePage> },
+        None => page,
+    }
+}
+
 /// Pages of one entry have its id as their key. Otherwise a page would be reused for the next entry,
 /// with the old values in its form, and late answers for the old entry would replace the new ones.
-fn switch(route: Route) -> Html {
+fn view_page(route: Route) -> Html {
     match route {
         Route::Home => html! { <HomeRedirect /> },
         Route::FirstConnection => html! { <FirstConnectionPage /> },

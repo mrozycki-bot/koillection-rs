@@ -42,7 +42,7 @@ pub struct ItemCreateRequest {
     pub collection: String,
     #[serde(default)]
     pub visibility: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub related_items: Option<Vec<String>>,

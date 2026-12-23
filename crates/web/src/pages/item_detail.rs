@@ -1,4 +1,4 @@
-use koillection_shared::{extract_id_from_iri, DatumDto, ItemDto, TagDto};
+use koillection_shared::{extract_id_from_iri, DatumDto, Feature, ItemDto, TagDto};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
@@ -6,6 +6,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::datum_display::DatumDisplayList;
+use crate::components::features::IfFeature;
 use crate::components::layout::AppLayout;
 use crate::router::Route;
 
@@ -154,12 +155,14 @@ fn render_item_content(
                     </span>
                 </div>
                 <div class="page-actions">
-                    <Link<Route>
-                        to={Route::ItemLoan { id: item_id.clone() }}
-                        classes="btn btn-secondary"
-                    >
-                        <span data-testid="lend-item-btn">{"Lend Item"}</span>
-                    </Link<Route>>
+                    <IfFeature feature={Feature::Loans}>
+                        <Link<Route>
+                            to={Route::ItemLoan { id: item_id.clone() }}
+                            classes="btn btn-secondary"
+                        >
+                            <span data-testid="lend-item-btn">{"Lend Item"}</span>
+                        </Link<Route>>
+                    </IfFeature>
                     <Link<Route>
                         to={Route::ItemEdit { id: item_id }}
                         classes="btn btn-secondary"
@@ -206,24 +209,26 @@ fn render_item_content(
                                 { desc }
                             </p>
                         }
-                        if !tags.is_empty() {
-                            <div style="margin-top: 1rem;" data-testid="item-tags">
-                                <strong>{"Tags:"}</strong>
-                                <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.4rem;">
-                                    { for tags.iter().map(|t| {
-                                        let tid = t.id.clone();
-                                        html! {
-                                            <Link<Route>
-                                                to={Route::TagDetail { id: tid }}
-                                                classes="btn btn-secondary btn-sm"
-                                            >
-                                                { &t.label }
-                                            </Link<Route>>
-                                        }
-                                    }) }
+                        <IfFeature feature={Feature::Tags}>
+                            if !tags.is_empty() {
+                                <div style="margin-top: 1rem;" data-testid="item-tags">
+                                    <strong>{"Tags:"}</strong>
+                                    <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.4rem;">
+                                        { for tags.iter().map(|t| {
+                                            let tid = t.id.clone();
+                                            html! {
+                                                <Link<Route>
+                                                    to={Route::TagDetail { id: tid }}
+                                                    classes="btn btn-secondary btn-sm"
+                                                >
+                                                    { &t.label }
+                                                </Link<Route>>
+                                            }
+                                        }) }
+                                    </div>
                                 </div>
-                            </div>
-                        }
+                            }
+                        </IfFeature>
                     </div>
                 </div>
             </div>

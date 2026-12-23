@@ -1,6 +1,6 @@
 use koillection_shared::{
     collection_iri, template_iri, CollectionCreateRequest, CollectionDto, CollectionUpdateRequest,
-    ScrapeResultDto, TemplateDto,
+    Feature, ScrapeResultDto, TemplateDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement};
@@ -11,6 +11,7 @@ use crate::api;
 use crate::components::datum_editor::{
     apply_scraped, save_drafts, DataOwner, DatumEditor, DraftList,
 };
+use crate::components::features::IfFeature;
 use crate::components::form_state::{
     image_error, list_or_warning, unlisted_option, use_edited, use_load, use_page_open,
     view_warnings, UNLISTED_ENTRY,
@@ -220,7 +221,9 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
 
     html! {
         <>
-            <ScrapePanel scraper_type="collection" {on_scraped} />
+            <IfFeature feature={Feature::Scraping}>
+                <ScrapePanel scraper_type="collection" {on_scraped} />
+            </IfFeature>
             { view_warnings(&data.warnings) }
             <div class="card">
                 <h2>{ heading }</h2>
@@ -353,36 +356,38 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                                 }}
                             />
                         </div>
-                        <div class="form-group">
-                            <label for="collection-template">{"Default Item Template"}</label>
-                            <select
-                                id="collection-template"
-                                data-testid="collection-template-select"
-                                value={(*default_template_id).clone()}
-                                onchange={{
-                                    let default_template_id = default_template_id.clone();
-                                    Callback::from(move |e: Event| {
-                                        let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        default_template_id.set(sel.value());
-                                    })
-                                }}
-                            >
-                                <option value="" selected={default_template_id.is_empty()}>{"None"}</option>
-                                { unlisted_option(
-                                    default_template_id.as_str(),
-                                    data.templates.iter().map(|t| t.id.as_str()),
-                                    UNLISTED_ENTRY,
-                                ) }
-                                { for data.templates.iter().map(|t| {
-                                    let tid = t.id.clone();
-                                    html! {
-                                        <option value={tid.clone()} selected={*default_template_id == tid}>
-                                            { &t.name }
-                                        </option>
-                                    }
-                                }) }
-                            </select>
-                        </div>
+                        <IfFeature feature={Feature::Templates}>
+                            <div class="form-group">
+                                <label for="collection-template">{"Default Item Template"}</label>
+                                <select
+                                    id="collection-template"
+                                    data-testid="collection-template-select"
+                                    value={(*default_template_id).clone()}
+                                    onchange={{
+                                        let default_template_id = default_template_id.clone();
+                                        Callback::from(move |e: Event| {
+                                            let sel: HtmlSelectElement = e.target_unchecked_into();
+                                            default_template_id.set(sel.value());
+                                        })
+                                    }}
+                                >
+                                    <option value="" selected={default_template_id.is_empty()}>{"None"}</option>
+                                    { unlisted_option(
+                                        default_template_id.as_str(),
+                                        data.templates.iter().map(|t| t.id.as_str()),
+                                        UNLISTED_ENTRY,
+                                    ) }
+                                    { for data.templates.iter().map(|t| {
+                                        let tid = t.id.clone();
+                                        html! {
+                                            <option value={tid.clone()} selected={*default_template_id == tid}>
+                                                { &t.name }
+                                            </option>
+                                        }
+                                    }) }
+                                </select>
+                            </div>
+                        </IfFeature>
                     </div>
 
                     if let Some(img) = existing_image {

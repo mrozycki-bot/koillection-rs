@@ -1,9 +1,10 @@
-use koillection_shared::LogDto;
+use koillection_shared::{Feature, LogDto};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlSelectElement;
 use yew::prelude::*;
 
 use crate::api;
+use crate::components::features::IfFeature;
 use crate::components::layout::AppLayout;
 use crate::logic::format::short_class_label;
 
@@ -89,12 +90,18 @@ pub fn history_page() -> Html {
                             <option value="">{"All entities"}</option>
                             <option value="collection">{"Collection"}</option>
                             <option value="item">{"Item"}</option>
-                            <option value="tag">{"Tag"}</option>
-                            <option value="tag_category">{"Tag Category"}</option>
-                            <option value="wishlist">{"Wishlist"}</option>
-                            <option value="wish">{"Wish"}</option>
-                            <option value="album">{"Album"}</option>
-                            <option value="photo">{"Photo"}</option>
+                            <IfFeature feature={Feature::Tags}>
+                                <option value="tag">{"Tag"}</option>
+                                <option value="tag_category">{"Tag Category"}</option>
+                            </IfFeature>
+                            <IfFeature feature={Feature::Wishlists}>
+                                <option value="wishlist">{"Wishlist"}</option>
+                                <option value="wish">{"Wish"}</option>
+                            </IfFeature>
+                            <IfFeature feature={Feature::Albums}>
+                                <option value="album">{"Album"}</option>
+                                <option value="photo">{"Photo"}</option>
+                            </IfFeature>
                             <option value="inventory">{"Inventory"}</option>
                             <option value="template">{"Template"}</option>
                             <option value="choice_list">{"Choice List"}</option>

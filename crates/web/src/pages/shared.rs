@@ -9,16 +9,12 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::datum_display::DatumDisplayList;
+use crate::components::features::view_not_found;
 use crate::components::layout::SharedLayout;
 use crate::router::Route;
 
-fn render_shared_not_found(err: &str) -> Html {
-    html! {
-        <div class="card" data-testid="shared-not-found">
-            <h2>{"404 — Not Found"}</h2>
-            <p style="margin-top:0.5rem;opacity:0.8;">{ err }</p>
-        </div>
-    }
+pub fn render_shared_not_found(err: &str) -> Html {
+    view_not_found("shared-not-found", err)
 }
 
 #[derive(Properties, PartialEq)]

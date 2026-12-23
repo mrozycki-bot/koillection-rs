@@ -21,13 +21,14 @@ use koillection_shared::{
     PrintableListDto, PublicConfigDto, RootDisplayConfigurationsResponse, ScrapeRequest,
     ScrapeResultDto, ScraperCreateRequest, ScraperDto, ScraperUpdateRequest, SearchCreateRequest,
     SearchDto, SearchExecuteRequest, SearchExecuteResponse, SearchResultsDto, SearchUpdateRequest,
-    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedItemDetailDto, SharedProfileDto,
-    SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest, StatisticsDto,
-    SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto,
-    TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest, TemplateCreateRequest,
-    TemplateDto, TemplateUpdateRequest, TransferWishRequest, TriggerGitHubPagesExportRequest,
-    UnusedTagsDto, UpdateGitHubPagesConfigRequest, WishCreateRequest, WishDto, WishUpdateRequest,
-    WishlistCreateRequest, WishlistDeleteImpactDto, WishlistDto, WishlistUpdateRequest,
+    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedFeaturesDto, SharedItemDetailDto,
+    SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest,
+    StatisticsDto, SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest,
+    TagCategoryDto, TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest,
+    TemplateCreateRequest, TemplateDto, TemplateUpdateRequest, TransferWishRequest,
+    TriggerGitHubPagesExportRequest, UnusedTagsDto, UpdateGitHubPagesConfigRequest,
+    WishCreateRequest, WishDto, WishUpdateRequest, WishlistCreateRequest, WishlistDeleteImpactDto,
+    WishlistDto, WishlistUpdateRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -756,6 +757,10 @@ pub async fn fetch_logs(
 
 pub async fn fetch_shared_profile(username: &str) -> Result<SharedProfileDto, String> {
     get_json(&format!("/api/shared/{username}")).await
+}
+
+pub async fn fetch_shared_features(username: &str) -> Result<SharedFeaturesDto, String> {
+    get_json(&format!("/api/shared/{username}/features")).await
 }
 
 pub async fn fetch_shared_collection(

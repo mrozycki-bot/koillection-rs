@@ -1,12 +1,13 @@
 use koillection_shared::{
     collection_iri, entries_to_value, item_iri, list_entries, ChoiceListDto, DatumDto, DatumType,
-    ScrapeResultDto, TemplateDto,
+    Feature, ScrapeResultDto, TemplateDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::api;
+use crate::components::features::IfFeature;
 use crate::components::form_state::{
     list_or_warning, unlisted_option, use_edited, use_load, view_warnings, Edited, UNLISTED_ENTRY,
 };
@@ -177,39 +178,41 @@ pub fn datum_editor(props: &DatumEditorProps) -> Html {
                     </button>
                 </div>
 
-                if !templates.is_empty() {
-                    <div class="datum-toolbar-group">
-                        <select
-                            data-testid="datum-load-template-select"
-                            value={(*selected_template).clone()}
-                            onchange={{
-                                let selected_template = selected_template.clone();
-                                Callback::from(move |e: Event| {
-                                    let sel: HtmlSelectElement = e.target_unchecked_into();
-                                    selected_template.set(sel.value());
-                                })
-                            }}
-                        >
-                            <option value="" selected={selected_template.is_empty()}>{"Load from template..."}</option>
-                            { for templates.iter().map(|t| {
-                                let tid = t.id.clone();
-                                html! {
-                                    <option value={tid.clone()} selected={*selected_template == tid}>
-                                        { &t.name }
-                                    </option>
-                                }
-                            }) }
-                        </select>
-                        <button
-                            type="button"
-                            class="btn btn-secondary btn-sm"
-                            data-testid="datum-load-template-btn"
-                            onclick={on_load_template}
-                        >
-                            {"Load"}
-                        </button>
-                    </div>
-                }
+                <IfFeature feature={Feature::Templates}>
+                    if !templates.is_empty() {
+                        <div class="datum-toolbar-group">
+                            <select
+                                data-testid="datum-load-template-select"
+                                value={(*selected_template).clone()}
+                                onchange={{
+                                    let selected_template = selected_template.clone();
+                                    Callback::from(move |e: Event| {
+                                        let sel: HtmlSelectElement = e.target_unchecked_into();
+                                        selected_template.set(sel.value());
+                                    })
+                                }}
+                            >
+                                <option value="" selected={selected_template.is_empty()}>{"Load from template..."}</option>
+                                { for templates.iter().map(|t| {
+                                    let tid = t.id.clone();
+                                    html! {
+                                        <option value={tid.clone()} selected={*selected_template == tid}>
+                                            { &t.name }
+                                        </option>
+                                    }
+                                }) }
+                            </select>
+                            <button
+                                type="button"
+                                class="btn btn-secondary btn-sm"
+                                data-testid="datum-load-template-btn"
+                                onclick={on_load_template}
+                            >
+                                {"Load"}
+                            </button>
+                        </div>
+                    }
+                </IfFeature>
 
                 if props.collection_id_for_suggestions.as_deref().is_some_and(|s| !s.is_empty()) {
                     <div class="datum-toolbar-group">

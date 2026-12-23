@@ -24,7 +24,8 @@ pub struct ItemInput {
     pub collection_id: String,
     pub visibility: String,
     pub delete_image: bool,
-    pub tag_ids: Vec<String>,
+    /// `None` while tags are switched off: the form does not show them, and must not change them.
+    pub tag_ids: Option<Vec<String>>,
     pub related_ids: Vec<String>,
 }
 
@@ -36,9 +37,13 @@ impl ItemInput {
             description: non_blank(&self.description),
             collection: collection_iri(&self.collection_id),
             visibility: Some(self.visibility.clone()),
-            tags: changed_ids(&[], &self.tag_ids, tag_iri),
+            tags: self.changed_tags(&[]),
             related_items: changed_ids(&[], &self.related_ids, item_iri),
         }
+    }
+
+    fn changed_tags(&self, saved: &[String]) -> Option<Vec<String>> {
+        changed_ids(saved, self.tag_ids.as_deref()?, tag_iri)
     }
 
     /// Only what differs from the saved item.
@@ -56,7 +61,7 @@ impl ItemInput {
             .map(|id| collection_iri(&id)),
             visibility: changed(&item.visibility, &self.visibility),
             delete_image: self.delete_image.then_some(true),
-            tags: changed_ids(&saved.tag_ids, &self.tag_ids, tag_iri),
+            tags: self.changed_tags(&saved.tag_ids),
             related_items: changed_ids(&saved.related_ids, &self.related_ids, item_iri),
         }
     }
@@ -102,7 +107,7 @@ mod tests {
             collection_id: "9".to_string(),
             visibility: "public".to_string(),
             delete_image: false,
-            tag_ids: ids(&["b", "a"]),
+            tag_ids: Some(ids(&["b", "a"])),
             related_ids: ids(&["x"]),
         }
     }
@@ -129,7 +134,7 @@ mod tests {
     fn removed_tags_and_related_items_are_sent_as_lists() {
         let emptied = ItemInput {
             description: String::new(),
-            tag_ids: ids(&["b"]),
+            tag_ids: Some(ids(&["b"])),
             related_ids: Vec::new(),
             ..input()
         };
@@ -138,10 +143,21 @@ mod tests {
             json!({"description": null, "tags": ["/api/tags/b"], "relatedItems": []})
         );
         let last_tag = ItemInput {
-            tag_ids: Vec::new(),
+            tag_ids: Some(Vec::new()),
             ..input()
         };
         assert_eq!(update(last_tag), json!({"tags": []}));
+    }
+
+    #[test]
+    fn no_tags_are_sent_while_they_are_switched_off() {
+        let renamed = || ItemInput {
+            name: "Arrakis".to_string(),
+            tag_ids: None,
+            ..input()
+        };
+        assert_eq!(update(renamed()), json!({"name": "Arrakis"}));
+        assert_eq!(renamed().create_request().tags, None);
     }
 
     #[test]

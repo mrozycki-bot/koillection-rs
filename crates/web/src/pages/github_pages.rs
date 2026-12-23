@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use gloo_timers::future::TimeoutFuture;
 use koillection_shared::{
-    AlbumDto, CollectionDto, GitHubPagesConfigDto, GitHubPagesVisibilityCheckRequest,
+    AlbumDto, CollectionDto, Feature, GitHubPagesConfigDto, GitHubPagesVisibilityCheckRequest,
     GitHubPagesVisibilityCheckResponse, UpdateGitHubPagesConfigRequest, VisibilityWarningItemDto,
     WishlistDto, GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION,
 };
@@ -13,6 +13,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::features::IfFeature;
 use crate::components::form_state::{
     list_or_warning, view_load_error, view_loading, view_warnings,
 };
@@ -945,98 +946,102 @@ pub fn github_pages_export_page() -> Html {
                                 </div>
 
                                 // Wishlists list
-                                <div>
-                                    <h4>{ format!("Wishlists ({})", wishlists.len()) }</h4>
-                                    if wishlists.is_empty() {
-                                        <p class="text-muted">{"No wishlists found."}</p>
-                                    } else {
-                                        <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border-color, #e5e7eb);border-radius:6px;padding:0.5rem;">
-                                            { for wishlists.iter().map(|wl| {
-                                                let id = wl.id.clone();
-                                                let checked = selected_wishlists.contains(&id);
-                                                let selected_collections = selected_collections.clone();
-                                                let selected_wishlists = selected_wishlists.clone();
-                                                let selected_albums = selected_albums.clone();
-                                                let respect_public_only = respect_public_only.clone();
-                                                let run_vis_check = run_vis_check.clone();
-                                                let onchange = Callback::from(move |ev: Event| {
-                                                    let input: HtmlInputElement = ev.target_unchecked_into();
-                                                    let mut next = (*selected_wishlists).clone();
-                                                    if input.checked() {
-                                                        next.insert(id.clone());
-                                                    } else {
-                                                        next.remove(&id);
+                                <IfFeature feature={Feature::Wishlists}>
+                                    <div data-testid="github-pages-wishlists">
+                                        <h4>{ format!("Wishlists ({})", wishlists.len()) }</h4>
+                                        if wishlists.is_empty() {
+                                            <p class="text-muted">{"No wishlists found."}</p>
+                                        } else {
+                                            <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border-color, #e5e7eb);border-radius:6px;padding:0.5rem;">
+                                                { for wishlists.iter().map(|wl| {
+                                                    let id = wl.id.clone();
+                                                    let checked = selected_wishlists.contains(&id);
+                                                    let selected_collections = selected_collections.clone();
+                                                    let selected_wishlists = selected_wishlists.clone();
+                                                    let selected_albums = selected_albums.clone();
+                                                    let respect_public_only = respect_public_only.clone();
+                                                    let run_vis_check = run_vis_check.clone();
+                                                    let onchange = Callback::from(move |ev: Event| {
+                                                        let input: HtmlInputElement = ev.target_unchecked_into();
+                                                        let mut next = (*selected_wishlists).clone();
+                                                        if input.checked() {
+                                                            next.insert(id.clone());
+                                                        } else {
+                                                            next.remove(&id);
+                                                        }
+                                                        run_vis_check.emit((
+                                                            (*selected_collections).clone(),
+                                                            next.clone(),
+                                                            (*selected_albums).clone(),
+                                                            *respect_public_only,
+                                                        ));
+                                                        selected_wishlists.set(next);
+                                                    });
+                                                    html! {
+                                                        <label style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;padding:0.3rem 0.25rem;cursor:pointer;">
+                                                            <span style="display:flex;align-items:center;gap:0.45rem;">
+                                                                <input type="checkbox" {checked} {onchange} />
+                                                                <span>{ &wl.name }</span>
+                                                            </span>
+                                                            <span class="badge" style={visibility_badge_style(&wl.final_visibility)}>
+                                                                { &wl.final_visibility }
+                                                            </span>
+                                                        </label>
                                                     }
-                                                    run_vis_check.emit((
-                                                        (*selected_collections).clone(),
-                                                        next.clone(),
-                                                        (*selected_albums).clone(),
-                                                        *respect_public_only,
-                                                    ));
-                                                    selected_wishlists.set(next);
-                                                });
-                                                html! {
-                                                    <label style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;padding:0.3rem 0.25rem;cursor:pointer;">
-                                                        <span style="display:flex;align-items:center;gap:0.45rem;">
-                                                            <input type="checkbox" {checked} {onchange} />
-                                                            <span>{ &wl.name }</span>
-                                                        </span>
-                                                        <span class="badge" style={visibility_badge_style(&wl.final_visibility)}>
-                                                            { &wl.final_visibility }
-                                                        </span>
-                                                    </label>
-                                                }
-                                            }) }
-                                        </div>
-                                    }
-                                </div>
+                                                }) }
+                                            </div>
+                                        }
+                                    </div>
+                                </IfFeature>
 
                                 // Albums list
-                                <div>
-                                    <h4>{ format!("Albums ({})", albums.len()) }</h4>
-                                    if albums.is_empty() {
-                                        <p class="text-muted">{"No albums found."}</p>
-                                    } else {
-                                        <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border-color, #e5e7eb);border-radius:6px;padding:0.5rem;">
-                                            { for albums.iter().map(|alb| {
-                                                let id = alb.id.clone();
-                                                let checked = selected_albums.contains(&id);
-                                                let selected_collections = selected_collections.clone();
-                                                let selected_wishlists = selected_wishlists.clone();
-                                                let selected_albums = selected_albums.clone();
-                                                let respect_public_only = respect_public_only.clone();
-                                                let run_vis_check = run_vis_check.clone();
-                                                let onchange = Callback::from(move |ev: Event| {
-                                                    let input: HtmlInputElement = ev.target_unchecked_into();
-                                                    let mut next = (*selected_albums).clone();
-                                                    if input.checked() {
-                                                        next.insert(id.clone());
-                                                    } else {
-                                                        next.remove(&id);
+                                <IfFeature feature={Feature::Albums}>
+                                    <div data-testid="github-pages-albums">
+                                        <h4>{ format!("Albums ({})", albums.len()) }</h4>
+                                        if albums.is_empty() {
+                                            <p class="text-muted">{"No albums found."}</p>
+                                        } else {
+                                            <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border-color, #e5e7eb);border-radius:6px;padding:0.5rem;">
+                                                { for albums.iter().map(|alb| {
+                                                    let id = alb.id.clone();
+                                                    let checked = selected_albums.contains(&id);
+                                                    let selected_collections = selected_collections.clone();
+                                                    let selected_wishlists = selected_wishlists.clone();
+                                                    let selected_albums = selected_albums.clone();
+                                                    let respect_public_only = respect_public_only.clone();
+                                                    let run_vis_check = run_vis_check.clone();
+                                                    let onchange = Callback::from(move |ev: Event| {
+                                                        let input: HtmlInputElement = ev.target_unchecked_into();
+                                                        let mut next = (*selected_albums).clone();
+                                                        if input.checked() {
+                                                            next.insert(id.clone());
+                                                        } else {
+                                                            next.remove(&id);
+                                                        }
+                                                        run_vis_check.emit((
+                                                            (*selected_collections).clone(),
+                                                            (*selected_wishlists).clone(),
+                                                            next.clone(),
+                                                            *respect_public_only,
+                                                        ));
+                                                        selected_albums.set(next);
+                                                    });
+                                                    html! {
+                                                        <label style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;padding:0.3rem 0.25rem;cursor:pointer;">
+                                                            <span style="display:flex;align-items:center;gap:0.45rem;">
+                                                                <input type="checkbox" {checked} {onchange} />
+                                                                <span>{ &alb.title }</span>
+                                                            </span>
+                                                            <span class="badge" style={visibility_badge_style(&alb.final_visibility)}>
+                                                                { &alb.final_visibility }
+                                                            </span>
+                                                        </label>
                                                     }
-                                                    run_vis_check.emit((
-                                                        (*selected_collections).clone(),
-                                                        (*selected_wishlists).clone(),
-                                                        next.clone(),
-                                                        *respect_public_only,
-                                                    ));
-                                                    selected_albums.set(next);
-                                                });
-                                                html! {
-                                                    <label style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;padding:0.3rem 0.25rem;cursor:pointer;">
-                                                        <span style="display:flex;align-items:center;gap:0.45rem;">
-                                                            <input type="checkbox" {checked} {onchange} />
-                                                            <span>{ &alb.title }</span>
-                                                        </span>
-                                                        <span class="badge" style={visibility_badge_style(&alb.final_visibility)}>
-                                                            { &alb.final_visibility }
-                                                        </span>
-                                                    </label>
-                                                }
-                                            }) }
-                                        </div>
-                                    }
-                                </div>
+                                                }) }
+                                            </div>
+                                        }
+                                    </div>
+                                </IfFeature>
                             </div>
                         </section>
 

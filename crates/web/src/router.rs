@@ -1,3 +1,4 @@
+use koillection_shared::Feature;
 use yew_router::prelude::*;
 
 #[derive(Clone, Routable, PartialEq, Eq, Debug)]
@@ -171,4 +172,144 @@ pub enum Route {
     #[not_found]
     #[at("/404")]
     NotFound,
+}
+
+impl Route {
+    /// The feature that the signed-in user needs for this page of theirs. Shared pages depend on the
+    /// settings of their owner, which only the server knows.
+    pub fn required_feature(&self) -> Option<Feature> {
+        match self {
+            Self::Tags
+            | Self::TagAdd
+            | Self::TagDetail { .. }
+            | Self::TagEdit { .. }
+            | Self::TagCategories
+            | Self::TagCategoryAdd
+            | Self::TagCategoryEdit { .. }
+            | Self::CollectionBatchTagging { .. } => Some(Feature::Tags),
+            Self::Templates
+            | Self::TemplateAdd
+            | Self::TemplateEdit { .. }
+            | Self::ChoiceLists
+            | Self::ChoiceListAdd
+            | Self::ChoiceListEdit { .. } => Some(Feature::Templates),
+            Self::Signatures => Some(Feature::Signs),
+            Self::Wishlists
+            | Self::WishlistAdd
+            | Self::WishlistDetail { .. }
+            | Self::WishlistEdit { .. }
+            | Self::WishAdd { .. }
+            | Self::WishEdit { .. } => Some(Feature::Wishlists),
+            Self::Albums
+            | Self::AlbumAdd
+            | Self::AlbumDetail { .. }
+            | Self::AlbumEdit { .. }
+            | Self::PhotoAdd { .. }
+            | Self::PhotoEdit { .. } => Some(Feature::Albums),
+            Self::Loans | Self::ItemLoan { .. } => Some(Feature::Loans),
+            Self::History => Some(Feature::History),
+            Self::Statistics => Some(Feature::Statistics),
+            Self::Imports
+            | Self::CollectionImport { .. }
+            | Self::CollectionImportMapping { .. }
+            | Self::CollectionImportPreview { .. } => Some(Feature::Import),
+            Self::Scrapers | Self::ScraperAdd | Self::ScraperEdit { .. } => Some(Feature::Scraping),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_need_their_feature() {
+        let pages: [(Option<Feature>, &[&str]); 11] = [
+            (
+                Some(Feature::Tags),
+                &[
+                    "/tags",
+                    "/tags/add",
+                    "/tags/1",
+                    "/tags/1/edit",
+                    "/tag-categories",
+                    "/tag-categories/add",
+                    "/tag-categories/1/edit",
+                    "/collections/1/batch-tagging",
+                ],
+            ),
+            (
+                Some(Feature::Templates),
+                &[
+                    "/templates",
+                    "/templates/add",
+                    "/templates/1/edit",
+                    "/choice-lists",
+                    "/choice-lists/add",
+                    "/choice-lists/1/edit",
+                ],
+            ),
+            (Some(Feature::Signs), &["/signatures"]),
+            (
+                Some(Feature::Wishlists),
+                &[
+                    "/wishlists",
+                    "/wishlists/add",
+                    "/wishlists/1",
+                    "/wishlists/1/edit",
+                    "/wishlists/1/wishes/add",
+                    "/wishes/1/edit",
+                ],
+            ),
+            (
+                Some(Feature::Albums),
+                &[
+                    "/albums",
+                    "/albums/add",
+                    "/albums/1",
+                    "/albums/1/edit",
+                    "/albums/1/photos/add",
+                    "/photos/1/edit",
+                ],
+            ),
+            (Some(Feature::Loans), &["/loans", "/items/1/loan"]),
+            (Some(Feature::History), &["/history"]),
+            (Some(Feature::Statistics), &["/statistics"]),
+            (
+                Some(Feature::Import),
+                &[
+                    "/imports",
+                    "/collections/1/import",
+                    "/collections/1/import/2/mapping",
+                    "/collections/1/import/2/preview",
+                ],
+            ),
+            (
+                Some(Feature::Scraping),
+                &["/scrapers", "/scrapers/add", "/scrapers/1/edit"],
+            ),
+            (
+                None,
+                &[
+                    "/",
+                    "/collections/1",
+                    "/items/1/edit",
+                    "/search",
+                    "/settings",
+                    "/tools",
+                    // The server knows the settings of the owner
+                    "/user/alice/tags",
+                    "/user/alice/statistics",
+                ],
+            ),
+        ];
+        for (feature, paths) in pages {
+            for path in paths {
+                let route = Route::recognize(path).expect("a page");
+                assert!(route != Route::NotFound, "{path}");
+                assert_eq!(route.required_feature(), feature, "{path}");
+            }
+        }
+    }
 }

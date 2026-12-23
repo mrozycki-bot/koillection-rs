@@ -1,5 +1,5 @@
 use koillection_shared::{
-    wishlist_iri, ScrapeResultDto, WishCreateRequest, WishDto, WishUpdateRequest,
+    wishlist_iri, Feature, ScrapeResultDto, WishCreateRequest, WishDto, WishUpdateRequest,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
@@ -7,6 +7,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::features::IfFeature;
 use crate::components::form_state::{image_error, use_load, use_page_open};
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
@@ -200,7 +201,9 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
 
     html! {
         <>
-            <ScrapePanel scraper_type="wish" {on_scraped} />
+            <IfFeature feature={Feature::Scraping}>
+                <ScrapePanel scraper_type="wish" {on_scraped} />
+            </IfFeature>
             <div class="form-container">
                 <h2>{ heading }</h2>
 

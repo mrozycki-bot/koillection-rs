@@ -7,6 +7,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::{AppLayout, SharedLayout};
+use crate::pages::shared::render_shared_not_found;
 use crate::router::Route;
 
 #[function_component(StatisticsPage)]
@@ -74,7 +75,7 @@ pub fn shared_statistics_page(props: &SharedStatisticsProps) -> Html {
         <SharedLayout username={props.username.clone()} title="Statistics">
             <div class="statistics-page" data-testid="shared-statistics-page">
                 if let Some(ref err) = *error {
-                    <div class="alert alert-error" data-testid="shared-not-found">{ err }</div>
+                    { render_shared_not_found(err) }
                 } else if let Some(ref data) = *stats {
                     { render_statistics_dashboard(data, Some(&props.username)) }
                 } else {

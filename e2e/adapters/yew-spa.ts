@@ -376,6 +376,16 @@ export class YewSpaAdapter implements AppAdapter {
     return status;
   }
 
+  async openSharedPage(username: string, path: string): Promise<number> {
+    const [apiResp] = await Promise.all([
+      this.page.waitForResponse((r) => r.url().endsWith(`/api/shared/${username}/${path}`)),
+      this.page.goto(`/user/${username}/${path}`),
+    ]);
+    const status = apiResp.status();
+    await expect(this.page.getByTestId('shared-not-found')).toHaveCount(status === 200 ? 0 : 1);
+    return status;
+  }
+
   // --- Stage 8: Quick Search, Advanced Saved Searches & Statistics ---
 
   async quickSearch(term: string): Promise<void> {

@@ -1,4 +1,4 @@
-use koillection_shared::AutocompleteResultDto;
+use koillection_shared::{AutocompleteResultDto, Feature};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -7,6 +7,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::auth::{AuthAction, AuthContext};
 use crate::branding::BrandingContext;
+use crate::components::features::{use_shared_features, IfFeature};
 use crate::i18n::t;
 use crate::router::Route;
 
@@ -230,56 +231,70 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                             <span data-testid="nav-collections">{"Collections"}</span>
                         </Link<Route>>
                     </li>
-                    <li>
-                        <Link<Route> to={Route::Tags} classes={if is_tags { "active" } else { "" }}>
-                            <span data-testid="nav-tags">{"Tags"}</span>
-                        </Link<Route>>
-                    </li>
-                    <li>
-                        <Link<Route> to={Route::TagCategories} classes={if is_tag_categories { "active" } else { "" }}>
-                            <span data-testid="nav-tag-categories">{"Tag Categories"}</span>
-                        </Link<Route>>
-                    </li>
-                    <li>
-                        <Link<Route> to={Route::Templates} classes={if is_templates { "active" } else { "" }}>
-                            <span data-testid="nav-templates">{"Templates"}</span>
-                        </Link<Route>>
-                    </li>
-                    <li>
-                        <Link<Route> to={Route::ChoiceLists} classes={if is_choice_lists { "active" } else { "" }}>
-                            <span data-testid="nav-choice-lists">{"Choice Lists"}</span>
-                        </Link<Route>>
-                    </li>
-                    <li>
-                        <Link<Route> to={Route::Signatures} classes={if is_signatures { "active" } else { "" }}>
-                            <span data-testid="nav-signatures">{"Signatures"}</span>
-                        </Link<Route>>
-                    </li>
-                    <li>
-                        <Link<Route> to={Route::Wishlists} classes={if is_wishlists { "active" } else { "" }}>
-                            <span data-testid="nav-wishlists">{"Wishlists"}</span>
-                        </Link<Route>>
-                    </li>
-                    <li>
-                        <Link<Route> to={Route::Albums} classes={if is_albums { "active" } else { "" }}>
-                            <span data-testid="nav-albums">{"Albums"}</span>
-                        </Link<Route>>
-                    </li>
-                    <li>
-                        <Link<Route> to={Route::Loans} classes={if is_loans { "active" } else { "" }}>
-                            <span data-testid="nav-loans">{"Loans"}</span>
-                        </Link<Route>>
-                    </li>
+                    <IfFeature feature={Feature::Tags}>
+                        <li>
+                            <Link<Route> to={Route::Tags} classes={if is_tags { "active" } else { "" }}>
+                                <span data-testid="nav-tags">{"Tags"}</span>
+                            </Link<Route>>
+                        </li>
+                        <li>
+                            <Link<Route> to={Route::TagCategories} classes={if is_tag_categories { "active" } else { "" }}>
+                                <span data-testid="nav-tag-categories">{"Tag Categories"}</span>
+                            </Link<Route>>
+                        </li>
+                    </IfFeature>
+                    <IfFeature feature={Feature::Templates}>
+                        <li>
+                            <Link<Route> to={Route::Templates} classes={if is_templates { "active" } else { "" }}>
+                                <span data-testid="nav-templates">{"Templates"}</span>
+                            </Link<Route>>
+                        </li>
+                        <li>
+                            <Link<Route> to={Route::ChoiceLists} classes={if is_choice_lists { "active" } else { "" }}>
+                                <span data-testid="nav-choice-lists">{"Choice Lists"}</span>
+                            </Link<Route>>
+                        </li>
+                    </IfFeature>
+                    <IfFeature feature={Feature::Signs}>
+                        <li>
+                            <Link<Route> to={Route::Signatures} classes={if is_signatures { "active" } else { "" }}>
+                                <span data-testid="nav-signatures">{"Signatures"}</span>
+                            </Link<Route>>
+                        </li>
+                    </IfFeature>
+                    <IfFeature feature={Feature::Wishlists}>
+                        <li>
+                            <Link<Route> to={Route::Wishlists} classes={if is_wishlists { "active" } else { "" }}>
+                                <span data-testid="nav-wishlists">{"Wishlists"}</span>
+                            </Link<Route>>
+                        </li>
+                    </IfFeature>
+                    <IfFeature feature={Feature::Albums}>
+                        <li>
+                            <Link<Route> to={Route::Albums} classes={if is_albums { "active" } else { "" }}>
+                                <span data-testid="nav-albums">{"Albums"}</span>
+                            </Link<Route>>
+                        </li>
+                    </IfFeature>
+                    <IfFeature feature={Feature::Loans}>
+                        <li>
+                            <Link<Route> to={Route::Loans} classes={if is_loans { "active" } else { "" }}>
+                                <span data-testid="nav-loans">{"Loans"}</span>
+                            </Link<Route>>
+                        </li>
+                    </IfFeature>
                     <li>
                         <Link<Route> to={Route::Inventories} classes={if is_inventories { "active" } else { "" }}>
                             <span data-testid="nav-inventories">{"Inventories"}</span>
                         </Link<Route>>
                     </li>
-                    <li>
-                        <Link<Route> to={Route::History} classes={if is_history { "active" } else { "" }}>
-                            <span data-testid="nav-history">{"History"}</span>
-                        </Link<Route>>
-                    </li>
+                    <IfFeature feature={Feature::History}>
+                        <li>
+                            <Link<Route> to={Route::History} classes={if is_history { "active" } else { "" }}>
+                                <span data-testid="nav-history">{"History"}</span>
+                            </Link<Route>>
+                        </li>
+                    </IfFeature>
                     <li>
                         <Link<Route> to={Route::Search} classes={if is_search { "active" } else { "" }}>
                             <span data-testid="nav-search">{"Search"}</span>
@@ -290,26 +305,32 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                             <span data-testid="nav-advanced-search">{"Advanced Search"}</span>
                         </Link<Route>>
                     </li>
-                    <li>
-                        <Link<Route> to={Route::Statistics} classes={if is_statistics { "active" } else { "" }}>
-                            <span data-testid="nav-statistics">{"Statistics"}</span>
-                        </Link<Route>>
-                    </li>
+                    <IfFeature feature={Feature::Statistics}>
+                        <li>
+                            <Link<Route> to={Route::Statistics} classes={if is_statistics { "active" } else { "" }}>
+                                <span data-testid="nav-statistics">{"Statistics"}</span>
+                            </Link<Route>>
+                        </li>
+                    </IfFeature>
                     <li>
                         <Link<Route> to={Route::Tools} classes={if is_tools { "active" } else { "" }}>
                             <span data-testid="nav-tools">{"Tools"}</span>
                         </Link<Route>>
                     </li>
-                    <li>
-                        <Link<Route> to={Route::Imports} classes={if is_imports { "active" } else { "" }}>
-                            <span data-testid="nav-imports">{"Imports"}</span>
-                        </Link<Route>>
-                    </li>
-                    <li>
-                        <Link<Route> to={Route::Scrapers} classes={if is_scrapers { "active" } else { "" }}>
-                            <span data-testid="nav-scrapers">{ t(loc, "nav.scrapers") }</span>
-                        </Link<Route>>
-                    </li>
+                    <IfFeature feature={Feature::Import}>
+                        <li>
+                            <Link<Route> to={Route::Imports} classes={if is_imports { "active" } else { "" }}>
+                                <span data-testid="nav-imports">{"Imports"}</span>
+                            </Link<Route>>
+                        </li>
+                    </IfFeature>
+                    <IfFeature feature={Feature::Scraping}>
+                        <li>
+                            <Link<Route> to={Route::Scrapers} classes={if is_scrapers { "active" } else { "" }}>
+                                <span data-testid="nav-scrapers">{ t(loc, "nav.scrapers") }</span>
+                            </Link<Route>>
+                        </li>
+                    </IfFeature>
                     <li>
                         <Link<Route> to={Route::Profile} classes={if is_profile { "active" } else { "" }}>
                             <span data-testid="nav-profile">{ t(loc, "nav.profile") }</span>
@@ -407,6 +428,7 @@ pub struct SharedLayoutProps {
 pub fn shared_layout(props: &SharedLayoutProps) -> Html {
     let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
     let username = props.username.to_string();
+    let features = use_shared_features(&username);
     let current_route = use_route::<Route>();
 
     let is_collections = matches!(
@@ -452,38 +474,46 @@ pub fn shared_layout(props: &SharedLayoutProps) -> Html {
                             <span data-testid="shared-nav-collections">{"Collections"}</span>
                         </Link<Route>>
                     </li>
-                    <li>
-                        <Link<Route>
-                            to={Route::SharedTags { username: username.clone() }}
-                            classes={if is_tags { "active" } else { "" }}
-                        >
-                            <span data-testid="shared-nav-tags">{"Tags"}</span>
-                        </Link<Route>>
-                    </li>
-                    <li>
-                        <Link<Route>
-                            to={Route::SharedWishlists { username: username.clone() }}
-                            classes={if is_wishlists { "active" } else { "" }}
-                        >
-                            <span data-testid="shared-nav-wishlists">{"Wishlists"}</span>
-                        </Link<Route>>
-                    </li>
-                    <li>
-                        <Link<Route>
-                            to={Route::SharedAlbums { username: username.clone() }}
-                            classes={if is_albums { "active" } else { "" }}
-                        >
-                            <span data-testid="shared-nav-albums">{"Albums"}</span>
-                        </Link<Route>>
-                    </li>
-                    <li>
-                        <Link<Route>
-                            to={Route::SharedSignatures { username: username.clone() }}
-                            classes={if is_signatures { "active" } else { "" }}
-                        >
-                            <span data-testid="shared-nav-signatures">{"Signatures"}</span>
-                        </Link<Route>>
-                    </li>
+                    if features.tags {
+                        <li>
+                            <Link<Route>
+                                to={Route::SharedTags { username: username.clone() }}
+                                classes={if is_tags { "active" } else { "" }}
+                            >
+                                <span data-testid="shared-nav-tags">{"Tags"}</span>
+                            </Link<Route>>
+                        </li>
+                    }
+                    if features.wishlists {
+                        <li>
+                            <Link<Route>
+                                to={Route::SharedWishlists { username: username.clone() }}
+                                classes={if is_wishlists { "active" } else { "" }}
+                            >
+                                <span data-testid="shared-nav-wishlists">{"Wishlists"}</span>
+                            </Link<Route>>
+                        </li>
+                    }
+                    if features.albums {
+                        <li>
+                            <Link<Route>
+                                to={Route::SharedAlbums { username: username.clone() }}
+                                classes={if is_albums { "active" } else { "" }}
+                            >
+                                <span data-testid="shared-nav-albums">{"Albums"}</span>
+                            </Link<Route>>
+                        </li>
+                    }
+                    if features.signs {
+                        <li>
+                            <Link<Route>
+                                to={Route::SharedSignatures { username: username.clone() }}
+                                classes={if is_signatures { "active" } else { "" }}
+                            >
+                                <span data-testid="shared-nav-signatures">{"Signatures"}</span>
+                            </Link<Route>>
+                        </li>
+                    }
                     <li>
                         <Link<Route>
                             to={Route::SharedSearch { username: username.clone() }}
@@ -492,14 +522,16 @@ pub fn shared_layout(props: &SharedLayoutProps) -> Html {
                             <span data-testid="shared-nav-search">{"Search"}</span>
                         </Link<Route>>
                     </li>
-                    <li>
-                        <Link<Route>
-                            to={Route::SharedStatistics { username }}
-                            classes={if is_statistics { "active" } else { "" }}
-                        >
-                            <span data-testid="shared-nav-statistics">{"Statistics"}</span>
-                        </Link<Route>>
-                    </li>
+                    if features.statistics {
+                        <li>
+                            <Link<Route>
+                                to={Route::SharedStatistics { username }}
+                                classes={if is_statistics { "active" } else { "" }}
+                            >
+                                <span data-testid="shared-nav-statistics">{"Statistics"}</span>
+                            </Link<Route>>
+                        </li>
+                    }
                 </ul>
             </aside>
             <div class="main-area">

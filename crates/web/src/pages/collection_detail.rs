@@ -1,5 +1,6 @@
 use koillection_shared::{
-    BreadcrumbItem, CollectionDto, CollectionUpdateRequest, DatumDto, ItemDto, ReservedLabel,
+    BreadcrumbItem, CollectionDto, CollectionUpdateRequest, DatumDto, Feature, ItemDto,
+    ReservedLabel,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
@@ -9,6 +10,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::datum_display::DatumDisplayList;
+use crate::components::features::IfFeature;
 use crate::components::layout::AppLayout;
 use crate::logic::delete_texts::collection_impact_text;
 use crate::logic::display_settings::{section_patch, sorted_section_patch, SortedSectionSettings};
@@ -272,24 +274,28 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                 >
                                     <span data-testid="add-subcollection-btn">{"Add Subcollection"}</span>
                                 </Link<Route>>
-                                <Link<Route>
-                                    to={Route::CollectionImport { id: col_id.clone() }}
-                                    classes="btn btn-secondary"
-                                >
-                                    <span data-testid="collection-import-btn">{"Import CSV"}</span>
-                                </Link<Route>>
+                                <IfFeature feature={Feature::Import}>
+                                    <Link<Route>
+                                        to={Route::CollectionImport { id: col_id.clone() }}
+                                        classes="btn btn-secondary"
+                                    >
+                                        <span data-testid="collection-import-btn">{"Import CSV"}</span>
+                                    </Link<Route>>
+                                </IfFeature>
                                 <Link<Route>
                                     to={Route::ItemAdd { id: col_id.clone() }}
                                     classes="btn btn-primary"
                                 >
                                     <span data-testid="add-item-btn">{"Add Item"}</span>
                                 </Link<Route>>
-                                <Link<Route>
-                                    to={Route::CollectionBatchTagging { id: col_id.clone() }}
-                                    classes="btn btn-secondary"
-                                >
-                                    <span data-testid="batch-tagging-btn">{"Batch Tagging"}</span>
-                                </Link<Route>>
+                                <IfFeature feature={Feature::Tags}>
+                                    <Link<Route>
+                                        to={Route::CollectionBatchTagging { id: col_id.clone() }}
+                                        classes="btn btn-secondary"
+                                    >
+                                        <span data-testid="batch-tagging-btn">{"Batch Tagging"}</span>
+                                    </Link<Route>>
+                                </IfFeature>
                                 <Link<Route>
                                     to={Route::CollectionEdit { id: col_id.clone() }}
                                     classes="btn btn-secondary"
