@@ -1,6 +1,6 @@
 use koillection_shared::{
-    AdminConfigurationDto, AdminConfigurationUpdateRequest, AdminDashboardDto, AdminErrorDto,
-    AdminRefreshCachesResultDto, AdminUserCreateRequest, AdminUserDto, AdminUserUpdateRequest,
+    AdminConfigurationDto, AdminDashboardDto, AdminErrorDto, AdminRefreshCachesResultDto,
+    AdminUserCreateRequest, AdminUserDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
@@ -11,7 +11,11 @@ use crate::api;
 use crate::auth::AuthContext;
 use crate::branding::BrandingContext;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::form_state::{use_edited, use_load, use_page_open};
 use crate::components::layout::AppLayout;
+use crate::logic::account_changes::{
+    configuration_changes, disk_space_mib, roles_with_admin, UserInput,
+};
 use crate::logic::format::format_bytes;
 use crate::router::Route;
 
@@ -349,48 +353,64 @@ pub struct AdminUserFormProps {
 #[function_component(AdminUserFormPage)]
 pub fn admin_user_form_page(props: &AdminUserFormProps) -> Html {
     let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
-    let navigator = use_navigator().expect("Navigator must be available");
-    let is_edit = props.id.is_some();
+    let loader = {
+        let id = props.id.clone();
+        use_load(move || {
+            let id = id.clone();
+            async move {
+                Ok(match id {
+                    Some(id) => Some(api::fetch_admin_user(&id).await?),
+                    None => None,
+                })
+            }
+        })
+    };
+    let title = if props.id.is_some() {
+        "Edit User"
+    } else {
+        "Add User"
+    };
 
-    let username = use_state(String::new);
-    let email = use_state(String::new);
+    html! {
+        <AppLayout {title}>
+            <div class="page-container" data-testid="admin-user-form-page">
+                if !is_current_user_admin(&auth) {
+                    <div class="error-banner">{"Admin access required."}</div>
+                } else {
+                    <div class="page-header">
+                        <h1>{ title }</h1>
+                    </div>
+                    <AdminNav active="users" />
+                    { loader.view(|user| html! { <AdminUserForm user={(*user).clone()} /> }) }
+                }
+            </div>
+        </AppLayout>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct AdminUserFormInnerProps {
+    /// `None` for a new user.
+    user: Option<AdminUserDto>,
+}
+
+#[function_component(AdminUserForm)]
+fn admin_user_form(props: &AdminUserFormInnerProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
+    let saved = props.user.as_ref();
+
+    let username = use_state(|| saved.map(|u| u.username.clone()).unwrap_or_default());
+    let email = use_state(|| saved.map(|u| u.email.clone()).unwrap_or_default());
     let password = use_state(String::new);
-    let disk_space_mib = use_state(|| "512".to_string());
-    let enabled = use_state(|| true);
-    let is_admin_role = use_state(|| false);
+    let disk_space_mib = use_state(|| saved.map_or_else(|| "512".to_string(), disk_space_mib));
+    let enabled = use_state(|| saved.is_none_or(|u| u.enabled));
+    let is_admin_role = use_state(|| saved.is_some_and(|u| u.is_admin));
     let saving = use_state(|| false);
     let error = use_state(|| Option::<String>::None);
 
-    {
-        let id_opt = props.id.clone();
-        let username = username.clone();
-        let email = email.clone();
-        let disk_space_mib = disk_space_mib.clone();
-        let enabled = enabled.clone();
-        let is_admin_role = is_admin_role.clone();
-        let error = error.clone();
-        use_effect_with(id_opt, move |id_opt| {
-            if let Some(id) = id_opt.clone() {
-                spawn_local(async move {
-                    match api::fetch_admin_user(&id).await {
-                        Ok(u) => {
-                            username.set(u.username);
-                            email.set(u.email);
-                            disk_space_mib.set((u.disk_space_allowed / (1024 * 1024)).to_string());
-                            enabled.set(u.enabled);
-                            is_admin_role.set(u.is_admin);
-                        }
-                        Err(err) => error.set(Some(err)),
-                    }
-                });
-            }
-            || ()
-        });
-    }
-
     let on_submit = {
-        let id_opt = props.id.clone();
-        let navigator = navigator.clone();
+        let saved = props.user.clone();
         let username = username.clone();
         let email = email.clone();
         let password = password.clone();
@@ -405,55 +425,42 @@ pub fn admin_user_form_page(props: &AdminUserFormProps) -> Html {
             saving.set(true);
             error.set(None);
 
-            let quota_bytes = disk_space_mib
-                .trim()
-                .parse::<i64>()
-                .unwrap_or(512)
-                .saturating_mul(1024 * 1024);
-
-            let mut roles = vec!["ROLE_USER".to_string()];
-            if *is_admin_role {
-                roles.push("ROLE_ADMIN".to_string());
-            }
-
-            let id_opt = id_opt.clone();
-            let navigator = navigator.clone();
-            let username_val = (*username).clone();
-            let email_val = (*email).clone();
-            let password_val = (*password).clone();
-            let enabled_val = *enabled;
+            let input = UserInput {
+                username: (*username).clone(),
+                email: (*email).clone(),
+                password: (*password).clone(),
+                disk_space_mib: (*disk_space_mib).clone(),
+                enabled: *enabled,
+                is_admin: *is_admin_role,
+            };
+            let saved = saved.clone();
             let saving = saving.clone();
             let error = error.clone();
+            let navigator = navigator.clone();
+            let page_open = page_open.clone();
 
             spawn_local(async move {
-                let res = if let Some(id) = id_opt {
-                    let payload = AdminUserUpdateRequest {
-                        username: Some(username_val),
-                        email: Some(email_val),
-                        password: if password_val.is_empty() {
-                            None
-                        } else {
-                            Some(password_val)
-                        },
-                        disk_space_allowed: Some(quota_bytes),
-                        enabled: Some(enabled_val),
-                        roles: Some(roles),
-                    };
-                    api::update_admin_user(&id, &payload).await
-                } else {
-                    let payload = AdminUserCreateRequest {
-                        username: username_val,
-                        email: email_val,
-                        password: password_val,
-                        disk_space_allowed: Some(quota_bytes),
-                        enabled: Some(enabled_val),
-                        roles: Some(roles),
-                    };
-                    api::create_admin_user(&payload).await
+                let save = async {
+                    if let Some(user) = saved {
+                        api::update_admin_user(&user.id, &input.update_request(&user)?).await
+                    } else {
+                        let payload = AdminUserCreateRequest {
+                            disk_space_allowed: Some(input.disk_space()?),
+                            enabled: Some(input.enabled),
+                            roles: Some(roles_with_admin(
+                                &["ROLE_USER".to_string()],
+                                input.is_admin,
+                            )),
+                            username: input.username,
+                            email: input.email,
+                            password: input.password,
+                        };
+                        api::create_admin_user(&payload).await
+                    }
                 };
-
-                match res {
-                    Ok(_) => navigator.push(&Route::AdminUsers),
+                match save.await {
+                    Ok(_) if page_open.get() => navigator.push(&Route::AdminUsers),
+                    Ok(_) => {}
                     Err(err) => {
                         error.set(Some(err));
                         saving.set(false);
@@ -464,196 +471,166 @@ pub fn admin_user_form_page(props: &AdminUserFormProps) -> Html {
     };
 
     html! {
-        <AppLayout title={if is_edit { "Edit User" } else { "Add User" }}>
-            <div class="page-container" data-testid="admin-user-form-page">
-                if !is_current_user_admin(&auth) {
-                    <div class="error-banner">{"Admin access required."}</div>
-                } else {
-                    <div class="page-header">
-                        <h1>{ if is_edit { "Edit User" } else { "Add User" } }</h1>
+        <>
+            if let Some(ref err) = *error {
+                <div class="error-banner" data-testid="admin-user-error">{ err }</div>
+            }
+
+            <form class="card" data-testid="admin-user-form" onsubmit={on_submit}>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="admin_user_username">{"Username"}</label>
+                        <input
+                            id="admin_user_username"
+                            type="text"
+                            required=true
+                            data-testid="admin-user-username"
+                            value={(*username).clone()}
+                            oninput={Callback::from(move |e: InputEvent| {
+                                username.set(e.target_unchecked_into::<HtmlInputElement>().value());
+                            })}
+                        />
                     </div>
-                    <AdminNav active="users" />
+                    <div class="form-group">
+                        <label for="admin_user_email">{"Email"}</label>
+                        <input
+                            id="admin_user_email"
+                            type="email"
+                            required=true
+                            data-testid="admin-user-email"
+                            value={(*email).clone()}
+                            oninput={Callback::from(move |e: InputEvent| {
+                                email.set(e.target_unchecked_into::<HtmlInputElement>().value());
+                            })}
+                        />
+                    </div>
+                </div>
 
-                    if let Some(ref err) = *error {
-                        <div class="error-banner" data-testid="admin-user-error">{ err }</div>
-                    }
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="admin_user_password">
+                            { if saved.is_some() { "Password (leave blank to keep)" } else { "Password" } }
+                        </label>
+                        <input
+                            id="admin_user_password"
+                            type="password"
+                            required={saved.is_none()}
+                            data-testid="admin-user-password"
+                            value={(*password).clone()}
+                            oninput={Callback::from(move |e: InputEvent| {
+                                password.set(e.target_unchecked_into::<HtmlInputElement>().value());
+                            })}
+                        />
+                    </div>
+                    <div class="form-group">
+                        <label for="admin_user_disk_space">{"Disk Space Allowed (MiB)"}</label>
+                        <input
+                            id="admin_user_disk_space"
+                            type="number"
+                            min="0"
+                            required=true
+                            data-testid="admin-user-disk-space"
+                            value={(*disk_space_mib).clone()}
+                            oninput={Callback::from(move |e: InputEvent| {
+                                disk_space_mib.set(e.target_unchecked_into::<HtmlInputElement>().value());
+                            })}
+                        />
+                    </div>
+                </div>
 
-                    <form class="card" data-testid="admin-user-form" onsubmit={on_submit}>
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label for="admin_user_username">{"Username"}</label>
-                                <input
-                                    id="admin_user_username"
-                                    type="text"
-                                    required=true
-                                    data-testid="admin-user-username"
-                                    value={(*username).clone()}
-                                    oninput={Callback::from(move |e: InputEvent| {
-                                        username.set(e.target_unchecked_into::<HtmlInputElement>().value());
-                                    })}
-                                />
-                            </div>
-                            <div class="form-group">
-                                <label for="admin_user_email">{"Email"}</label>
-                                <input
-                                    id="admin_user_email"
-                                    type="email"
-                                    required=true
-                                    data-testid="admin-user-email"
-                                    value={(*email).clone()}
-                                    oninput={Callback::from(move |e: InputEvent| {
-                                        email.set(e.target_unchecked_into::<HtmlInputElement>().value());
-                                    })}
-                                />
-                            </div>
-                        </div>
+                <div class="form-group">
+                    <label>
+                        <input
+                            type="checkbox"
+                            data-testid="admin-user-enabled"
+                            checked={*enabled}
+                            onchange={Callback::from(move |e: Event| {
+                                enabled.set(e.target_unchecked_into::<HtmlInputElement>().checked());
+                            })}
+                        />
+                        {"Enabled"}
+                    </label>
+                </div>
 
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label for="admin_user_password">
-                                    { if is_edit { "Password (leave blank to keep)" } else { "Password" } }
-                                </label>
-                                <input
-                                    id="admin_user_password"
-                                    type="password"
-                                    required={!is_edit}
-                                    data-testid="admin-user-password"
-                                    value={(*password).clone()}
-                                    oninput={Callback::from(move |e: InputEvent| {
-                                        password.set(e.target_unchecked_into::<HtmlInputElement>().value());
-                                    })}
-                                />
-                            </div>
-                            <div class="form-group">
-                                <label for="admin_user_disk_space">{"Disk Space Allowed (MiB)"}</label>
-                                <input
-                                    id="admin_user_disk_space"
-                                    type="number"
-                                    min="0"
-                                    data-testid="admin-user-disk-space"
-                                    value={(*disk_space_mib).clone()}
-                                    oninput={Callback::from(move |e: InputEvent| {
-                                        disk_space_mib.set(e.target_unchecked_into::<HtmlInputElement>().value());
-                                    })}
-                                />
-                            </div>
-                        </div>
+                <div class="form-group">
+                    <label>
+                        <input
+                            type="checkbox"
+                            data-testid="admin-user-is-admin"
+                            checked={*is_admin_role}
+                            onchange={Callback::from(move |e: Event| {
+                                is_admin_role.set(e.target_unchecked_into::<HtmlInputElement>().checked());
+                            })}
+                        />
+                        {"Administrator (ROLE_ADMIN)"}
+                    </label>
+                </div>
 
-                        <div class="form-group">
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    data-testid="admin-user-enabled"
-                                    checked={*enabled}
-                                    onchange={Callback::from(move |e: Event| {
-                                        enabled.set(e.target_unchecked_into::<HtmlInputElement>().checked());
-                                    })}
-                                />
-                                {"Enabled"}
-                            </label>
-                        </div>
-
-                        <div class="form-group">
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    data-testid="admin-user-is-admin"
-                                    checked={*is_admin_role}
-                                    onchange={Callback::from(move |e: Event| {
-                                        is_admin_role.set(e.target_unchecked_into::<HtmlInputElement>().checked());
-                                    })}
-                                />
-                                {"Administrator (ROLE_ADMIN)"}
-                            </label>
-                        </div>
-
-                        <div class="action-group">
-                            <button
-                                type="submit"
-                                class="btn btn-primary"
-                                disabled={*saving}
-                                data-testid="admin-user-submit"
-                            >
-                                { if *saving { "Saving..." } else { "Save User" } }
-                            </button>
-                            <Link<Route> to={Route::AdminUsers} classes="btn btn-secondary">
-                                {"Cancel"}
-                            </Link<Route>>
-                        </div>
-                    </form>
-                }
-            </div>
-        </AppLayout>
+                <div class="action-group">
+                    <button
+                        type="submit"
+                        class="btn btn-primary"
+                        disabled={*saving}
+                        data-testid="admin-user-submit"
+                    >
+                        { if *saving { "Saving..." } else { "Save User" } }
+                    </button>
+                    <Link<Route> to={Route::AdminUsers} classes="btn btn-secondary">
+                        {"Cancel"}
+                    </Link<Route>>
+                </div>
+            </form>
+        </>
     }
 }
 
 #[function_component(AdminConfigurationPage)]
 pub fn admin_configuration_page() -> Html {
     let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
-    let branding = use_context::<BrandingContext>().expect("BrandingContext must be provided");
+    let loader = use_load(api::fetch_admin_configuration);
 
-    let config = use_state(|| Option::<AdminConfigurationDto>::None);
-    let loading = use_state(|| true);
+    html! {
+        <AppLayout title="Admin Configuration">
+            <div class="page-container" data-testid="admin-configuration-page">
+                if !is_current_user_admin(&auth) {
+                    <div class="error-banner">{"Admin access required."}</div>
+                } else {
+                    <div class="page-header">
+                        <h1>{"Configuration & Branding"}</h1>
+                    </div>
+                    <AdminNav active="configuration" />
+                    { loader.view(|config| html! {
+                        <AdminConfigurationForm config={(*config).clone()} />
+                    }) }
+                }
+            </div>
+        </AppLayout>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct AdminConfigurationFormProps {
+    config: AdminConfigurationDto,
+}
+
+#[function_component(AdminConfigurationForm)]
+fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
+    let branding = use_context::<BrandingContext>().expect("BrandingContext must be provided");
+    // The values of the form when it was opened or last saved, and the current logo
+    let saved = use_edited(|| props.config.clone());
+    let draft = use_edited(|| props.config.clone());
     let saving = use_state(|| false);
     let error = use_state(|| Option::<String>::None);
     let success = use_state(|| Option::<String>::None);
     let confirm = use_state(|| None::<ConfirmRequest>);
 
-    let app_name = use_state(String::new);
-    let thumbnails_format = use_state(String::new);
-    let custom_light_css = use_state(String::new);
-    let custom_dark_css = use_state(String::new);
-    let enable_metrics = use_state(|| false);
-    let enable_scraping = use_state(|| true);
-    let enable_import = use_state(|| true);
-
-    {
-        let config = config.clone();
-        let loading = loading.clone();
-        let error = error.clone();
-        let app_name = app_name.clone();
-        let thumbnails_format = thumbnails_format.clone();
-        let custom_light_css = custom_light_css.clone();
-        let custom_dark_css = custom_dark_css.clone();
-        let enable_metrics = enable_metrics.clone();
-        let enable_scraping = enable_scraping.clone();
-        let enable_import = enable_import.clone();
-
-        use_effect_with((), move |()| {
-            spawn_local(async move {
-                match api::fetch_admin_configuration().await {
-                    Ok(cfg) => {
-                        app_name.set(cfg.app_name.clone().unwrap_or_default());
-                        thumbnails_format.set(cfg.thumbnails_format.clone().unwrap_or_default());
-                        custom_light_css
-                            .set(cfg.custom_light_theme_css.clone().unwrap_or_default());
-                        custom_dark_css.set(cfg.custom_dark_theme_css.clone().unwrap_or_default());
-                        enable_metrics.set(cfg.enable_metrics);
-                        enable_scraping.set(cfg.enable_scraping);
-                        enable_import.set(cfg.enable_import);
-                        config.set(Some(cfg));
-                    }
-                    Err(err) => error.set(Some(err)),
-                }
-                loading.set(false);
-            });
-            || ()
-        });
-    }
-
     let on_submit = {
         let branding = branding.clone();
-        let config = config.clone();
+        let saved = saved.clone();
+        let draft = draft.clone();
         let saving = saving.clone();
         let error = error.clone();
         let success = success.clone();
-        let app_name = app_name.clone();
-        let thumbnails_format = thumbnails_format.clone();
-        let custom_light_css = custom_light_css.clone();
-        let custom_dark_css = custom_dark_css.clone();
-        let enable_metrics = enable_metrics.clone();
-        let enable_scraping = enable_scraping.clone();
-        let enable_import = enable_import.clone();
 
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
@@ -661,18 +638,10 @@ pub fn admin_configuration_page() -> Html {
             error.set(None);
             success.set(None);
 
-            let payload = AdminConfigurationUpdateRequest {
-                app_name: Some((*app_name).clone()),
-                thumbnails_format: Some((*thumbnails_format).clone()),
-                custom_light_theme_css: Some((*custom_light_css).clone()),
-                custom_dark_theme_css: Some((*custom_dark_css).clone()),
-                enable_metrics: Some(*enable_metrics),
-                enable_scraping: Some(*enable_scraping),
-                enable_import: Some(*enable_import),
-            };
-
+            let now = (*draft).clone();
+            let payload = configuration_changes(&saved, &now);
             let branding = branding.clone();
-            let config = config.clone();
+            let saved = saved.clone();
             let saving = saving.clone();
             let error = error.clone();
             let success = success.clone();
@@ -680,7 +649,10 @@ pub fn admin_configuration_page() -> Html {
             spawn_local(async move {
                 match api::update_admin_configuration(&payload).await {
                     Ok(updated) => {
-                        config.set(Some(updated));
+                        saved.edit(|saved| {
+                            *saved = now;
+                            saved.app_logo = updated.app_logo;
+                        });
                         branding.refresh.emit(());
                         success.set(Some("Configuration saved successfully.".to_string()));
                     }
@@ -693,7 +665,7 @@ pub fn admin_configuration_page() -> Html {
 
     let on_logo_upload = {
         let branding = branding.clone();
-        let config = config.clone();
+        let saved = saved.clone();
         let error = error.clone();
         let success = success.clone();
         Callback::from(move |e: Event| {
@@ -705,7 +677,7 @@ pub fn admin_configuration_page() -> Html {
                 return;
             };
             let branding = branding.clone();
-            let config = config.clone();
+            let saved = saved.clone();
             let error = error.clone();
             let success = success.clone();
             error.set(None);
@@ -713,7 +685,7 @@ pub fn admin_configuration_page() -> Html {
             spawn_local(async move {
                 match api::upload_admin_logo(&file).await {
                     Ok(updated) => {
-                        config.set(Some(updated));
+                        saved.edit(|saved| saved.app_logo = updated.app_logo);
                         branding.refresh.emit(());
                         success.set(Some("App logo updated.".to_string()));
                     }
@@ -725,13 +697,13 @@ pub fn admin_configuration_page() -> Html {
 
     let on_logo_delete = {
         let branding = branding.clone();
-        let config = config.clone();
+        let saved = saved.clone();
         let error = error.clone();
         let success = success.clone();
         let confirm = confirm.clone();
         Callback::from(move |_: MouseEvent| {
             let branding = branding.clone();
-            let config = config.clone();
+            let saved = saved.clone();
             let error = error.clone();
             let success = success.clone();
             confirm.set(Some(ConfirmRequest::new(
@@ -740,13 +712,14 @@ pub fn admin_configuration_page() -> Html {
                 "Remove Logo",
                 move || {
                     let branding = branding.clone();
-                    let config = config.clone();
+                    let saved = saved.clone();
                     let error = error.clone();
                     let success = success.clone();
                     async move {
                         error.set(None);
                         success.set(None);
-                        config.set(Some(api::delete_admin_logo().await?));
+                        let updated = api::delete_admin_logo().await?;
+                        saved.edit(|saved| saved.app_logo = updated.app_logo);
                         branding.refresh.emit(());
                         success.set(Some("App logo removed.".to_string()));
                         Ok(())
@@ -756,174 +729,171 @@ pub fn admin_configuration_page() -> Html {
         })
     };
 
+    let on_input = |set: fn(&mut AdminConfigurationDto, String)| {
+        let draft = draft.clone();
+        Callback::from(move |e: InputEvent| {
+            let text = e.target_unchecked_into::<HtmlInputElement>().value();
+            draft.edit(move |draft| set(draft, text));
+        })
+    };
+    let on_textarea = |set: fn(&mut AdminConfigurationDto, String)| {
+        let draft = draft.clone();
+        Callback::from(move |e: InputEvent| {
+            let text = e.target_unchecked_into::<HtmlTextAreaElement>().value();
+            draft.edit(move |draft| set(draft, text));
+        })
+    };
+    let on_select = |set: fn(&mut AdminConfigurationDto, String)| {
+        let draft = draft.clone();
+        Callback::from(move |e: Event| {
+            let text = e.target_unchecked_into::<HtmlSelectElement>().value();
+            draft.edit(move |draft| set(draft, text));
+        })
+    };
+    let on_toggle = |set: fn(&mut AdminConfigurationDto, bool)| {
+        let draft = draft.clone();
+        Callback::from(move |e: Event| {
+            let checked = e.target_unchecked_into::<HtmlInputElement>().checked();
+            draft.edit(move |draft| set(draft, checked));
+        })
+    };
+
     html! {
-        <AppLayout title="Admin Configuration">
-            <div class="page-container" data-testid="admin-configuration-page">
-                if !is_current_user_admin(&auth) {
-                    <div class="error-banner">{"Admin access required."}</div>
-                } else {
-                    <div class="page-header">
-                        <h1>{"Configuration & Branding"}</h1>
-                    </div>
-                    <AdminNav active="configuration" />
+        <>
+            if let Some(ref err) = *error {
+                <div class="error-banner" data-testid="admin-config-error">{ err }</div>
+            }
+            if let Some(ref msg) = *success {
+                <div class="success-banner" data-testid="admin-config-success">{ msg }</div>
+            }
 
-                    if let Some(ref err) = *error {
-                        <div class="error-banner" data-testid="admin-config-error">{ err }</div>
+            <div class="card" style="margin-bottom: 1.25rem;">
+                <h3>{"App Logo"}</h3>
+                <div style="display: flex; align-items: center; gap: 1rem; margin-top: 0.75rem;">
+                    if let Some(ref logo_path) = saved.app_logo {
+                        <img
+                            src={format!("/{logo_path}")}
+                            alt="App logo"
+                            style="width: 48px; height: 48px; object-fit: contain;"
+                            data-testid="admin-config-logo-img"
+                        />
                     }
-                    if let Some(ref msg) = *success {
-                        <div class="success-banner" data-testid="admin-config-success">{ msg }</div>
+                    <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        data-testid="admin-config-logo-input"
+                        onchange={on_logo_upload}
+                    />
+                    if saved.app_logo.is_some() {
+                        <button
+                            type="button"
+                            class="btn btn-danger btn-sm"
+                            data-testid="admin-config-logo-delete"
+                            onclick={on_logo_delete}
+                        >
+                            {"Remove Logo"}
+                        </button>
                     }
-
-                    if *loading {
-                        <p>{"Loading configuration..."}</p>
-                    } else {
-                        <div class="card" style="margin-bottom: 1.25rem;">
-                            <h3>{"App Logo"}</h3>
-                            <div style="display: flex; align-items: center; gap: 1rem; margin-top: 0.75rem;">
-                                if let Some(ref logo_path) = config.as_ref().and_then(|c| c.app_logo.as_ref()) {
-                                    <img
-                                        src={format!("/{logo_path}")}
-                                        alt="App logo"
-                                        style="width: 48px; height: 48px; object-fit: contain;"
-                                        data-testid="admin-config-logo-img"
-                                    />
-                                }
-                                <input
-                                    type="file"
-                                    accept="image/png,image/jpeg,image/webp"
-                                    data-testid="admin-config-logo-input"
-                                    onchange={on_logo_upload}
-                                />
-                                if config.as_ref().and_then(|c| c.app_logo.as_ref()).is_some() {
-                                    <button
-                                        type="button"
-                                        class="btn btn-danger btn-sm"
-                                        data-testid="admin-config-logo-delete"
-                                        onclick={on_logo_delete}
-                                    >
-                                        {"Remove Logo"}
-                                    </button>
-                                }
-                            </div>
-                        </div>
-
-                        <form class="card" data-testid="admin-config-form" onsubmit={on_submit}>
-                            <div class="form-row">
-                                <div class="form-group">
-                                    <label for="admin_config_app_name">{"Application Name"}</label>
-                                    <input
-                                        id="admin_config_app_name"
-                                        type="text"
-                                        placeholder="Koillection"
-                                        data-testid="admin-config-app-name"
-                                        value={(*app_name).clone()}
-                                        oninput={Callback::from(move |e: InputEvent| {
-                                            app_name.set(e.target_unchecked_into::<HtmlInputElement>().value());
-                                        })}
-                                    />
-                                </div>
-                                <div class="form-group">
-                                    <label for="admin_config_thumbnails_format">{"Thumbnails Format"}</label>
-                                    <select
-                                        id="admin_config_thumbnails_format"
-                                        data-testid="admin-config-thumbnails-format"
-                                        onchange={{
-                                            let thumbnails_format = thumbnails_format.clone();
-                                            Callback::from(move |e: Event| {
-                                                thumbnails_format.set(e.target_unchecked_into::<HtmlSelectElement>().value());
-                                            })
-                                        }}
-                                    >
-                                        <option value="" selected={thumbnails_format.is_empty()}>{"Keep original"}</option>
-                                        <option value="jpeg" selected={*thumbnails_format == "jpeg"}>{"JPEG"}</option>
-                                        <option value="png" selected={*thumbnails_format == "png"}>{"PNG"}</option>
-                                        <option value="webp" selected={*thumbnails_format == "webp"}>{"WebP"}</option>
-                                        <option value="avif" selected={*thumbnails_format == "avif"}>{"AVIF"}</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="admin_config_light_css">{"Custom Light Theme CSS"}</label>
-                                <textarea
-                                    id="admin_config_light_css"
-                                    rows="3"
-                                    data-testid="admin-config-light-css"
-                                    value={(*custom_light_css).clone()}
-                                    oninput={Callback::from(move |e: InputEvent| {
-                                        custom_light_css.set(e.target_unchecked_into::<HtmlTextAreaElement>().value());
-                                    })}
-                                />
-                            </div>
-
-                            <div class="form-group">
-                                <label for="admin_config_dark_css">{"Custom Dark Theme CSS"}</label>
-                                <textarea
-                                    id="admin_config_dark_css"
-                                    rows="3"
-                                    data-testid="admin-config-dark-css"
-                                    value={(*custom_dark_css).clone()}
-                                    oninput={Callback::from(move |e: InputEvent| {
-                                        custom_dark_css.set(e.target_unchecked_into::<HtmlTextAreaElement>().value());
-                                    })}
-                                />
-                            </div>
-
-                            <h3 style="margin-top: 1rem; margin-bottom: 0.5rem;">{"Instance Feature Toggles"}</h3>
-                            <div class="form-group">
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        data-testid="admin-config-enable-metrics"
-                                        checked={*enable_metrics}
-                                        onchange={Callback::from(move |e: Event| {
-                                            enable_metrics.set(e.target_unchecked_into::<HtmlInputElement>().checked());
-                                        })}
-                                    />
-                                    {"Enable Prometheus Metrics (/api/metrics)"}
-                                </label>
-                            </div>
-                            <div class="form-group">
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        data-testid="admin-config-enable-scraping"
-                                        checked={*enable_scraping}
-                                        onchange={Callback::from(move |e: Event| {
-                                            enable_scraping.set(e.target_unchecked_into::<HtmlInputElement>().checked());
-                                        })}
-                                    />
-                                    {"Enable Scraping"}
-                                </label>
-                            </div>
-                            <div class="form-group">
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        data-testid="admin-config-enable-import"
-                                        checked={*enable_import}
-                                        onchange={Callback::from(move |e: Event| {
-                                            enable_import.set(e.target_unchecked_into::<HtmlInputElement>().checked());
-                                        })}
-                                    />
-                                    {"Enable Imports"}
-                                </label>
-                            </div>
-
-                            <button
-                                type="submit"
-                                class="btn btn-primary"
-                                disabled={*saving}
-                                data-testid="admin-config-submit"
-                            >
-                                { if *saving { "Saving..." } else { "Save Configuration" } }
-                            </button>
-                        </form>
-                    }
-                }
-                <ConfirmDialog request={confirm} />
+                </div>
             </div>
-        </AppLayout>
+
+            <form class="card" data-testid="admin-config-form" onsubmit={on_submit}>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="admin_config_app_name">{"Application Name"}</label>
+                        <input
+                            id="admin_config_app_name"
+                            type="text"
+                            placeholder="Koillection"
+                            data-testid="admin-config-app-name"
+                            value={draft.app_name.clone().unwrap_or_default()}
+                            oninput={on_input(|config, text| config.app_name = Some(text))}
+                        />
+                    </div>
+                    <div class="form-group">
+                        <label for="admin_config_thumbnails_format">{"Thumbnails Format"}</label>
+                        <select
+                            id="admin_config_thumbnails_format"
+                            data-testid="admin-config-thumbnails-format"
+                            onchange={on_select(|config, text| config.thumbnails_format = Some(text))}
+                        >
+                            <option value="" selected={draft.thumbnails_format.as_deref().unwrap_or_default().is_empty()}>{"Keep original"}</option>
+                            <option value="jpeg" selected={draft.thumbnails_format.as_deref().unwrap_or_default() == "jpeg"}>{"JPEG"}</option>
+                            <option value="png" selected={draft.thumbnails_format.as_deref().unwrap_or_default() == "png"}>{"PNG"}</option>
+                            <option value="webp" selected={draft.thumbnails_format.as_deref().unwrap_or_default() == "webp"}>{"WebP"}</option>
+                            <option value="avif" selected={draft.thumbnails_format.as_deref().unwrap_or_default() == "avif"}>{"AVIF"}</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="admin_config_light_css">{"Custom Light Theme CSS"}</label>
+                    <textarea
+                        id="admin_config_light_css"
+                        rows="3"
+                        data-testid="admin-config-light-css"
+                        value={draft.custom_light_theme_css.clone().unwrap_or_default()}
+                        oninput={on_textarea(|config, text| config.custom_light_theme_css = Some(text))}
+                    />
+                </div>
+
+                <div class="form-group">
+                    <label for="admin_config_dark_css">{"Custom Dark Theme CSS"}</label>
+                    <textarea
+                        id="admin_config_dark_css"
+                        rows="3"
+                        data-testid="admin-config-dark-css"
+                        value={draft.custom_dark_theme_css.clone().unwrap_or_default()}
+                        oninput={on_textarea(|config, text| config.custom_dark_theme_css = Some(text))}
+                    />
+                </div>
+
+                <h3 style="margin-top: 1rem; margin-bottom: 0.5rem;">{"Instance Feature Toggles"}</h3>
+                <div class="form-group">
+                    <label>
+                        <input
+                            type="checkbox"
+                            data-testid="admin-config-enable-metrics"
+                            checked={draft.enable_metrics}
+                            onchange={on_toggle(|config, on| config.enable_metrics = on)}
+                        />
+                        {"Enable Prometheus Metrics (/api/metrics)"}
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label>
+                        <input
+                            type="checkbox"
+                            data-testid="admin-config-enable-scraping"
+                            checked={draft.enable_scraping}
+                            onchange={on_toggle(|config, on| config.enable_scraping = on)}
+                        />
+                        {"Enable Scraping"}
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label>
+                        <input
+                            type="checkbox"
+                            data-testid="admin-config-enable-import"
+                            checked={draft.enable_import}
+                            onchange={on_toggle(|config, on| config.enable_import = on)}
+                        />
+                        {"Enable Imports"}
+                    </label>
+                </div>
+
+                <button
+                    type="submit"
+                    class="btn btn-primary"
+                    disabled={*saving}
+                    data-testid="admin-config-submit"
+                >
+                    { if *saving { "Saving..." } else { "Save Configuration" } }
+                </button>
+            </form>
+            <ConfirmDialog request={confirm} />
+        </>
     }
 }
 

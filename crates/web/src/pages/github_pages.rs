@@ -13,6 +13,9 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::form_state::{
+    list_or_warning, view_load_error, view_loading, view_warnings,
+};
 use crate::components::layout::AppLayout;
 use crate::logic::github_pages_labels::{status_label, warning_label};
 use crate::router::Route;
@@ -20,6 +23,9 @@ use crate::router::Route;
 #[function_component(GitHubPagesExportPage)]
 pub fn github_pages_export_page() -> Html {
     let loading = use_state(|| true);
+    let load_error = use_state(|| Option::<String>::None);
+    let load_attempt = use_state(|| 0u32);
+    let load_warnings = use_state(Vec::<String>::new);
     let saving = use_state(|| false);
     let testing = use_state(|| false);
     let triggering = use_state(|| false);
@@ -74,7 +80,8 @@ pub fn github_pages_export_page() -> Html {
     // Initial load
     {
         let loading = loading.clone();
-        let error = error.clone();
+        let load_error = load_error.clone();
+        let load_warnings = load_warnings.clone();
         let config = config.clone();
         let collections = collections.clone();
         let wishlists = wishlists.clone();
@@ -96,7 +103,9 @@ pub fn github_pages_export_page() -> Html {
         let debounce_seconds = debounce_seconds.clone();
         let vis_check = vis_check.clone();
 
-        use_effect_with((), move |()| {
+        use_effect_with(*load_attempt, move |_| {
+            loading.set(true);
+            load_error.set(None);
             spawn_local(async move {
                 let (cfg_res, cols_res, wls_res, albs_res) = (
                     api::fetch_github_pages_config().await,
@@ -136,18 +145,15 @@ pub fn github_pages_export_page() -> Html {
 
                         config.set(Some(cfg));
                     }
-                    Err(e) => error.set(Some(e)),
+                    Err(e) => load_error.set(Some(e)),
                 }
 
-                if let Ok(cols) = cols_res {
-                    collections.set(cols);
-                }
-                if let Ok(wls) = wls_res {
-                    wishlists.set(wls);
-                }
-                if let Ok(albs) = albs_res {
-                    albums.set(albs);
-                }
+                // The selected ids stay as they are, also if their names are unknown
+                let mut warnings = Vec::new();
+                collections.set(list_or_warning(cols_res, "collections", &mut warnings));
+                wishlists.set(list_or_warning(wls_res, "wishlists", &mut warnings));
+                albums.set(list_or_warning(albs_res, "albums", &mut warnings));
+                load_warnings.set(warnings);
                 loading.set(false);
             });
             || ()
@@ -528,9 +534,15 @@ pub fn github_pages_export_page() -> Html {
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading GitHub Pages configuration..."}</div>
+                    { view_loading() }
+                } else if let Some(ref err) = *load_error {
+                    { view_load_error(err, {
+                        let load_attempt = load_attempt.clone();
+                        Callback::from(move |_: MouseEvent| load_attempt.set(*load_attempt + 1))
+                    }) }
                 } else {
-                    <form onsubmit={on_save}>
+                    { view_warnings(&load_warnings) }
+                    <form onsubmit={on_save} data-testid="gh-pages-form">
                         // 1. Repository & Authentication
                         <section class="card" style="margin-bottom: 1.5rem;">
                             <h3>{"Repository & Authentication"}</h3>

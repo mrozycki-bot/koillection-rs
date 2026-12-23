@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::str::FromStr;
 
 use koillection_shared::{
@@ -12,6 +14,9 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::form_state::{
+    list_or_warning, use_page_open, view_load_error, view_loading, view_warnings,
+};
 use crate::components::layout::AppLayout;
 use crate::logic::search_builder::{
     default_block, default_filter, effective_operator, remove_block, remove_filter,
@@ -28,8 +33,14 @@ pub struct AdvancedSearchProps {
 #[function_component(AdvancedSearchPage)]
 pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
     let current_id = props.search_id.clone();
 
+    // The builder is hidden until the saved search is loaded, so that it cannot be overwritten
+    let loading = use_state(|| true);
+    let load_error = use_state(|| Option::<String>::None);
+    let load_attempt = use_state(|| 0u32);
+    let load_warnings = use_state(Vec::<String>::new);
     let saved_searches = use_state(Vec::<SearchDto>::new);
     let collections = use_state(Vec::<CollectionDto>::new);
     let tags = use_state(Vec::<TagDto>::new);
@@ -52,52 +63,69 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
         let search_name = search_name.clone();
         let blocks = blocks.clone();
         let results = results.clone();
-        let error = error.clone();
-        let current_id = current_id.clone();
+        let loading = loading.clone();
+        let load_error = load_error.clone();
+        let load_warnings = load_warnings.clone();
 
-        use_effect_with(current_id, move |sid| {
+        use_effect_with((current_id.clone(), *load_attempt), move |(sid, _)| {
             let sid = sid.clone();
-            spawn_local(async move {
-                if let Ok(list) = api::fetch_advanced_searches().await {
-                    saved_searches.set(list);
-                }
-                if let Ok(cols) = api::fetch_all_collections().await {
-                    collections.set(cols);
-                }
-                if let Ok(t) = api::fetch_tags(None).await {
-                    tags.set(t);
-                }
-                if let Ok(dl) = api::fetch_datum_label_options().await {
-                    datum_labels.set(dl);
-                }
+            loading.set(true);
+            load_error.set(None);
+            // Set when another search is opened, whose answers must not be replaced
+            let outdated = Rc::new(Cell::new(false));
+            {
+                let outdated = outdated.clone();
+                spawn_local(async move {
+                    let mut warnings = Vec::new();
+                    let searches = api::fetch_advanced_searches().await;
+                    let searches = list_or_warning(searches, "saved searches", &mut warnings);
+                    let cols = api::fetch_all_collections().await;
+                    let cols = list_or_warning(cols, "collections", &mut warnings);
+                    let all_tags = api::fetch_tags(None).await;
+                    let all_tags = list_or_warning(all_tags, "tags", &mut warnings);
+                    let labels = api::fetch_datum_label_options().await;
+                    let labels = list_or_warning(labels, "fields", &mut warnings);
+                    let saved = match sid {
+                        Some(id) => api::fetch_advanced_search(&id).await.map(Some),
+                        None => Ok(None),
+                    };
+                    if outdated.get() {
+                        return;
+                    }
 
-                if let Some(id) = sid {
-                    match api::fetch_advanced_search(&id).await {
-                        Ok(saved) => {
+                    saved_searches.set(searches);
+                    collections.set(cols);
+                    tags.set(all_tags);
+                    datum_labels.set(labels);
+                    load_warnings.set(warnings);
+                    loading.set(false);
+                    match saved {
+                        Ok(Some(saved)) => {
                             search_name.set(saved.name);
                             let loaded_blocks = if saved.blocks.is_empty() {
                                 vec![default_block(true)]
                             } else {
-                                saved.blocks.clone()
+                                saved.blocks
                             };
                             blocks.set(loaded_blocks.clone());
-                            if let Ok(exec) = api::execute_advanced_search(&SearchExecuteRequest {
+                            let payload = SearchExecuteRequest {
                                 blocks: loaded_blocks,
-                            })
-                            .await
-                            {
-                                results.set(Some(exec.items));
+                            };
+                            let found = api::execute_advanced_search(&payload).await;
+                            if let Some(found) = found.ok().filter(|_| !outdated.get()) {
+                                results.set(Some(found.items));
                             }
                         }
-                        Err(err) => error.set(Some(err)),
+                        Ok(None) => {
+                            search_name.set(String::new());
+                            blocks.set(vec![default_block(true)]);
+                            results.set(None);
+                        }
+                        Err(err) => load_error.set(Some(err)),
                     }
-                } else {
-                    search_name.set(String::new());
-                    blocks.set(vec![default_block(true)]);
-                    results.set(None);
-                }
-            });
-            || ()
+                });
+            }
+            move || outdated.set(true)
         });
     }
 
@@ -177,6 +205,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
             let notice = notice.clone();
             let running = running.clone();
             let navigator = navigator.clone();
+            let page_open = page_open.clone();
             spawn_local(async move {
                 let save_res = if let Some(id) = cur_id {
                     api::update_advanced_search(
@@ -209,7 +238,9 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                         }
                         notice.set(Some(format!("Saved search \"{}\".", saved.name)));
                         running.set(false);
-                        navigator.push(&Route::AdvancedSearchDetail { id: saved.id });
+                        if page_open.get() {
+                            navigator.push(&Route::AdvancedSearchDetail { id: saved.id });
+                        }
                     }
                     Err(err) => {
                         error.set(Some(err));
@@ -306,6 +337,15 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                     </aside>
 
                     <div class="advanced-search-builder">
+                        { view_warnings(&load_warnings) }
+                        if *loading {
+                            { view_loading() }
+                        } else if let Some(ref err) = *load_error {
+                            { view_load_error(err, {
+                                let load_attempt = load_attempt.clone();
+                                Callback::from(move |_: MouseEvent| load_attempt.set(*load_attempt + 1))
+                            }) }
+                        } else {
                         <form class="card" onsubmit={on_execute} data-testid="advanced-search-form">
                             <div class="form-group">
                                 <label>{"Search Name (optional for ad-hoc, required to save)"}</label>
@@ -358,6 +398,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                                 </button>
                             </div>
                         </form>
+                        }
 
                         if let Some(ref items) = *results {
                             <section class="search-results" data-testid="advanced-search-results">

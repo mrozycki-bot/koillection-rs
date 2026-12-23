@@ -1,6 +1,7 @@
 //! Pure logic of the web app. Modules here must not use browser APIs (`web_sys`, `gloo`, Yew),
 //! so that their unit tests run natively with `cargo test -p koillection-web`.
 
+pub mod account_changes;
 pub mod changes;
 pub mod datum_value;
 pub mod delete_texts;
