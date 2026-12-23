@@ -127,7 +127,23 @@ in
       type = lib.types.nullOr lib.types.str;
       default = null;
       example = "^https://collections\\.example\\.com$";
-      description = "Optional regex or origin string for `CORS_ALLOW_ORIGIN`.";
+      description = ''
+        Regular expression for the other origins whose web pages may use the API with a token
+        (`CORS_ALLOW_ORIGIN`). By default only localhost is allowed.
+      '';
+    };
+
+    cookieSecure = lib.mkOption {
+      type = lib.types.enum [
+        "auto"
+        "always"
+        "never"
+      ];
+      default = "auto";
+      description = ''
+        Whether the login cookie is sent only over HTTPS (`COOKIE_SECURE`). With `auto`, the server
+        uses the `Origin` header of the browser, or else `X-Forwarded-Proto` of the reverse proxy.
+      '';
     };
 
     logLevel = lib.mkOption {
@@ -326,6 +342,7 @@ in
           JWT_PUBLIC_KEY =
             if cfg.jwtPublicKeyFile != null then toString cfg.jwtPublicKeyFile else "${cfg.jwtDir}/public.pem";
           UPLOAD_MAX_FILESIZE = cfg.uploadMaxFilesize;
+          COOKIE_SECURE = cfg.cookieSecure;
           RUST_LOG = cfg.logLevel;
           DB_HOST = cfg.database.host;
           DB_PORT = toString cfg.database.port;
