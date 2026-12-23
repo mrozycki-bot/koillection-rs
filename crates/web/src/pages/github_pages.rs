@@ -618,10 +618,29 @@ pub fn github_pages_export_page() -> Html {
                                             {"Clear stored token on save"}
                                         </label>
                                     }
-                                    <div>
+                                    <div style="margin-top:0.4rem;">
                                         <small class="text-muted">
-                                            {"Use a fine-grained PAT with Contents: Read & Write permission on the target repository. Stored encrypted at rest."}
+                                            <strong>{"Required permissions: "}</strong>
+                                            {"Fine-grained PAT (recommended): "}
+                                            <code>{"Contents: Read and write"}</code>
+                                            {" on the target repository (Metadata: Read-only is added automatically). Classic PAT: "}
+                                            <code>{"public_repo"}</code>
+                                            {" (public repo) or "}
+                                            <code>{"repo"}</code>
+                                            {" (private repo). Stored encrypted at rest."}
                                         </small>
+                                        <details style="margin-top:0.5rem;font-size:0.85rem;">
+                                            <summary style="cursor:pointer;font-weight:500;">
+                                                {"How to generate a GitHub Personal Access Token"}
+                                            </summary>
+                                            <ol style="margin:0.5rem 0 0 1.25rem;padding:0;line-height:1.5;">
+                                                <li>{"On GitHub, open "}<strong>{"Settings → Developer settings → Personal access tokens → Fine-grained tokens"}</strong>{" and click "}<strong>{"Generate new token"}</strong>{"."}</li>
+                                                <li>{"Enter a token name (e.g. "}<code>{"Koillection Pages Export"}</code>{") and select an expiration."}</li>
+                                                <li>{"Under "}<strong>{"Repository access"}</strong>{", choose "}<strong>{"Only select repositories"}</strong>{" and select your target GitHub Pages repository."}</li>
+                                                <li>{"Expand "}<strong>{"Repository permissions"}</strong>{", locate "}<strong>{"Contents"}</strong>{", and set it to "}<strong>{"Read and write"}</strong>{" (no other permissions such as Administration or Pages are needed)."}</li>
+                                                <li>{"Click "}<strong>{"Generate token"}</strong>{", paste the resulting "}<code>{"github_pat_..."}</code>{" token above, click "}<strong>{"Save Configuration"}</strong>{", and verify with "}<strong>{"Test Connection"}</strong>{"."}</li>
+                                            </ol>
+                                        </details>
                                     </div>
                                 </div>
                             } else {

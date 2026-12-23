@@ -138,31 +138,97 @@ pub async fn generate_ssh_deploy_keypair() -> Result<(String, String), String> {
     Ok((private_key, public_key))
 }
 
-/// Tests connectivity and authentication against the remote repository using `git ls-remote`.
+/// Tests connectivity AND write/push authorization against the remote repository without mutating it.
+///
+/// Uses `git ls-remote` to verify repository reachability, followed by a `git push --dry-run`
+/// against `git-receive-pack` so read-only / mis-scoped credentials on public repositories
+/// are rejected instead of falsely passing.
 pub async fn test_git_connection(repo_url: &str, auth: &GitAuth) -> Result<String, String> {
-    let repo_url = validate_repo_url(repo_url)?;
-    let work_dir = create_temp_dir("koillection-git-test")?;
-    let auth_ctx = prepare_auth_env(&work_dir, auth)?;
+    test_git_connection_internal(repo_url, auth, true).await
+}
 
-    let res = run_git(
-        &work_dir,
-        &auth_ctx,
-        &["ls-remote", "--heads", "--", &repo_url],
-    )
+async fn test_git_connection_internal(
+    repo_url: &str,
+    auth: &GitAuth,
+    strict_url: bool,
+) -> Result<String, String> {
+    let repo_url = if strict_url {
+        validate_repo_url(repo_url)?
+    } else {
+        repo_url.trim().to_string()
+    };
+    let work_dir = create_temp_dir("koillection-git-test")?;
+    let probe_dir = work_dir.join("probe");
+
+    let result = async {
+        let auth_ctx = prepare_auth_env(&work_dir, auth)?;
+
+        let ls_out = run_git(
+            &work_dir,
+            &auth_ctx,
+            &["ls-remote", "--heads", "--", &repo_url],
+        )
+        .await?;
+        let branch_count = ls_out.lines().filter(|l| !l.trim().is_empty()).count();
+
+        // Probe git-receive-pack write authorization with a zero-mutation --dry-run push
+        fs::create_dir_all(&probe_dir)
+            .map_err(|e| format!("Failed to create probe directory: {e}"))?;
+        run_git(&probe_dir, &auth_ctx, &["init"]).await?;
+        run_git(
+            &probe_dir,
+            &auth_ctx,
+            &["config", "user.name", "Koillection Connection Test"],
+        )
+        .await?;
+        run_git(
+            &probe_dir,
+            &auth_ctx,
+            &["config", "user.email", "koillection-test@localhost"],
+        )
+        .await?;
+        run_git(
+            &probe_dir,
+            &auth_ctx,
+            &["commit", "--allow-empty", "-m", "koillection write test"],
+        )
+        .await?;
+
+        let probe_ref = format!(
+            "HEAD:refs/heads/__koillection_write_test_{}",
+            uuid::Uuid::now_v7()
+        );
+        if let Err(err) = run_git(
+            &probe_dir,
+            &auth_ctx,
+            &["push", "--dry-run", "--", &repo_url, &probe_ref],
+        )
+        .await
+        {
+            let hint = match auth {
+                GitAuth::Pat(_) => {
+                    "Verify your PAT has 'Contents: Read and write' on this repository \
+                     (fine-grained token) or 'public_repo'/'repo' (classic token)."
+                }
+                GitAuth::SshPrivateKey(_) => {
+                    "Verify your SSH deploy key is added to this repository with \
+                     'Allow write access' enabled."
+                }
+            };
+            return Err(format!(
+                "Repository is reachable, but write/push permission check failed. {hint} ({err})"
+            ));
+        }
+
+        Ok(format!(
+            "Successfully connected with write/push access ({branch_count} remote branch{} found).",
+            if branch_count == 1 { "" } else { "es" }
+        ))
+    }
     .await;
 
     let _ = fs::remove_dir_all(&work_dir);
-
-    match res {
-        Ok(stdout) => {
-            let branch_count = stdout.lines().filter(|l| !l.trim().is_empty()).count();
-            Ok(format!(
-                "Successfully connected to repository ({branch_count} remote branch{} found).",
-                if branch_count == 1 { "" } else { "es" }
-            ))
-        }
-        Err(err) => Err(err),
-    }
+    result
 }
 
 /// Publishes the contents of `site_dir` to `options.repo_url` on `options.branch`.
@@ -520,5 +586,34 @@ mod tests {
             .expect("third publish");
         assert!(third.pushed_changes);
         assert_ne!(third.commit_sha, first.commit_sha);
+    }
+
+    #[tokio::test]
+    async fn test_connection_verifies_write_access_without_mutating_remote() {
+        if !is_git_available() {
+            return;
+        }
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let bare_repo = tmp.path().join("remote.git");
+        let status = std::process::Command::new("git")
+            .args(["init", "--bare", &bare_repo.to_string_lossy()])
+            .status()
+            .expect("git init --bare");
+        assert!(status.success());
+
+        let repo_url = bare_repo.to_string_lossy().to_string();
+        let auth = GitAuth::Pat("dummy-token".to_string());
+
+        let msg = test_git_connection_internal(&repo_url, &auth, false)
+            .await
+            .expect("dry-run write test should succeed on writable bare repo");
+        assert!(msg.contains("write/push access"));
+
+        // Confirm dry-run did not create any branches on the remote
+        let refs = std::process::Command::new("git")
+            .args(["--git-dir", &repo_url, "for-each-ref"])
+            .output()
+            .expect("git for-each-ref");
+        assert!(String::from_utf8_lossy(&refs.stdout).trim().is_empty());
     }
 }
