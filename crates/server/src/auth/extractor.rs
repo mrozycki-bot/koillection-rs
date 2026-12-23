@@ -2,10 +2,12 @@ use std::sync::{Arc, OnceLock};
 
 use axum::extract::FromRequestParts;
 use chrono::Utc;
-use http::header::{AUTHORIZATION, COOKIE};
+use http::header::AUTHORIZATION;
 use http::request::Parts;
+use http::HeaderMap;
 
 use crate::api::error::ApiError;
+use crate::auth::cookie::login_cookie_token;
 use crate::auth::jwt::{password_fingerprint, JwtClaims};
 use crate::models::user::UserRow;
 use crate::state::AppState;
@@ -85,7 +87,7 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = extract_bearer_token(parts)
+        let token = request_token(&parts.headers)
             .ok_or_else(|| ApiError::unauthorized("JWT Token not found"))?;
 
         let auth = authenticate(state, token)
@@ -148,7 +150,7 @@ impl FromRequestParts<AppState> for OptionalAuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let Some(token) = extract_bearer_token(parts) else {
+        let Some(token) = request_token(&parts.headers) else {
             return Ok(Self(None));
         };
 
@@ -158,11 +160,14 @@ impl FromRequestParts<AppState> for OptionalAuthUser {
     }
 }
 
-pub const AUTH_COOKIE_NAME: &str = "koi_token";
+/// The token of a request, either from the `Authorization` header or from the login cookie.
+fn request_token(headers: &HeaderMap) -> Option<&str> {
+    authorization_token(headers).or_else(|| login_cookie_token(headers))
+}
 
-pub fn extract_bearer_token(parts: &Parts) -> Option<&str> {
-    if let Some(token) = parts
-        .headers
+/// The token in the `Authorization` header, which API clients set themselves.
+pub fn authorization_token(headers: &HeaderMap) -> Option<&str> {
+    headers
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| {
@@ -171,29 +176,6 @@ pub fn extract_bearer_token(parts: &Parts) -> Option<&str> {
         })
         .map(str::trim)
         .filter(|t| !t.is_empty())
-    {
-        return Some(token);
-    }
-
-    extract_cookie_token(parts)
-}
-
-fn extract_cookie_token(parts: &Parts) -> Option<&str> {
-    for header_val in parts.headers.get_all(COOKIE) {
-        let Ok(cookie_str) = header_val.to_str() else {
-            continue;
-        };
-        for pair in cookie_str.split(';') {
-            let trimmed = pair.trim();
-            if let Some(val) = trimmed.strip_prefix(&format!("{AUTH_COOKIE_NAME}=")) {
-                let token = val.trim();
-                if !token.is_empty() {
-                    return Some(token);
-                }
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]

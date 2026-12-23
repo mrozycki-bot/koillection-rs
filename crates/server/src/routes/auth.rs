@@ -2,7 +2,6 @@ use axum::extract::State;
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::Utc;
-use http::header::{HeaderValue, SET_COOKIE};
 use http::StatusCode;
 use koillection_shared::{
     AuthSessionResponse, AuthStatusResponse, AuthTokenRequest, AuthTokenResponse,
@@ -13,7 +12,8 @@ use uuid::Uuid;
 
 use crate::api::content_negotiation::MergePatchJson;
 use crate::api::error::ApiError;
-use crate::auth::extractor::{AuthUser, OptionalAuthUser, AUTH_COOKIE_NAME};
+use crate::auth::cookie::LoginCookies;
+use crate::auth::extractor::{AuthUser, OptionalAuthUser};
 use crate::auth::jwt::JwtManager;
 use crate::auth::password::{hash_password, verify_password};
 use crate::models::user::UserRow;
@@ -33,20 +33,6 @@ pub(crate) fn issue_token(jwt: &JwtManager, user: &UserRow) -> Result<String, Ap
         &user.password,
     )
     .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))
-}
-
-pub(crate) fn auth_cookie_header(token: &str) -> HeaderValue {
-    HeaderValue::from_str(&format!(
-        "{AUTH_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400"
-    ))
-    .unwrap_or_else(|_| HeaderValue::from_static(""))
-}
-
-fn clear_auth_cookie_header() -> HeaderValue {
-    HeaderValue::from_str(&format!(
-        "{AUTH_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
-    ))
-    .unwrap_or_else(|_| HeaderValue::from_static(""))
 }
 
 const USER_SELECT_COLUMNS: &str = "id, username, email, password, avatar, enabled, roles, \
@@ -88,6 +74,7 @@ pub async fn authentication_token(
 /// SPA login accepting username or email and rejecting disabled accounts (`enabled = false`).
 pub async fn spa_login(
     State(state): State<AppState>,
+    cookies: LoginCookies,
     MergePatchJson(payload): MergePatchJson<LoginRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let identifier = payload.login.trim();
@@ -127,11 +114,9 @@ pub async fn spa_login(
 
     let token = issue_token(&state.jwt, &user)?;
 
-    let cookie = auth_cookie_header(&token);
-
     Ok((
         StatusCode::OK,
-        [(SET_COOKIE, cookie)],
+        cookies.issue(&token),
         Json(AuthSessionResponse {
             token,
             user: user.to_summary(effective_features(&state.pool, &user).await?),
@@ -143,6 +128,7 @@ pub async fn spa_login(
 /// Allowed ONLY when 0 users exist. Creates initial `ROLE_ADMIN` user + 3 root `DisplayConfiguration`s.
 pub async fn first_connection(
     State(state): State<AppState>,
+    cookies: LoginCookies,
     MergePatchJson(payload): MergePatchJson<FirstConnectionRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let violations = validate_first_connection(&payload);
@@ -254,11 +240,9 @@ pub async fn first_connection(
 
     let token = issue_token(&state.jwt, &user)?;
 
-    let cookie = auth_cookie_header(&token);
-
     Ok((
         StatusCode::CREATED,
-        [(SET_COOKIE, cookie)],
+        cookies.issue(&token),
         Json(AuthSessionResponse {
             token,
             user: user.to_summary(effective_features(&state.pool, &user).await?),
@@ -271,6 +255,7 @@ pub async fn first_connection(
 pub async fn refresh(
     State(state): State<AppState>,
     auth: AuthUser,
+    cookies: LoginCookies,
 ) -> Result<impl IntoResponse, ApiError> {
     // Legacy PHP tokens may be used until they expire, but not exchanged for a longer login
     if auth.claims.pwf.is_none() {
@@ -279,11 +264,9 @@ pub async fn refresh(
 
     let token = issue_token(&state.jwt, &auth.user)?;
 
-    let cookie = auth_cookie_header(&token);
-
     Ok((
         StatusCode::OK,
-        [(SET_COOKIE, cookie)],
+        cookies.issue(&token),
         Json(AuthSessionResponse {
             token,
             user: auth
@@ -294,12 +277,9 @@ pub async fn refresh(
 }
 
 /// `POST /api/auth/logout`
-/// Clears the `koi_token` session cookie for SPA logout.
-pub async fn logout() -> impl IntoResponse {
-    (
-        StatusCode::NO_CONTENT,
-        [(SET_COOKIE, clear_auth_cookie_header())],
-    )
+/// Clears the login cookie for SPA logout.
+pub async fn logout(cookies: LoginCookies) -> impl IntoResponse {
+    (StatusCode::NO_CONTENT, cookies.clear())
 }
 
 /// `GET /api/auth/status`

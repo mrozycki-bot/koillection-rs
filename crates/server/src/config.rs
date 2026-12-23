@@ -1,6 +1,7 @@
 use std::env;
 use std::path::PathBuf;
 
+use crate::api::request_security::{RequestSecurity, RequestSecurityError};
 use crate::services::ssrf::AllowedLocalServers;
 
 /// Default maximum upload body size (100 MiB) when `UPLOAD_MAX_FILESIZE` is not set.
@@ -41,7 +42,9 @@ pub struct AppConfig {
     pub app_secret: String,
     /// The secret used before `app_secret`, to re-encrypt stored credentials after a change.
     pub app_secret_previous: Option<String>,
+    /// Checked by [`AppConfig::request_security`], like `cookie_secure`.
     pub cors_allow_origin: Option<String>,
+    pub cookie_secure: Option<String>,
     pub upload_max_filesize: usize,
     pub allowed_local_servers: AllowedLocalServers,
     pub listen_addr: std::net::IpAddr,
@@ -75,7 +78,8 @@ impl AppConfig {
         let app_secret_previous = env::var("APP_SECRET_PREVIOUS")
             .ok()
             .filter(|v| !v.is_empty());
-        let cors_allow_origin = env::var("CORS_ALLOW_ORIGIN").ok().filter(|v| !v.is_empty());
+        let cors_allow_origin = env::var("CORS_ALLOW_ORIGIN").ok();
+        let cookie_secure = env::var("COOKIE_SECURE").ok();
         let upload_max_filesize =
             parse_upload_max_filesize(env::var("UPLOAD_MAX_FILESIZE").ok().as_deref());
 
@@ -114,6 +118,7 @@ impl AppConfig {
             app_secret,
             app_secret_previous,
             cors_allow_origin,
+            cookie_secure,
             upload_max_filesize,
             allowed_local_servers,
             listen_addr,
@@ -126,6 +131,14 @@ impl AppConfig {
     /// Checks that `APP_SECRET` can protect stored credentials. Only `serve` needs it.
     pub fn check_app_secret(&self) -> Result<(), AppSecretError> {
         validate_app_secret(&self.app_secret)
+    }
+
+    /// Checks the settings that protect against other websites. Only `serve` needs them.
+    pub fn request_security(&self) -> Result<RequestSecurity, RequestSecurityError> {
+        RequestSecurity::new(
+            self.cors_allow_origin.as_deref(),
+            self.cookie_secure.as_deref(),
+        )
     }
 
     pub fn database_url(&self) -> String {

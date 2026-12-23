@@ -131,6 +131,7 @@ async fn run_serve() -> anyhow::Result<()> {
 
     let config = AppConfig::from_env();
     config.check_app_secret()?;
+    let security = Arc::new(config.request_security()?);
     if let Some(ref driver) = config.db_driver {
         if driver.contains("mysql") {
             tracing::warn!(
@@ -168,11 +169,7 @@ async fn run_serve() -> anyhow::Result<()> {
                 "{}",
                 info.message
             );
-            let app = routes::build_legacy_incompatible_router(
-                &config.static_dir,
-                config.cors_allow_origin.as_deref(),
-                info,
-            );
+            let app = routes::build_legacy_incompatible_router(&config.static_dir, &security, info);
             let addr = SocketAddr::new(config.listen_addr, config.port);
             let listener = tokio::net::TcpListener::bind(addr)
                 .await
@@ -255,6 +252,7 @@ async fn run_serve() -> anyhow::Result<()> {
         pool,
         jwt: Arc::new(jwt),
         config: shared_config,
+        security,
         import_drafts,
         import_tx,
         github_pages_tx,

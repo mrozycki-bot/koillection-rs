@@ -2,17 +2,17 @@ use axum::extract::{Multipart, State};
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::Utc;
-use http::header::SET_COOKIE;
 use http::{HeaderMap, StatusCode};
 use koillection_shared::{ConstraintViolation, MeDto, MeUpdateRequest, Visibility};
 use regex::Regex;
 
 use crate::api::content_negotiation::MergePatchJson;
 use crate::api::error::ApiError;
+use crate::auth::cookie::LoginCookies;
 use crate::auth::extractor::AuthUser;
 use crate::auth::password::{hash_password, verify_password};
 use crate::models::user::{format_utc_datetime, UserRow};
-use crate::routes::auth::{auth_cookie_header, issue_token};
+use crate::routes::auth::issue_token;
 use crate::services::configuration::{
     config_bool, load_all_configuration, CONFIG_ENABLE_IMPORT, CONFIG_ENABLE_SCRAPING,
 };
@@ -87,6 +87,7 @@ pub async fn get_me(
 pub async fn update_me(
     State(state): State<AppState>,
     auth: AuthUser,
+    cookies: LoginCookies,
     MergePatchJson(payload): MergePatchJson<MeUpdateRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut violations = Vec::new();
@@ -383,7 +384,7 @@ pub async fn update_me(
     let mut headers = HeaderMap::new();
     if new_password_hash.is_some() {
         let token = issue_token(&state.jwt, &updated)?;
-        headers.insert(SET_COOKIE, auth_cookie_header(&token));
+        headers = cookies.issue(&token);
     }
 
     let dto = build_me_dto(&state, &updated).await?;

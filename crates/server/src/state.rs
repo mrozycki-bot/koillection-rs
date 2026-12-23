@@ -3,6 +3,7 @@ use std::sync::Arc;
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 
+use crate::api::request_security::RequestSecurity;
 use crate::auth::jwt::JwtManager;
 use crate::config::AppConfig;
 use crate::services::github_pages::GitHubPagesJobMessage;
@@ -14,6 +15,7 @@ pub struct AppState {
     pub pool: PgPool,
     pub jwt: Arc<JwtManager>,
     pub config: Arc<AppConfig>,
+    pub security: Arc<RequestSecurity>,
     pub import_drafts: Arc<ImportDraftStore>,
     pub import_tx: mpsc::Sender<ImportJobMessage>,
     pub github_pages_tx: mpsc::Sender<GitHubPagesJobMessage>,

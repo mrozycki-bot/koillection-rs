@@ -29,6 +29,8 @@ pub mod users;
 pub mod wishes;
 pub mod wishlists;
 
+use std::sync::Arc;
+
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -36,19 +38,16 @@ use axum::routing::{get, post};
 use axum::Router;
 use http::header::{self, HeaderValue};
 use http::{Method, StatusCode};
-use regex::Regex;
-use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
 use crate::api::error::ApiError;
+use crate::api::request_security::{no_store, protect, RequestSecurity};
 use crate::auth::extractor::{AuthUser, AuthUserIdSlot};
 use crate::services::github_pages::notify_content_changed;
 use crate::state::AppState;
 
 pub fn build_router(state: AppState) -> Router {
-    let cors = build_cors_layer(state.config.cors_allow_origin.as_deref());
-
     let uploads_service = Router::new()
         .nest_service("/uploads", ServeDir::new(&state.config.uploads_dir))
         .layer(middleware::from_fn(uploads_csp_middleware));
@@ -607,7 +606,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/admin/refresh-caches", post(admin::refresh_caches))
         .route("/api/admin/export/images", get(admin::export_all_images))
         // Protected catch-all for any /api/* route not yet implemented (enforces 401 when unauthenticated)
-        .route("/api/{*rest}", axum::routing::any(protected_api_fallback));
+        .route("/api/{*rest}", axum::routing::any(protected_api_fallback))
+        .layer(middleware::from_fn(no_store));
 
     let index_html_path = state.config.static_dir.join("index.html");
     let spa_router = if index_html_path.exists() {
@@ -621,7 +621,7 @@ pub fn build_router(state: AppState) -> Router {
 
     let upload_limit = state.config.upload_max_filesize;
 
-    Router::new()
+    let routes = Router::new()
         .merge(api_routes)
         .merge(uploads_service)
         .merge(spa_router)
@@ -629,9 +629,9 @@ pub fn build_router(state: AppState) -> Router {
         .layer(middleware::from_fn_with_state(
             state.clone(),
             github_pages_change_middleware,
-        ))
-        .layer(middleware::from_fn(security_headers_middleware))
-        .layer(cors)
+        ));
+
+    protect(routes, &state.security)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
@@ -701,45 +701,6 @@ async fn github_pages_change_middleware(
     resp
 }
 
-async fn security_headers_middleware(req: Request, next: Next) -> Response {
-    let mut resp = next.run(req).await;
-    let headers = resp.headers_mut();
-    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("same-origin"),
-    );
-    resp
-}
-
-fn build_cors_layer(origin_pattern: Option<&str>) -> CorsLayer {
-    let allow_origin = match origin_pattern {
-        Some(pattern) => match Regex::new(pattern) {
-            Ok(re) => AllowOrigin::predicate(move |origin: &HeaderValue, _| {
-                origin.to_str().map(|s| re.is_match(s)).unwrap_or(false)
-            }),
-            Err(_) => AllowOrigin::any(),
-        },
-        None => AllowOrigin::any(),
-    };
-
-    CorsLayer::new()
-        .allow_origin(allow_origin)
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::PATCH,
-            Method::DELETE,
-            Method::OPTIONS,
-        ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
-}
-
 /// Builds a safe read-only router served when an existing legacy Koillection database is older than 1.7.0.
 ///
 /// - `GET /api/config/public` returns `200 OK` with `legacyDbIncompatible` populated so the frontend
@@ -748,11 +709,9 @@ fn build_cors_layer(origin_pattern: Option<&str>) -> CorsLayer {
 /// - Non-API routes serve the SPA frontend (or a fallback HTML upgrade notice if `index.html` is absent).
 pub fn build_legacy_incompatible_router(
     static_dir: &std::path::Path,
-    cors_allow_origin: Option<&str>,
+    security: &Arc<RequestSecurity>,
     info: koillection_shared::LegacyDbIncompatibleDto,
 ) -> Router {
-    let cors = build_cors_layer(cors_allow_origin);
-
     let public_config_info = info.clone();
     let api_unavailable_info = info.clone();
     let api_root_unavailable_info = info.clone();
@@ -813,11 +772,7 @@ pub fn build_legacy_incompatible_router(
         }))
     };
 
-    Router::new()
-        .merge(api_routes)
-        .merge(spa_router)
-        .layer(middleware::from_fn(security_headers_middleware))
-        .layer(cors)
+    protect(Router::new().merge(api_routes).merge(spa_router), security)
         .layer(TraceLayer::new_for_http())
 }
 
@@ -842,6 +797,10 @@ mod tests {
     use axum::body::{to_bytes, Body};
     use tower::ServiceExt;
 
+    fn default_security() -> Arc<RequestSecurity> {
+        Arc::new(RequestSecurity::new(None, None).expect("default settings"))
+    }
+
     fn sample_incompatible_info() -> koillection_shared::LegacyDbIncompatibleDto {
         koillection_shared::LegacyDbIncompatibleDto {
             detected_version: "1.6.16–1.6.18".to_string(),
@@ -857,7 +816,11 @@ mod tests {
     #[tokio::test]
     async fn legacy_incompatible_router_serves_public_config_with_notice() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let app = build_legacy_incompatible_router(tmp.path(), None, sample_incompatible_info());
+        let app = build_legacy_incompatible_router(
+            tmp.path(),
+            &default_security(),
+            sample_incompatible_info(),
+        );
 
         let resp = app
             .oneshot(
@@ -883,7 +846,11 @@ mod tests {
     #[tokio::test]
     async fn legacy_incompatible_router_returns_503_for_other_api_routes() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let app = build_legacy_incompatible_router(tmp.path(), None, sample_incompatible_info());
+        let app = build_legacy_incompatible_router(
+            tmp.path(),
+            &default_security(),
+            sample_incompatible_info(),
+        );
 
         let resp = app
             .clone()

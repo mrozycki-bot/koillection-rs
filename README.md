@@ -29,7 +29,8 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 | `DB_DRIVER` / `DB_VERSION` | *(ignored)* | Gracefully tolerated for drop-in `docker-compose.yml` compatibility. |
 | `LISTEN_ADDR` | `0.0.0.0` | IP address to bind the HTTP listener on (e.g. `127.0.0.1` behind a reverse proxy). |
 | `FRANKENPHP_SERVER_NAME` | `:80` | Parsed for `:PORT` (defaults to `:80`). **HTTP-only in Rust**: TLS/HTTPS termination is handled by an external reverse proxy (Caddy, Nginx, Traefik, etc.). |
-| `CORS_ALLOW_ORIGIN` | *(allow any)* | Regex pattern for allowed CORS origins (matches Legacy PHP). |
+| `CORS_ALLOW_ORIGIN` | `^https?://(localhost\|127\.0\.0\.1)(:[0-9]+)?$` | Regular expression for the other origins whose web pages may use the API with a token. The default is the one of Legacy PHP. The server refuses to start when the expression is invalid. See [Access from other origins](#access-from-other-origins). |
+| `COOKIE_SECURE` | `auto` | Whether the login cookie is sent only over HTTPS: `auto`, `always` or `never`. The server refuses to start with any other value. See [HTTPS and the login cookie](#https-and-the-login-cookie). |
 | `UPLOAD_MAX_FILESIZE` | `100M` | Max HTTP upload body size (e.g. `20M`, `100M`, `1G`). |
 | `ALLOWED_LOCAL_SERVERS` | *(empty)* | Servers on the local network that scraping and image downloads of CSV imports may connect to, as comma-separated `host:port` entries (e.g. `nas.lan:8080,192.168.1.5:80`). By default only public addresses are allowed. An entry matches only that exact host and port. Cloud metadata and link-local addresses are always blocked. |
 | `PUID` / `PGID` | *(unset)* | Optional UID/GID user-switching in Docker when starting as `root`. |
@@ -49,6 +50,22 @@ Outgoing requests for scraping do not use a proxy: `HTTP_PROXY` and similar vari
 **Changing the secret:** set `APP_SECRET` to the new value and `APP_SECRET_PREVIOUS` to the old one, then restart. If any credentials used the old value, the server logs that it re-encrypted them. You can then remove `APP_SECRET_PREVIOUS`. When you run several servers on one database, stop those with the old secret first: they cannot read the re-encrypted credentials.
 
 A credential that neither secret can decrypt is kept unchanged and logged as a warning. The server still starts, but the GitHub export of that user fails until you set the right `APP_SECRET_PREVIOUS` or the user enters the credential again.
+
+### HTTPS and the login cookie
+
+The server itself speaks only plain HTTP, so it has to find out whether the browser uses HTTPS. With `COOKIE_SECURE=auto` it looks at the `Origin` header, which browsers send with every login, and otherwise at the first value of the `X-Forwarded-Proto` header of your reverse proxy. This is the only forwarded header that the server uses. Anyone can send these headers, but they change only the response to the same request.
+
+Over HTTPS, the login cookie is marked `Secure`, and responses contain `Strict-Transport-Security: max-age=31536000`. Browsers then use only HTTPS for this host name, on every port, for one year. If other services on the same host name need plain HTTP, set `COOKIE_SECURE=never` or remove the header in the proxy.
+
+- `auto` fits plain HTTP on a home network as well as a reverse proxy, also when you use both.
+- `always` treats every request as HTTPS. Logging in over plain HTTP then fails, because browsers drop the cookie.
+- `never` treats every request as plain HTTP.
+
+### Access from other origins
+
+Changes that a web page of another origin sends with the login cookie are refused with status 403. Another port on the same host is another origin, too. This cannot be switched off: `CORS_ALLOW_ORIGIN` only decides which origins may use the API with a token (`Authorization: Bearer …`, from `POST /api/authentication_token`). Scripts and phone apps outside a browser need no setting.
+
+**Updating from an earlier version of koillection-rs:** without `CORS_ALLOW_ORIGIN`, every origin was allowed. Now only `localhost` and `127.0.0.1` are, as in Legacy PHP. Set it if a web app on another origin uses the API, for example to `^https://app\.example\.com$`. The expression is not anchored and ignores case. Lookahead, lookbehind and backreferences are not supported, and a single `*` is not a valid expression.
 
 ## CLI Maintenance Subcommands
 

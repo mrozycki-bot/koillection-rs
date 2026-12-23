@@ -30,6 +30,7 @@ use koillection_shared::{
     TemplateDto, TemplateUpdateRequest, TransferWishRequest, TriggerGitHubPagesExportRequest,
     UnusedTagsDto, UpdateGitHubPagesConfigRequest, WishCreateRequest, WishDto, WishUpdateRequest,
     WishlistCreateRequest, WishlistDeleteImpactDto, WishlistDto, WishlistUpdateRequest,
+    WEB_APP_HEADER,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -66,8 +67,9 @@ async fn send(request: Result<Request, gloo_net::Error>) -> Result<Response, Str
 
 /// Sends a request and returns also unsuccessful responses.
 async fn send_any(request: Result<Request, gloo_net::Error>) -> Result<Response, String> {
+    let request = request.map_err(|err| format!("Request build error: {err}"))?;
+    request.headers().set(WEB_APP_HEADER, "1");
     let resp = request
-        .map_err(|err| format!("Request build error: {err}"))?
         .send()
         .await
         .map_err(|err| format!("Network error: {err}"))?;
