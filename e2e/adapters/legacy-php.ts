@@ -277,6 +277,11 @@ export class LegacyPhpAdapter implements AppAdapter {
     return res?.status() ?? 0;
   }
 
+  async openSharedItem(username: string, itemId: string): Promise<number> {
+    const res = await this.page.goto(`/user/${username}/items/${itemId}`);
+    return res?.status() ?? 0;
+  }
+
   async quickSearch(term: string): Promise<void> {
     await this.page.goto('/search');
     await this.page.locator('.content-block #search_term').fill(term);
@@ -296,6 +301,11 @@ export class LegacyPhpAdapter implements AppAdapter {
 
   async openAdvancedSearchPage(): Promise<void> {
     await this.page.goto('/advanced-item-search');
+  }
+
+  async runAdvancedSearch(): Promise<void> {
+    await this.page.goto('/advanced-item-search');
+    await this.page.locator('button[type="submit"]').first().click();
   }
 
   async openStatisticsPage(): Promise<void> {

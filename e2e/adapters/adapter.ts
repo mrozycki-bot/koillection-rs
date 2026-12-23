@@ -56,11 +56,13 @@ export interface AppAdapter {
   openHistoryPage(): Promise<void>;
   openSharedUserProfile(username: string): Promise<number>;
   openSharedCollection(username: string, collectionId: string): Promise<number>;
+  openSharedItem(username: string, itemId: string): Promise<number>;
 
   // Search, Advanced Search & Statistics
   quickSearch(term: string): Promise<void>;
   expectSearchResultVisible(name: string): Promise<void>;
   openAdvancedSearchPage(): Promise<void>;
+  runAdvancedSearch(): Promise<void>;
   openStatisticsPage(): Promise<void>;
 
   // Tools, Exports & Imports

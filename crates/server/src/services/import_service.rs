@@ -606,7 +606,10 @@ pub async fn run_import_worker(
 ) {
     while let Some(job) = rx.recv().await {
         process_import_job(&pool, &uploads_dir, &job).await;
-        crate::services::github_pages::notify_content_changed(&github_pages_tx, &job.draft.owner_id);
+        crate::services::github_pages::notify_content_changed(
+            &github_pages_tx,
+            &job.draft.owner_id,
+        );
         job.draft.remove_temp_files();
     }
 }

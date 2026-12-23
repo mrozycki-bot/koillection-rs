@@ -7,7 +7,10 @@ use ring::rand::{SecureRandom, SystemRandom};
 const PREFIX: &str = "enc:v1:";
 
 fn derive_key(secret: &str) -> LessSafeKey {
-    let hashed = digest(&SHA256, format!("koillection-gh-pages-v1:{secret}").as_bytes());
+    let hashed = digest(
+        &SHA256,
+        format!("koillection-gh-pages-v1:{secret}").as_bytes(),
+    );
     let unbound = UnboundKey::new(&AES_256_GCM, hashed.as_ref())
         .expect("SHA-256 digest length always matches AES-256-GCM key length");
     LessSafeKey::new(unbound)

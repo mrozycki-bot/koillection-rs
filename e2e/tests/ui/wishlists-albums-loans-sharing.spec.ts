@@ -83,6 +83,20 @@ test.describe('@ui-loans @ui-inventories @ui-history @ui-sharing Loans, Inventor
     const pubCol = await (
       await api.post('/api/collections', { title: 'Public Col', visibility: 'public' })
     ).json();
+    const pubItem = await (
+      await api.post('/api/items', {
+        name: 'Public Item',
+        collection: `/api/collections/${pubCol.id}`,
+        visibility: 'public',
+      })
+    ).json();
+    const privItem = await (
+      await api.post('/api/items', {
+        name: 'Private Item',
+        collection: `/api/collections/${pubCol.id}`,
+        visibility: 'private',
+      })
+    ).json();
     await api.post('/api/collections', { title: 'Internal Col', visibility: 'internal' });
     await api.post('/api/collections', { title: 'Private Col', visibility: 'private' });
 
@@ -97,6 +111,9 @@ test.describe('@ui-loans @ui-inventories @ui-history @ui-sharing Loans, Inventor
     await expect(page.locator('body')).not.toContainText('Internal Col');
     await expect(page.locator('body')).not.toContainText('Private Col');
     expect(await anonApp.openSharedCollection('alice', pubCol.id)).toBe(200);
+    expect(await anonApp.openSharedItem('alice', pubItem.id)).toBe(200);
+    await expect(page.locator('body')).toContainText('Public Item');
+    expect(await anonApp.openSharedItem('alice', privItem.id)).toBe(404);
 
     // Authenticated viewer (Bob) sees public + internal, NOT private
     const bobCtx = await browser.newContext();

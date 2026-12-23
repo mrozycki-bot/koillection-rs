@@ -397,7 +397,9 @@ pub fn resolve_git_auth(row: &GitHubPagesConfigRow, app_secret: &str) -> Result<
                 .pat_token
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| "GitHub Personal Access Token (PAT) is not configured".to_string())?;
+                .ok_or_else(|| {
+                    "GitHub Personal Access Token (PAT) is not configured".to_string()
+                })?;
             let dec = decrypt_secret(enc, app_secret)?;
             Ok(GitAuth::Pat(dec))
         }
@@ -446,7 +448,12 @@ pub async fn check_visibility_warnings(
         let included_col_ids = collect_subtree_ids(
             &all_cols
                 .iter()
-                .map(|(id, p, _, _)| (id.trim().to_string(), p.as_deref().map(|s| s.trim().to_string())))
+                .map(|(id, p, _, _)| {
+                    (
+                        id.trim().to_string(),
+                        p.as_deref().map(|s| s.trim().to_string()),
+                    )
+                })
                 .collect::<Vec<_>>(),
             selected_collection_ids,
         );
@@ -517,7 +524,12 @@ pub async fn check_visibility_warnings(
         let included_wl_ids = collect_subtree_ids(
             &all_wls
                 .iter()
-                .map(|(id, p, _, _)| (id.trim().to_string(), p.as_deref().map(|s| s.trim().to_string())))
+                .map(|(id, p, _, _)| {
+                    (
+                        id.trim().to_string(),
+                        p.as_deref().map(|s| s.trim().to_string()),
+                    )
+                })
                 .collect::<Vec<_>>(),
             selected_wishlist_ids,
         );
@@ -588,7 +600,12 @@ pub async fn check_visibility_warnings(
         let included_album_ids = collect_subtree_ids(
             &all_albums
                 .iter()
-                .map(|(id, p, _, _)| (id.trim().to_string(), p.as_deref().map(|s| s.trim().to_string())))
+                .map(|(id, p, _, _)| {
+                    (
+                        id.trim().to_string(),
+                        p.as_deref().map(|s| s.trim().to_string()),
+                    )
+                })
                 .collect::<Vec<_>>(),
             selected_album_ids,
         );
@@ -656,7 +673,10 @@ pub async fn check_visibility_warnings(
     })
 }
 
-fn collect_subtree_ids(nodes: &[(String, Option<String>)], selected_roots: &[String]) -> HashSet<String> {
+fn collect_subtree_ids(
+    nodes: &[(String, Option<String>)],
+    selected_roots: &[String],
+) -> HashSet<String> {
     let mut children_by_parent: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut existing: HashSet<&str> = HashSet::new();
     for (id, parent) in nodes {
@@ -699,23 +719,84 @@ async fn load_export_dataset(
     let mut skipped_non_public = 0usize;
     let mut dataset = ExportDataset::default();
 
+    type ExportContainerRow = (
+        String,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+        String,
+    );
+    type ExportItemRow = (
+        String,
+        Option<String>,
+        String,
+        i32,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+    );
+    type ExportDatumRow = (
+        Option<String>,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+    );
+    type ExportWishRow = (
+        String,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+    );
+    type ExportPhotoRow = (
+        String,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<NaiveDateTime>,
+        String,
+    );
+
     // 1. Collections & Items
     let selected_cols = row.collection_ids();
     if !selected_cols.is_empty() {
-        let all_cols: Vec<(String, Option<String>, String, String, Option<String>, String)> =
-            sqlx::query_as(
-                "SELECT id, parent_id, title, color, image, final_visibility \
+        let all_cols: Vec<ExportContainerRow> = sqlx::query_as(
+            "SELECT id, parent_id, title, color, image, final_visibility \
                  FROM koi_collection WHERE owner_id = $1 ORDER BY title ASC",
-            )
-            .bind(owner_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| format!("DB error loading collections: {e}"))?;
+        )
+        .bind(owner_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("DB error loading collections: {e}"))?;
 
         let subtree = collect_subtree_ids(
             &all_cols
                 .iter()
-                .map(|(id, p, ..)| (id.trim().to_string(), p.as_deref().map(|s| s.trim().to_string())))
+                .map(|(id, p, ..)| {
+                    (
+                        id.trim().to_string(),
+                        p.as_deref().map(|s| s.trim().to_string()),
+                    )
+                })
                 .collect::<Vec<_>>(),
             &selected_cols,
         );
@@ -756,17 +837,7 @@ async fn load_export_dataset(
 
         if !kept_col_ids.is_empty() {
             // Load items
-            let item_rows: Vec<(
-                String,
-                Option<String>,
-                String,
-                i32,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                String,
-            )> = sqlx::query_as(
+            let item_rows: Vec<ExportItemRow> = sqlx::query_as(
                 "SELECT id, collection_id, name, quantity, description, image, \
                  image_small_thumbnail, image_large_thumbnail, final_visibility \
                  FROM koi_item WHERE owner_id = $1 ORDER BY name ASC",
@@ -868,20 +939,7 @@ async fn load_export_dataset(
             }
 
             // Load custom data (collection data & item data)
-            let datum_rows: Vec<(
-                Option<String>,
-                Option<String>,
-                String,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                String,
-            )> = sqlx::query_as(
+            let datum_rows: Vec<ExportDatumRow> = sqlx::query_as(
                 "SELECT item_id, collection_id, type, label, value, currency, image, \
                  image_small_thumbnail, image_large_thumbnail, file, original_filename, final_visibility \
                  FROM koi_datum WHERE owner_id = $1 ORDER BY position ASC NULLS LAST, created_at ASC",
@@ -949,20 +1007,24 @@ async fn load_export_dataset(
     // 2. Wishlists & Wishes
     let selected_wls = row.wishlist_ids();
     if !selected_wls.is_empty() {
-        let all_wls: Vec<(String, Option<String>, String, String, Option<String>, String)> =
-            sqlx::query_as(
-                "SELECT id, parent_id, name, color, image, final_visibility \
+        let all_wls: Vec<ExportContainerRow> = sqlx::query_as(
+            "SELECT id, parent_id, name, color, image, final_visibility \
                  FROM koi_wishlist WHERE owner_id = $1 ORDER BY name ASC",
-            )
-            .bind(owner_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| format!("DB error loading wishlists: {e}"))?;
+        )
+        .bind(owner_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("DB error loading wishlists: {e}"))?;
 
         let subtree = collect_subtree_ids(
             &all_wls
                 .iter()
-                .map(|(id, p, ..)| (id.trim().to_string(), p.as_deref().map(|s| s.trim().to_string())))
+                .map(|(id, p, ..)| {
+                    (
+                        id.trim().to_string(),
+                        p.as_deref().map(|s| s.trim().to_string()),
+                    )
+                })
                 .collect::<Vec<_>>(),
             &selected_wls,
         );
@@ -1000,18 +1062,7 @@ async fn load_export_dataset(
             .collect();
 
         if !kept_wl_ids.is_empty() {
-            let wish_rows: Vec<(
-                String,
-                Option<String>,
-                String,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                String,
-            )> = sqlx::query_as(
+            let wish_rows: Vec<ExportWishRow> = sqlx::query_as(
                 "SELECT id, wishlist_id, name, url, price, currency, comment, image, \
                  image_small_thumbnail, final_visibility \
                  FROM koi_wish WHERE owner_id = $1 ORDER BY position ASC, name ASC",
@@ -1050,20 +1101,24 @@ async fn load_export_dataset(
     // 3. Albums & Photos
     let selected_albums = row.album_ids();
     if !selected_albums.is_empty() {
-        let all_albums: Vec<(String, Option<String>, String, String, Option<String>, String)> =
-            sqlx::query_as(
-                "SELECT id, parent_id, title, color, image, final_visibility \
+        let all_albums: Vec<ExportContainerRow> = sqlx::query_as(
+            "SELECT id, parent_id, title, color, image, final_visibility \
                  FROM koi_album WHERE owner_id = $1 ORDER BY title ASC",
-            )
-            .bind(owner_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| format!("DB error loading albums: {e}"))?;
+        )
+        .bind(owner_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("DB error loading albums: {e}"))?;
 
         let subtree = collect_subtree_ids(
             &all_albums
                 .iter()
-                .map(|(id, p, ..)| (id.trim().to_string(), p.as_deref().map(|s| s.trim().to_string())))
+                .map(|(id, p, ..)| {
+                    (
+                        id.trim().to_string(),
+                        p.as_deref().map(|s| s.trim().to_string()),
+                    )
+                })
                 .collect::<Vec<_>>(),
             &selected_albums,
         );
@@ -1101,17 +1156,7 @@ async fn load_export_dataset(
             .collect();
 
         if !kept_album_ids.is_empty() {
-            let photo_rows: Vec<(
-                String,
-                Option<String>,
-                String,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<NaiveDateTime>,
-                String,
-            )> = sqlx::query_as(
+            let photo_rows: Vec<ExportPhotoRow> = sqlx::query_as(
                 "SELECT id, album_id, title, comment, place, image, image_small_thumbnail, \
                  taken_at, final_visibility \
                  FROM koi_photo WHERE owner_id = $1 ORDER BY taken_at DESC NULLS LAST, title ASC",
@@ -1186,8 +1231,7 @@ pub async fn execute_export_for_user(
 
         let (dataset, skipped_non_public) = load_export_dataset(pool, owner_id, &row).await?;
 
-        let site_dir = std::env::temp_dir()
-            .join(format!("koillection-gh-site-{}", Uuid::now_v7()));
+        let site_dir = std::env::temp_dir().join(format!("koillection-gh-site-{}", Uuid::now_v7()));
         fs::create_dir_all(&site_dir)
             .map_err(|e| format!("Failed to create temporary site directory: {e}"))?;
 

@@ -358,6 +358,24 @@ export class YewSpaAdapter implements AppAdapter {
     return status;
   }
 
+  async openSharedItem(username: string, itemId: string): Promise<number> {
+    const [apiResp] = await Promise.all([
+      this.page.waitForResponse(
+        (r) =>
+          r.url().endsWith(`/api/shared/${username}/items/${itemId}`) &&
+          r.request().method() === 'GET'
+      ),
+      this.page.goto(`/user/${username}/items/${itemId}`),
+    ]);
+    const status = apiResp.status();
+    if (status === 200) {
+      await expect(this.page.getByTestId('shared-item-detail')).toBeVisible();
+    } else {
+      await expect(this.page.getByTestId('shared-not-found')).toBeVisible();
+    }
+    return status;
+  }
+
   // --- Stage 8: Quick Search, Advanced Saved Searches & Statistics ---
 
   async quickSearch(term: string): Promise<void> {
@@ -375,6 +393,21 @@ export class YewSpaAdapter implements AppAdapter {
   async openAdvancedSearchPage(): Promise<void> {
     await this.page.goto('/advanced-item-search');
     await expect(this.page.getByTestId('advanced-search-page')).toBeVisible();
+  }
+
+  async runAdvancedSearch(): Promise<void> {
+    await this.page.goto('/advanced-item-search');
+    await expect(this.page.getByTestId('advanced-search-page')).toBeVisible();
+    const [resp] = await Promise.all([
+      this.page.waitForResponse(
+        (r) => r.url().endsWith('/api/advanced-searches/execute') && r.request().method() === 'POST'
+      ),
+      this.page.getByTestId('advanced-search-run-btn').click(),
+    ]);
+    if (resp.status() !== 200) {
+      throw new Error(`Advanced search execute returned ${resp.status()}: ${await resp.text()}`);
+    }
+    await expect(this.page.getByTestId('advanced-search-results')).toBeVisible();
   }
 
   async openStatisticsPage(): Promise<void> {

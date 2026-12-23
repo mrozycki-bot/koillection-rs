@@ -155,6 +155,54 @@
     {
       packages = forAllSystems mkPackages;
 
+      checks = forAllSystems (
+        system:
+        let
+          pkgs = mkPkgs system;
+          pkgSet = self.packages.${system};
+          nixosModuleCheck =
+            let
+              eval = nixpkgs.lib.nixosSystem {
+                inherit system;
+                modules = [
+                  self.nixosModules.default
+                  (
+                    { ... }:
+                    {
+                      system.stateVersion = "25.05";
+                      fileSystems."/" = {
+                        device = "nodev";
+                        fsType = "ext4";
+                      };
+                      boot.loader.grub.enable = false;
+                      services.koillection-rs = {
+                        enable = true;
+                        port = 1899;
+                        listenAddress = "127.0.0.1";
+                        environmentFile = "/run/secrets/koillection.env";
+                        database.createLocally = true;
+                      };
+                    }
+                  )
+                ];
+              };
+              failed = builtins.filter (a: !a.assertion) eval.config.assertions;
+              dbUrl = eval.config.systemd.services.koillection-rs.environment.DATABASE_URL or "";
+            in
+            assert failed == [ ];
+            assert eval.config.services.koillection-rs.database.useSocket == true;
+            assert dbUrl == "postgresql:///koillection?host=/run/postgresql";
+            pkgs.runCommand "koillection-rs-nixos-module-eval" { } "touch $out";
+        in
+        {
+          koillection-server = pkgSet.koillection-server;
+          koillection-web = pkgSet.koillection-web;
+        }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          nixos-module-eval = nixosModuleCheck;
+        }
+      );
+
       overlays.default = final: _prev: {
         koillection-rs = self.packages.${final.stdenv.hostPlatform.system}.default;
       };

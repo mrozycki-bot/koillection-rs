@@ -103,8 +103,7 @@ pub fn github_pages_export_page() -> Html {
                         custom_domain.set(cfg.custom_domain.clone().unwrap_or_default());
                         selected_collections
                             .set(cfg.selected_collection_ids.iter().cloned().collect());
-                        selected_wishlists
-                            .set(cfg.selected_wishlist_ids.iter().cloned().collect());
+                        selected_wishlists.set(cfg.selected_wishlist_ids.iter().cloned().collect());
                         selected_albums.set(cfg.selected_album_ids.iter().cloned().collect());
                         respect_public_only.set(cfg.respect_public_visibility_only);
                         image_mode.set(cfg.image_mode.clone());

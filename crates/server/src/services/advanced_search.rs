@@ -626,4 +626,22 @@ mod tests {
         assert!(!built.sql.contains("DROP TABLE"));
         assert!(built.params.iter().any(|p| p.contains("drop table")));
     }
+
+    #[test]
+    fn uses_group_by_instead_of_select_distinct_with_lower_order_by() {
+        let blocks = vec![SearchBlockDto {
+            id: None,
+            condition: None,
+            filters: vec![filter(None, "name", "contains", Some("dune"))],
+        }];
+
+        let built = build_advanced_search_query("owner-1", &blocks).unwrap();
+        assert!(
+            !built.sql.contains("SELECT DISTINCT"),
+            "PostgreSQL rejects SELECT DISTINCT with ORDER BY LOWER(i.name)"
+        );
+        assert!(built
+            .sql
+            .contains("GROUP BY i.id ORDER BY LOWER(i.name) ASC, i.id ASC"));
+    }
 }

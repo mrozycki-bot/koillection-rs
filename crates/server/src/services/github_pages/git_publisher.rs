@@ -88,9 +88,7 @@ pub fn normalize_target_subdir(raw: &str) -> Result<String, String> {
     }
     for segment in trimmed.split('/') {
         if segment.is_empty() || segment == "." || segment == ".." || segment == ".git" {
-            return Err(format!(
-                "Invalid target subdirectory segment: '{segment}'"
-            ));
+            return Err(format!("Invalid target subdirectory segment: '{segment}'"));
         }
         if segment.contains('\\') || segment.contains('\0') {
             return Err("Target subdirectory contains invalid characters".to_string());
@@ -460,7 +458,10 @@ async fn run_git(cwd: &Path, auth: &AuthEnv, args: &[&str]) -> Result<String, St
                 msg = msg.replace(token, "***");
             }
         }
-        return Err(format!("git {} failed: {msg}", args.first().copied().unwrap_or("")));
+        return Err(format!(
+            "git {} failed: {msg}",
+            args.first().copied().unwrap_or("")
+        ));
     }
 
     Ok(stdout)
@@ -480,8 +481,8 @@ fn create_temp_dir(prefix: &str) -> Result<PathBuf, String> {
 /// Replaces the contents of `dest` with `src`, preserving `.git` when `preserve_git_dir` is true.
 fn sync_directory(src: &Path, dest: &Path, preserve_git_dir: bool) -> Result<(), String> {
     if dest.exists() {
-        let entries = fs::read_dir(dest)
-            .map_err(|e| format!("Failed to read destination directory: {e}"))?;
+        let entries =
+            fs::read_dir(dest).map_err(|e| format!("Failed to read destination directory: {e}"))?;
         for entry in entries.flatten() {
             let name = entry.file_name();
             if preserve_git_dir && name == ".git" {

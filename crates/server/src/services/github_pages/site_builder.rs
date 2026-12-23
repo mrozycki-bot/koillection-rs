@@ -267,21 +267,15 @@ pub fn build_static_site(
         .iter()
         .map(|c| (c.id.as_str(), c))
         .collect();
-    let item_map: HashMap<&str, &ExportItem> = dataset
-        .items
-        .iter()
-        .map(|i| (i.id.as_str(), i))
-        .collect();
+    let item_map: HashMap<&str, &ExportItem> =
+        dataset.items.iter().map(|i| (i.id.as_str(), i)).collect();
     let wl_map: HashMap<&str, &ExportWishlist> = dataset
         .wishlists
         .iter()
         .map(|w| (w.id.as_str(), w))
         .collect();
-    let album_map: HashMap<&str, &ExportAlbum> = dataset
-        .albums
-        .iter()
-        .map(|a| (a.id.as_str(), a))
-        .collect();
+    let album_map: HashMap<&str, &ExportAlbum> =
+        dataset.albums.iter().map(|a| (a.id.as_str(), a)).collect();
 
     let mut child_collections: HashMap<String, Vec<&ExportCollection>> = HashMap::new();
     for c in &dataset.collections {
@@ -638,10 +632,7 @@ pub fn build_static_site(
                     esc(&col.title)
                 ));
             }
-            body.push_str(&format!(
-                "<div><h1>{}</h1></div></div>",
-                esc(&col.title)
-            ));
+            body.push_str(&format!("<div><h1>{}</h1></div></div>", esc(&col.title)));
 
             // Collection custom data
             if !col.data.is_empty() {
@@ -699,9 +690,7 @@ pub fn build_static_site(
 
                     body.push_str("<div class=\"card-grid\" data-filterable-grid>");
                     for item in items {
-                        let thumb = item_images
-                            .get(&item.id)
-                            .and_then(|(t, _)| t.as_deref());
+                        let thumb = item_images.get(&item.id).and_then(|(t, _)| t.as_deref());
                         let tag_attr = item
                             .tags
                             .iter()
@@ -835,7 +824,9 @@ pub fn build_static_site(
             .filter_map(|rid| item_map.get(rid.as_str()).copied())
             .collect();
         if !exported_related.is_empty() {
-            body.push_str("<section class=\"section\"><h2>Related Items</h2><div class=\"card-grid\">");
+            body.push_str(
+                "<section class=\"section\"><h2>Related Items</h2><div class=\"card-grid\">",
+            );
             for rel in exported_related {
                 let thumb = item_images.get(&rel.id).and_then(|(t, _)| t.as_deref());
                 body.push_str(&render_entity_card(
@@ -918,7 +909,10 @@ pub fn build_static_site(
                         wishes.len()
                     ));
                     for wish in wishes {
-                        body.push_str(&format!("<article class=\"wish-card\" id=\"wish-{}\">", wish.id));
+                        body.push_str(&format!(
+                            "<article class=\"wish-card\" id=\"wish-{}\">",
+                            wish.id
+                        ));
                         if let Some((thumb, full)) = wish_images.get(&wish.id) {
                             if let Some(img) = thumb.as_deref().or(full.as_deref()) {
                                 let target = full.as_deref().unwrap_or(img);
@@ -998,11 +992,7 @@ pub fn build_static_site(
         }
         idx_body.push_str("</div>");
         let html = render_page(&nav_ctx, "Albums", "../", "albums", &idx_body);
-        write_file_counted(
-            out_dir.join("albums/index.html"),
-            &html,
-            &mut files_written,
-        )?;
+        write_file_counted(out_dir.join("albums/index.html"), &html, &mut files_written)?;
 
         for album in &dataset.albums {
             let prefix = "../../";
@@ -1015,7 +1005,9 @@ pub fn build_static_site(
 
             if let Some(children) = child_albums.get(&album.id) {
                 if !children.is_empty() {
-                    body.push_str("<section class=\"section\"><h2>Sub-albums</h2><div class=\"card-grid\">");
+                    body.push_str(
+                        "<section class=\"section\"><h2>Sub-albums</h2><div class=\"card-grid\">",
+                    );
                     for child in children {
                         let count = photos_by_album.get(&child.id).map(|v| v.len()).unwrap_or(0);
                         let cover = album_covers.get(&child.id).and_then(|o| o.as_deref());
@@ -1039,7 +1031,10 @@ pub fn build_static_site(
                         photos.len()
                     ));
                     for photo in photos {
-                        body.push_str(&format!("<figure class=\"photo-card\" id=\"photo-{}\">", photo.id));
+                        body.push_str(&format!(
+                            "<figure class=\"photo-card\" id=\"photo-{}\">",
+                            photo.id
+                        ));
                         if let Some((thumb, full)) = photo_images.get(&photo.id) {
                             if let Some(img) = thumb.as_deref().or(full.as_deref()) {
                                 let target = full.as_deref().unwrap_or(img);
@@ -1105,11 +1100,7 @@ pub fn build_static_site(
             &index_json,
             &mut files_written,
         )?;
-        write_file_counted(
-            out_dir.join("assets/app.js"),
-            STATIC_JS,
-            &mut files_written,
-        )?;
+        write_file_counted(out_dir.join("assets/app.js"), STATIC_JS, &mut files_written)?;
     }
 
     Ok(GitHubPagesExportStatsDto {
@@ -1269,10 +1260,14 @@ fn render_data_table(
     root_prefix: &str,
     assets: &mut AssetCopier<'_>,
 ) -> String {
-    let mut s = String::from("<section class=\"datum-section\"><h2>Details</h2><dl class=\"datum-list\">");
+    let mut s =
+        String::from("<section class=\"datum-section\"><h2>Details</h2><dl class=\"datum-list\">");
     for d in data {
         let label = d.label.as_deref().unwrap_or(&d.datum_type);
-        s.push_str(&format!("<div class=\"datum-row\"><dt>{}</dt><dd>", esc(label)));
+        s.push_str(&format!(
+            "<div class=\"datum-row\"><dt>{}</dt><dd>",
+            esc(label)
+        ));
         match d.datum_type.as_str() {
             "image" | "sign" => {
                 let (thumb, full) = assets.copy_image_pair(
@@ -1323,7 +1318,10 @@ fn render_data_table(
             }
             "checkbox" => {
                 let checked = matches!(
-                    d.value.as_deref().map(|v| v.to_ascii_lowercase()).as_deref(),
+                    d.value
+                        .as_deref()
+                        .map(|v| v.to_ascii_lowercase())
+                        .as_deref(),
                     Some("1" | "true" | "yes")
                 );
                 s.push_str(if checked { "Yes" } else { "No" });
