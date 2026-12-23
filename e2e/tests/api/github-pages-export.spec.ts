@@ -11,6 +11,8 @@ const GIT_REPOS_DIR = process.env.GIT_REPOS_DIR ?? '';
 const GIT_SERVER_URL = process.env.GIT_SERVER_URL ?? '';
 const BRANCH = 'gh-pages';
 const API = '/api/exports/github-pages';
+const ADMIN_CONFIG = '/api/admin/configuration';
+const ONLY_PUBLIC = { public: 'all', publicList: [], local: 'none', localList: [] };
 
 interface ExportResult {
   lastExportStatus: string | null;
@@ -87,6 +89,7 @@ async function created(response: Promise<APIResponse>): Promise<{ id: string }> 
 if (process.env.TARGET === 'rust-yew') {
   test.describe('@api-github-export GitHub Pages export', () => {
     let client: ApiClient;
+    let admin: ApiClient;
     let collectionId: string;
     let itemId: string;
 
@@ -100,6 +103,12 @@ if (process.env.TARGET === 'rust-yew') {
       for (const entry of fs.readdirSync(GIT_REPOS_DIR)) {
         fs.rmSync(path.join(GIT_REPOS_DIR, entry), { recursive: true, force: true });
       }
+
+      // The Git server has a private address, which only an admin can allow
+      const root = await seedUser({ username: 'root', roles: ['ROLE_USER', 'ROLE_ADMIN'] });
+      admin = new ApiClient(request);
+      await admin.authenticate(root.username, root.password);
+      await allowServers({ local: 'listed', localList: ['git-server'] });
 
       const alice = await seedUser({ username: 'alice', visibility: 'public' });
       client = new ApiClient(request);
@@ -118,6 +127,17 @@ if (process.env.TARGET === 'rust-yew') {
       ).id;
     });
 
+    async function allowServers(servers: Record<string, unknown>): Promise<void> {
+      const gitExportServers = { ...ONLY_PUBLIC, ...servers };
+      const res = await admin.put(ADMIN_CONFIG, { gitExportServers });
+      expect(res.status(), await res.text()).toBe(200);
+      expect((await res.json()).gitExportServers).toEqual(gitExportServers);
+    }
+
+    async function connectionResult(): Promise<{ ok: boolean; message: string }> {
+      return (await client.post(`${API}/test-connection`, {})).json();
+    }
+
     async function generateKey(): Promise<string> {
       const res = await client.post(`${API}/ssh-key`, {});
       expect(res.status()).toBe(200);
@@ -131,7 +151,7 @@ if (process.env.TARGET === 'rust-yew') {
     }
 
     async function configure(
-      repo: RemoteRepo,
+      repo: { url: string },
       options: {
         targetSubdir?: string;
         publicOnly?: boolean;
@@ -251,6 +271,104 @@ if (process.env.TARGET === 'rust-yew') {
       expect([...repo.files().keys()]).toContain('index.html');
       expect([...repo.files().keys()]).not.toContain('old.html');
       expect(repo.content()).toContain('Dune');
+    });
+
+    test('uses a local server only after an admin allows it @api-github-export', async () => {
+      const repo = new RemoteRepo('site');
+      allowKey(await generateKey());
+      const before = repo.head();
+
+      // As after an update: the setting was never saved
+      await getPool().query(`DELETE FROM koi_configuration WHERE label = 'git-export-servers'`);
+      const config = await (await admin.get(ADMIN_CONFIG)).json();
+      expect(config.gitExportServers).toEqual(ONLY_PUBLIC);
+
+      await configure({ url: 'ssh://git@no-such-server/srv/git/site.git' });
+      const missing = await connectionResult();
+      expect(missing.ok).toBe(false);
+      expect(missing.message).toContain('ask an admin');
+
+      await configure(repo);
+      expect(await connectionResult()).toEqual(missing);
+      expect(await runExport()).toMatchObject({
+        lastExportStatus: 'error',
+        lastExportError: missing.message,
+      });
+      expect(repo.head()).toBe(before);
+
+      // Another port of the same server is another entry
+      await allowServers({ local: 'listed', localList: ['git-server:2222'] });
+      expect((await connectionResult()).ok).toBe(false);
+
+      await allowServers({ local: 'all' });
+      expect((await connectionResult()).ok).toBe(true);
+      await allowServers({ local: 'listed', localList: ['git-server:22'] });
+      expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
+      expect(repo.head()).not.toBe(before);
+    });
+
+    test('refuses public servers that are not listed @api-github-export', async () => {
+      await generateKey();
+      await configure({ url: 'git@github.com:user/site.git' });
+      await allowServers({ public: 'listed', publicList: ['*.example.com'] });
+      expect(await connectionResult()).toMatchObject({
+        ok: false,
+        message: expect.stringContaining('not one of those that an admin allows'),
+      });
+    });
+
+    test('refuses unsafe repository addresses @api-github-export', async () => {
+      for (const [repoUrl, message] of [
+        ['https://user:secret@github.com/user/site.git', 'password'],
+        ['https://github.com/user/site.git?x=1', "'?'"],
+        ['ssh://-oProxyCommand=id/site.git', 'invalid host'],
+        ['ext::sh', 'must start with'],
+      ]) {
+        const res = await client.put(`${API}/config`, {
+          enabled: false,
+          repoUrl,
+          branch: BRANCH,
+          authMethod: 'pat',
+          imageMode: 'full',
+          interactiveJs: true,
+        });
+        expect(res.status(), repoUrl).toBe(400);
+        expect(await res.text()).toContain(message);
+      }
+    });
+
+    test('checks the server lists of the admin setting @api-github-export', async () => {
+      const saved = (await (await admin.get(ADMIN_CONFIG)).json()).gitExportServers;
+      const res = await admin.put(ADMIN_CONFIG, {
+        appName: 'Must not be saved',
+        gitExportServers: {
+          public: 'listed',
+          publicList: ['github.com', 'https://gitlab.com', 'git.example.com:8443'],
+          local: 'listed',
+          localList: ['169.254.169.254'],
+        },
+      });
+      expect(res.status()).toBe(422);
+      const { violations } = await res.json();
+      expect(violations.map((v: { propertyPath: string }) => v.propertyPath)).toEqual([
+        'gitExportServers.publicList',
+        'gitExportServers.publicList',
+        'gitExportServers.localList',
+      ]);
+      const config = await (await admin.get(ADMIN_CONFIG)).json();
+      expect(config.gitExportServers).toEqual(saved);
+      expect(config.appName).toBeNull();
+
+      // Entries are stored in one form, and other settings stay
+      const accepted = await admin.put(ADMIN_CONFIG, {
+        gitExportServers: { ...ONLY_PUBLIC, local: 'all', localList: [' LOCALHOST:3000 ', ''] },
+      });
+      expect((await accepted.json()).gitExportServers.localList).toEqual(['localhost:3000']);
+      const renamed = await (await admin.put(ADMIN_CONFIG, { appName: 'Shelf' })).json();
+      expect(renamed.gitExportServers.localList).toEqual(['localhost:3000']);
+
+      const forbidden = await client.put(ADMIN_CONFIG, { gitExportServers: ONLY_PUBLIC });
+      expect(forbidden.status()).toBe(403);
     });
 
     for (const { name, link, target, targetSubdir } of [
