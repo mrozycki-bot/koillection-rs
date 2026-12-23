@@ -102,3 +102,28 @@ fn translate_en(key: &'static str) -> &'static str {
         _ => key,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regional_french_locales_use_french() {
+        for locale in ["fr", "FR", "fr-CA", "fr_FR"] {
+            assert_eq!(t(locale, "common.save"), "Enregistrer");
+        }
+    }
+
+    #[test]
+    fn locales_without_translations_fall_back_to_english() {
+        for locale in ["en", "de", "pt-BR", ""] {
+            assert_eq!(t(locale, "common.save"), "Save");
+        }
+    }
+
+    #[test]
+    fn unknown_key_is_returned_unchanged() {
+        assert_eq!(t("en", "no.such.key"), "no.such.key");
+        assert_eq!(t("fr", "no.such.key"), "no.such.key");
+    }
+}

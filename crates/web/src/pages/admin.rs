@@ -11,24 +11,13 @@ use crate::api;
 use crate::auth::AuthContext;
 use crate::branding::BrandingContext;
 use crate::components::layout::AppLayout;
+use crate::logic::format::format_bytes;
 use crate::router::Route;
 
 fn is_current_user_admin(auth: &AuthContext) -> bool {
     auth.user
         .as_ref()
         .is_some_and(|u| u.roles.iter().any(|r| r == "ROLE_ADMIN"))
-}
-
-fn format_bytes(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 * 1024 {
-        format!("{:.2} GiB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
-    } else if bytes >= 1024 * 1024 {
-        format!("{:.2} MiB", bytes as f64 / (1024.0 * 1024.0))
-    } else if bytes >= 1024 {
-        format!("{:.1} KiB", bytes as f64 / 1024.0)
-    } else {
-        format!("{bytes} B")
-    }
 }
 
 #[derive(Properties, PartialEq)]

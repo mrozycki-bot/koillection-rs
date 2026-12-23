@@ -1,0 +1,8 @@
+//! Pure logic of the web app. Modules here must not use browser APIs (`web_sys`, `gloo`, Yew),
+//! so that their unit tests run natively with `cargo test -p koillection-web`.
+
+pub mod datum_value;
+pub mod format;
+pub mod github_pages_labels;
+pub mod search_builder;
+pub mod url_pattern;

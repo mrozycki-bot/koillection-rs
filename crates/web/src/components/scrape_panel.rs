@@ -4,34 +4,12 @@ use web_sys::{File, HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
 
 use crate::api;
+use crate::logic::url_pattern::url_matches_pattern;
 
 #[derive(Properties, PartialEq)]
 pub struct ScrapePanelProps {
     pub scraper_type: AttrValue,
     pub on_scraped: Callback<ScrapeResultDto>,
-}
-
-fn url_matches_pattern(url: &str, pattern: &str) -> bool {
-    let pat = pattern.trim();
-    if pat.is_empty() {
-        return false;
-    }
-    // Support simple wildcard (`*`) or substring matching (case-insensitive)
-    let url_lower = url.to_ascii_lowercase();
-    let pat_lower = pat.to_ascii_lowercase();
-    if !pat_lower.contains('*') {
-        return url_lower.contains(&pat_lower);
-    }
-    let parts: Vec<&str> = pat_lower.split('*').filter(|p| !p.is_empty()).collect();
-    let mut remainder = url_lower.as_str();
-    for part in parts {
-        if let Some(idx) = remainder.find(part) {
-            remainder = &remainder[idx + part.len()..];
-        } else {
-            return false;
-        }
-    }
-    true
 }
 
 #[function_component(ScrapePanel)]

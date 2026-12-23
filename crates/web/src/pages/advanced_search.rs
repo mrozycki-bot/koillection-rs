@@ -12,40 +12,16 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::logic::search_builder::{
+    default_block, default_filter, effective_operator, remove_block, remove_filter,
+    set_datum_field, set_filter_type,
+};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq, Default)]
 pub struct AdvancedSearchProps {
     #[prop_or_default]
     pub search_id: Option<String>,
-}
-
-fn default_filter(is_first: bool) -> SearchFilterDto {
-    SearchFilterDto {
-        id: None,
-        condition: if is_first {
-            None
-        } else {
-            Some("and".to_string())
-        },
-        filter_type: "name".to_string(),
-        datum_label: None,
-        datum_type: None,
-        operator: "contains".to_string(),
-        value: Some(String::new()),
-    }
-}
-
-fn default_block(is_first: bool) -> SearchBlockDto {
-    SearchBlockDto {
-        id: None,
-        condition: if is_first {
-            None
-        } else {
-            Some("and".to_string())
-        },
-        filters: vec![default_filter(true)],
-    }
 }
 
 #[function_component(AdvancedSearchPage)]
@@ -422,13 +398,8 @@ fn render_block(
         let blocks = blocks.clone();
         Callback::from(move |_| {
             let mut next = (*blocks).clone();
-            if next.len() > 1 {
-                next.remove(b_idx);
-                if let Some(first) = next.first_mut() {
-                    first.condition = None;
-                }
-                blocks.set(next);
-            }
+            remove_block(&mut next, b_idx);
+            blocks.set(next);
         })
     };
 
@@ -488,11 +459,7 @@ fn render_filter(
     let filter_type =
         SearchFilterType::from_str(&filter.filter_type).unwrap_or(SearchFilterType::Name);
     let allowed_ops = SearchOperator::for_filter(filter_type, filter.datum_type.as_deref());
-    let current_op = SearchOperator::from_str(&filter.operator)
-        .ok()
-        .filter(|op| allowed_ops.contains(op))
-        .or_else(|| allowed_ops.first().copied())
-        .unwrap_or(SearchOperator::Equal);
+    let current_op = effective_operator(filter, &allowed_ops);
 
     let on_cond_change = {
         let blocks = blocks.clone();
@@ -514,24 +481,7 @@ fn render_filter(
             let new_type = SearchFilterType::from_str(&val).unwrap_or(SearchFilterType::Name);
             let mut next = (*blocks).clone();
             if let Some(f) = next.get_mut(b_idx).and_then(|b| b.filters.get_mut(f_idx)) {
-                f.filter_type = new_type.as_str().to_string();
-                if new_type == SearchFilterType::Datum {
-                    if let Some(ref dl) = first_datum {
-                        f.datum_label = Some(dl.label.clone());
-                        f.datum_type = Some(dl.datum_type.clone());
-                    }
-                } else {
-                    f.datum_label = None;
-                    f.datum_type = None;
-                }
-                let ops = SearchOperator::for_filter(new_type, f.datum_type.as_deref());
-                f.operator = ops
-                    .first()
-                    .copied()
-                    .unwrap_or(SearchOperator::Equal)
-                    .as_str()
-                    .to_string();
-                f.value = Some(String::new());
+                set_filter_type(f, new_type, first_datum.as_ref());
             }
             blocks.set(next);
         })
@@ -544,16 +494,7 @@ fn render_filter(
             if let Some((label, dtype)) = val.split_once(":::") {
                 let mut next = (*blocks).clone();
                 if let Some(f) = next.get_mut(b_idx).and_then(|b| b.filters.get_mut(f_idx)) {
-                    f.datum_label = Some(label.to_string());
-                    f.datum_type = Some(dtype.to_string());
-                    let ops = SearchOperator::for_filter(SearchFilterType::Datum, Some(dtype));
-                    f.operator = ops
-                        .first()
-                        .copied()
-                        .unwrap_or(SearchOperator::Equal)
-                        .as_str()
-                        .to_string();
-                    f.value = Some(String::new());
+                    set_datum_field(f, label, dtype);
                 }
                 blocks.set(next);
             }
@@ -601,12 +542,7 @@ fn render_filter(
         Callback::from(move |_| {
             let mut next = (*blocks).clone();
             if let Some(b) = next.get_mut(b_idx) {
-                if b.filters.len() > 1 {
-                    b.filters.remove(f_idx);
-                    if let Some(first) = b.filters.first_mut() {
-                        first.condition = None;
-                    }
-                }
+                remove_filter(&mut b.filters, f_idx);
             }
             blocks.set(next);
         })

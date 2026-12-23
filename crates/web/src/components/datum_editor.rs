@@ -9,6 +9,7 @@ use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::api;
+use crate::logic::datum_value::{input_to_value, value_to_input};
 
 /// Editable in-memory representation of a `Datum` row in Item/Collection forms.
 #[derive(Clone, PartialEq)]
@@ -26,16 +27,6 @@ pub struct DraftDatum {
 
 impl DraftDatum {
     pub fn from_dto(dto: &DatumDto) -> Self {
-        let value = if dto.datum_type == "list" {
-            dto.value
-                .as_deref()
-                .and_then(|v| serde_json::from_str::<Vec<String>>(v).ok())
-                .map(|arr| arr.join(", "))
-                .unwrap_or_else(|| dto.value.clone().unwrap_or_default())
-        } else {
-            dto.value.clone().unwrap_or_default()
-        };
-
         let existing_media = dto
             .image
             .clone()
@@ -46,7 +37,7 @@ impl DraftDatum {
             id: Some(dto.id.clone()),
             datum_type: dto.datum_type.clone(),
             label: dto.label.clone().unwrap_or_default(),
-            value,
+            value: value_to_input(&dto.datum_type, dto.value.as_deref()),
             currency: dto.currency.clone().unwrap_or_default(),
             choice_list_id: dto
                 .choice_list
@@ -75,34 +66,6 @@ impl DraftDatum {
             visibility: "public".to_string(),
             pending_file: None,
             existing_media: None,
-        }
-    }
-
-    fn serialized_value(&self) -> Option<String> {
-        let is_media = matches!(
-            self.datum_type.as_str(),
-            "image" | "sign" | "file" | "video"
-        );
-        if is_media {
-            return None;
-        }
-        if self.datum_type == "list" {
-            let items: Vec<String> = self
-                .value
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string)
-                .collect();
-            if items.is_empty() {
-                return None;
-            }
-            return serde_json::to_string(&items).ok();
-        }
-        if self.value.is_empty() {
-            None
-        } else {
-            Some(self.value.clone())
         }
     }
 }
@@ -772,7 +735,7 @@ pub async fn sync_entity_data(
         } else {
             Some(draft.label.trim().to_string())
         };
-        let value = draft.serialized_value();
+        let value = input_to_value(&draft.datum_type, &draft.value);
         let currency = if draft.currency.trim().is_empty() {
             None
         } else {

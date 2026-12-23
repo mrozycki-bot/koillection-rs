@@ -13,6 +13,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::logic::github_pages_labels::{status_label, warning_label};
 use crate::router::Route;
 
 #[function_component(GitHubPagesExportPage)]
@@ -1196,22 +1197,6 @@ pub fn github_pages_export_page() -> Html {
             </div>
         </AppLayout>
     }
-}
-
-fn status_label(status: Option<&str>) -> &str {
-    match status {
-        None => "Never run",
-        Some(GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION) => "Needs your confirmation",
-        Some(other) => other,
-    }
-}
-
-fn warning_label(w: &VisibilityWarningItemDto) -> String {
-    let kind = match w.kind.as_str() {
-        "datum" => "custom field",
-        other => other,
-    };
-    format!("[{kind}] {} ({})", w.name, w.visibility)
 }
 
 fn visibility_badge_style(vis: &str) -> &'static str {

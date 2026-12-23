@@ -4,6 +4,7 @@ mod auth;
 mod branding;
 mod components;
 mod i18n;
+mod logic;
 mod pages;
 mod router;
 

@@ -5,10 +5,7 @@ use yew::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
-
-fn short_class_label(fqcn: &str) -> &str {
-    fqcn.rsplit('\\').next().unwrap_or(fqcn)
-}
+use crate::logic::format::short_class_label;
 
 #[function_component(HistoryPage)]
 pub fn history_page() -> Html {
