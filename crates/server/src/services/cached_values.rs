@@ -1,11 +1,21 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use koillection_shared::Visibility;
-use serde::{Deserialize, Serialize};
+use serde::ser::{Error as _, SerializeMap};
+use serde::{Serialize, Serializer};
+use serde_json::value::RawValue;
 use serde_json::Value;
+use sqlx::types::BigDecimal;
 use sqlx::{Postgres, Transaction};
 
 use crate::api::error::ApiError;
+
+/// Prices that count, as in Legacy PHP `DatumRepository::sumPricesForCachedValues`.
+const PRICE_PATTERN: &str = "^([0-9]+|[0-9]*[.][0-9]+)$";
+
+/// Longer prices count as 0. Their total could exceed the range of a double, and neither PHP nor
+/// this server could read the stored JSON again.
+const MAX_PRICE_LENGTH: usize = 100;
 
 /// Node in a collection hierarchy used for `CachedValuesCalculator`.
 #[derive(Debug, Clone)]
@@ -30,20 +40,55 @@ pub struct VisibilityPriceSum {
     pub visibility: String,
     pub label: String,
     pub currency: String,
-    pub total: f64,
+    pub total: BigDecimal,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CounterBucket {
     pub children: i64,
     pub items: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// An exact amount of money, written as a plain JSON number: `30.0`, `1.98`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Amount(pub BigDecimal);
+
+impl Serialize for Amount {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut text = self.0.normalized().to_plain_string();
+        // PHP writes whole totals like this too. It also makes PHP read long ones as numbers.
+        if !text.contains('.') {
+            text.push_str(".0");
+        }
+        RawValue::from_string(text)
+            .map_err(S::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+/// Totals by label and currency.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PriceTotals(pub BTreeMap<String, BTreeMap<String, Amount>>);
+
+impl Serialize for PriceTotals {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // PHP stores an empty array as a list. Without this, every total PHP wrote would look changed.
+        if self.0.is_empty() {
+            return serializer.collect_seq(std::iter::empty::<()>());
+        }
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (label, currencies) in &self.0 {
+            map.serialize_entry(label, currencies)?;
+        }
+        map.end()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectionCachedValues {
     pub counters: BTreeMap<String, CounterBucket>,
-    pub prices: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>>,
+    pub prices: BTreeMap<String, PriceTotals>,
 }
 
 impl CollectionCachedValues {
@@ -52,7 +97,7 @@ impl CollectionCachedValues {
         let mut prices = BTreeMap::new();
         for vis in Visibility::ALL {
             counters.insert(format!("{vis}Counters"), CounterBucket::default());
-            prices.insert(format!("{vis}Prices"), BTreeMap::new());
+            prices.insert(format!("{vis}Prices"), PriceTotals::default());
         }
         Self { counters, prices }
     }
@@ -65,10 +110,10 @@ impl CollectionCachedValues {
         }
         for (price_key, child_labels) in &child.prices {
             let target_labels = self.prices.entry(price_key.clone()).or_default();
-            for (label, currencies) in child_labels {
-                let target_currencies = target_labels.entry(label.clone()).or_default();
+            for (label, currencies) in &child_labels.0 {
+                let target_currencies = target_labels.0.entry(label.clone()).or_default();
                 for (currency, amount) in currencies {
-                    *target_currencies.entry(currency.clone()).or_insert(0.0) += amount;
+                    target_currencies.entry(currency.clone()).or_default().0 += &amount.0;
                 }
             }
         }
@@ -144,9 +189,10 @@ pub fn compute_collection_tree_cached_values(
         if let Some(cv) = values.get_mut(&ps.collection_id) {
             if let Some(label_map) = cv.prices.get_mut(&format!("{}Prices", ps.visibility)) {
                 label_map
+                    .0
                     .entry(ps.label.clone())
                     .or_default()
-                    .insert(ps.currency.clone(), ps.total);
+                    .insert(ps.currency.clone(), Amount(ps.total.clone()));
             }
         }
     }
@@ -170,6 +216,7 @@ pub fn compute_collection_tree_cached_values(
 }
 
 /// Recomputes `cached_values` for all collections owned by `owner_id` inside the active transaction.
+/// Writes only the collections whose values changed.
 pub async fn recompute_user_collections_cached_values(
     tx: &mut Transaction<'_, Postgres>,
     owner_id: &str,
@@ -225,21 +272,23 @@ pub async fn recompute_user_collections_cached_values(
         final_visibility: String,
         label: Option<String>,
         currency: Option<String>,
-        total: f64,
+        total: BigDecimal,
     }
 
-    let price_rows = sqlx::query_as::<_, PriceRow>(
+    let price_sql = format!(
         "SELECT i.collection_id, d.final_visibility, d.label, d.currency, \
-                COALESCE(SUM(CASE WHEN d.value ~ '^[0-9]+(\\.[0-9]+)?$' THEN d.value::double precision ELSE 0 END), 0) AS total \
+                SUM(CASE WHEN d.value ~ '{PRICE_PATTERN}' AND LENGTH(d.value) <= {MAX_PRICE_LENGTH} \
+                    THEN d.value::numeric ELSE 0 END * i.quantity) AS total \
          FROM koi_datum d \
          INNER JOIN koi_item i ON d.item_id = i.id \
-         WHERE d.owner_id = $1 AND d.type = 'price' AND i.collection_id IS NOT NULL \
-         GROUP BY i.collection_id, d.final_visibility, d.label, d.currency",
-    )
-    .bind(owner_id)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+         WHERE i.owner_id = $1 AND d.type = 'price' AND i.collection_id IS NOT NULL \
+         GROUP BY i.collection_id, d.final_visibility, d.label, d.currency"
+    );
+    let price_rows = sqlx::query_as::<_, PriceRow>(&price_sql)
+        .bind(owner_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     let price_sums: Vec<VisibilityPriceSum> = price_rows
         .into_iter()
@@ -254,16 +303,29 @@ pub async fn recompute_user_collections_cached_values(
 
     let computed = compute_collection_tree_cached_values(&tree, &item_counts, &price_sums);
 
+    let mut ids = Vec::with_capacity(computed.len());
+    let mut values = Vec::with_capacity(computed.len());
     for (id, cv) in computed {
-        let json_val: Value = serde_json::to_value(&cv)
-            .map_err(|err| ApiError::internal(format!("Serialization error: {err}")))?;
-        sqlx::query("UPDATE koi_collection SET cached_values = $1 WHERE id = $2")
-            .bind(json_val)
-            .bind(&id)
-            .execute(&mut **tx)
-            .await
-            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+        ids.push(id);
+        // Sent as text: `Value` would turn the amounts into floating point numbers
+        values.push(
+            serde_json::to_string(&cv)
+                .map_err(|err| ApiError::internal(format!("Serialization error: {err}")))?,
+        );
     }
+
+    // `jsonb` compares numbers by value and ignores the order of keys, so what PHP wrote is equal
+    sqlx::query(
+        "UPDATE koi_collection c SET cached_values = v.cached_values::json \
+         FROM UNNEST($1::text[], $2::text[]) AS v (id, cached_values) \
+         WHERE c.id = v.id::char(36) \
+           AND c.cached_values::jsonb IS DISTINCT FROM v.cached_values::jsonb",
+    )
+    .bind(ids)
+    .bind(values)
+    .execute(&mut **tx)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     Ok(())
 }
@@ -525,6 +587,37 @@ pub async fn recompute_user_albums_cached_values(
 mod tests {
     use super::*;
 
+    fn amount(text: &str) -> BigDecimal {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn writes_exact_totals_in_the_format_of_php() {
+        let mut parent = CollectionCachedValues::empty();
+        let mut child = CollectionCachedValues::empty();
+        let set = |values: &mut CollectionCachedValues, label: &str, total: &str| {
+            let prices = values.prices.get_mut("publicPrices").unwrap();
+            let currencies = prices.0.entry(label.to_string()).or_default();
+            currencies.insert("EUR".to_string(), Amount(amount(total)));
+        };
+        set(&mut parent, "Price", "0.10");
+        set(&mut child, "Price", "0.20");
+        set(&mut child, "Whole", "30.00");
+        set(&mut child, "Zero", "0");
+        set(&mut child, "Long", "12345678901234567890.01");
+        set(&mut child, "Round", &format!("1{}", "0".repeat(30)));
+        set(&mut child, "Tiny", &format!("0.{}1", "0".repeat(30)));
+        parent.merge_child(&child);
+
+        let zeros = "0".repeat(30);
+        assert_eq!(
+            serde_json::to_string(&parent.prices).unwrap(),
+            format!(
+                r#"{{"internalPrices":[],"privatePrices":[],"publicPrices":{{"Long":{{"EUR":12345678901234567890.01}},"Price":{{"EUR":0.3}},"Round":{{"EUR":1{zeros}.0}},"Tiny":{{"EUR":0.{zeros}1}},"Whole":{{"EUR":30.0}},"Zero":{{"EUR":0.0}}}}}}"#
+            )
+        );
+    }
+
     #[test]
     fn aggregates_nested_children_items_and_prices_by_visibility() {
         let tree = vec![
@@ -579,14 +672,14 @@ mod tests {
                 visibility: "public".to_string(),
                 label: "Price".to_string(),
                 currency: "EUR".to_string(),
-                total: 15.5,
+                total: amount("15.5"),
             },
             VisibilityPriceSum {
                 collection_id: "root".to_string(),
                 visibility: "public".to_string(),
                 label: "Price".to_string(),
                 currency: "EUR".to_string(),
-                total: 10.0,
+                total: amount("10.0"),
             },
         ];
 
@@ -599,7 +692,10 @@ mod tests {
         assert_eq!(root.counters["publicCounters"].items, 5);
         assert_eq!(root.counters["privateCounters"].items, 4);
         assert_eq!(root.counters["internalCounters"].items, 5);
-        assert!((root.prices["publicPrices"]["Price"]["EUR"] - 25.5).abs() < f64::EPSILON);
+        assert_eq!(
+            root.prices["publicPrices"].0["Price"]["EUR"].0,
+            amount("25.5")
+        );
 
         let child_pub = &result["child_pub"];
         assert_eq!(child_pub.counters["internalCounters"].children, 1);

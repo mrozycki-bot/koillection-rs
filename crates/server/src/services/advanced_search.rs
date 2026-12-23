@@ -11,6 +11,9 @@ use crate::api::error::ApiError;
 use crate::models::item::ItemRow;
 use crate::routes::items::ITEM_SELECT_COLUMNS_ALIASED;
 
+/// Values that are compared and sorted as numbers. The same values as `is_valid_signed_decimal`.
+pub const NUMBER_PATTERN: &str = "^-?([0-9]+|[0-9]*[.][0-9]+)$";
+
 /// Parameterized PostgreSQL query produced by the Advanced Item Search builder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuiltSearchQuery {
@@ -309,6 +312,12 @@ fn build_datum_filter(
     ));
 
     let is_numeric = matches!(datum_type, "number" | "rating" | "price");
+    // Money is compared exactly
+    let number = if datum_type == "price" {
+        "NUMERIC"
+    } else {
+        "DOUBLE PRECISION"
+    };
     let is_date = datum_type == "date";
     let is_list = matches!(datum_type, "list" | "choice-list");
 
@@ -320,7 +329,7 @@ fn build_datum_filter(
                 validate_numeric(raw_value, path_prefix)?;
                 let p = push_param(params, raw_value.trim().to_string());
                 Ok(format!(
-                    "{alias}.value ~ '^-?[0-9]+(\\.[0-9]+)?$' AND CAST({alias}.value AS DOUBLE PRECISION) = CAST(${p} AS DOUBLE PRECISION)"
+                    "{alias}.value ~ '{NUMBER_PATTERN}' AND CAST({alias}.value AS {number}) = CAST(${p} AS {number})"
                 ))
             } else if is_date {
                 validate_date(raw_value, path_prefix)?;
@@ -338,7 +347,7 @@ fn build_datum_filter(
                 validate_numeric(raw_value, path_prefix)?;
                 let p = push_param(params, raw_value.trim().to_string());
                 Ok(format!(
-                    "{alias}.value ~ '^-?[0-9]+(\\.[0-9]+)?$' AND CAST({alias}.value AS DOUBLE PRECISION) != CAST(${p} AS DOUBLE PRECISION)"
+                    "{alias}.value ~ '{NUMBER_PATTERN}' AND CAST({alias}.value AS {number}) != CAST(${p} AS {number})"
                 ))
             } else if is_date {
                 validate_date(raw_value, path_prefix)?;
@@ -384,7 +393,7 @@ fn build_datum_filter(
                 validate_numeric(raw_value, path_prefix)?;
                 let p = push_param(params, raw_value.trim().to_string());
                 Ok(format!(
-                    "{alias}.value ~ '^-?[0-9]+(\\.[0-9]+)?$' AND CAST({alias}.value AS DOUBLE PRECISION) {cmp} CAST(${p} AS DOUBLE PRECISION)"
+                    "{alias}.value ~ '{NUMBER_PATTERN}' AND CAST({alias}.value AS {number}) {cmp} CAST(${p} AS {number})"
                 ))
             } else if is_date {
                 validate_date(raw_value, path_prefix)?;
@@ -427,7 +436,8 @@ fn datum_value_column(datum_type: &str) -> &'static str {
 
 fn validate_numeric(raw: &str, path_prefix: &str) -> Result<(), ApiError> {
     let trimmed = raw.trim();
-    if trimmed.parse::<f64>().is_err() {
+    // PostgreSQL cannot convert every infinite or too large number
+    if !trimmed.parse::<f64>().is_ok_and(f64::is_finite) {
         return Err(validation_error(
             format!("{path_prefix}.value"),
             format!("Value '{trimmed}' must be a valid number."),
@@ -595,6 +605,19 @@ mod tests {
             )],
         }];
         assert!(build_advanced_search_query("owner-1", &bad_num).is_err());
+
+        for value in ["", "12,50", "1 000", "abc", "NaN", "inf", "1e999"] {
+            let price = datum_filter(None, "Price", "price", "equal", Some(value));
+            let block = SearchBlockDto {
+                id: None,
+                condition: None,
+                filters: vec![price],
+            };
+            assert!(
+                build_advanced_search_query("owner-1", &[block]).is_err(),
+                "{value}"
+            );
+        }
 
         let bad_date = vec![SearchBlockDto {
             id: None,

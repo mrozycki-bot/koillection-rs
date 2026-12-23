@@ -165,6 +165,43 @@ DATUM_JSON="$(curl -sf -X POST http://localhost:8081/api/data \
 DATUM_ID="$(printf '%s' "${DATUM_JSON}" | python3 -c 'import sys, json; print(json.load(sys.stdin)["id"])')"
 echo "Created Legacy PHP datum: ${DATUM_ID}"
 
+# Create priced items in nested collections via Legacy PHP API
+php_create() {
+    curl -sf -X POST "http://localhost:8081/api/$1" \
+        -H "Authorization: Bearer ${PHP_TOKEN}" \
+        -H 'Content-Type: application/ld+json' \
+        -H 'Accept: application/ld+json' \
+        -d "$2" \
+        | python3 -c 'import sys, json; print(json.load(sys.stdin)["id"])'
+}
+php_priced_item() { # collection id, quantity, price, currency
+    local item
+    item="$(php_create items "{\"name\":\"Priced\",\"quantity\":$2,\"collection\":\"/api/collections/$1\"}")"
+    php_create data "{\"type\":\"price\",\"label\":\"Price\",\"value\":\"$3\",\"currency\":\"$4\",\"item\":\"/api/items/${item}\"}" >/dev/null
+}
+PRICED_ID="$(php_create collections '{"title":"Priced","visibility":"public"}')"
+PRICED_CHILD_ID="$(php_create collections "{\"title\":\"Priced child\",\"visibility\":\"public\",\"parent\":\"/api/collections/${PRICED_ID}\"}")"
+php_priced_item "${PRICED_CHILD_ID}" 3 10 EUR
+php_priced_item "${PRICED_CHILD_ID}" 2 .99 EUR
+php_priced_item "${PRICED_CHILD_ID}" 2 500 JPY
+php_priced_item "${PRICED_ID}" 1 0.50 EUR
+
+# xmin changes whenever a row is written, even with the same values
+collection_totals() {
+    docker exec "${PG_CID}" psql -At -U postgres -d koillection -c \
+        "SELECT id, xmin, cached_values FROM koi_collection ORDER BY id"
+}
+PHP_TOTALS="$(collection_totals)"
+printf '%s\n' "${PHP_TOTALS}" | python3 -c '
+import sys, json
+rows = {i: json.loads(v) for i, _, v in (line.split("|", 2) for line in sys.stdin.read().splitlines())}
+child = rows["'"${PRICED_CHILD_ID}"'"]["prices"]["publicPrices"]
+parent = rows["'"${PRICED_ID}"'"]["prices"]["publicPrices"]
+assert child == {"Price": {"EUR": 31.98, "JPY": 1000}}, child
+assert parent == {"Price": {"EUR": 32.48, "JPY": 1000}}, parent
+'
+echo "Legacy PHP calculated the price totals."
+
 # Confirm Legacy PHP created log entries
 PHP_LOGS_COUNT="$(curl -sf http://localhost:8081/api/logs \
     -H "Authorization: Bearer ${PHP_TOKEN}" \
@@ -188,6 +225,15 @@ docker cp "${TMP_DIR}/jwt/public.pem" "${RUST_CID}:/app/config/jwt/public.pem"
 "${COMPOSE[@]}" --profile rust-yew up -d --wait koillection-rust
 
 echo "=== [Drop-In Test] 5/7: Verifying Drop-In Parity on koillection-rs (http://localhost:8082) ==="
+# 0. The first start recalculates the totals. Nothing changed, so no collection is written.
+RUST_TOTALS="$(collection_totals)"
+if [ "${RUST_TOTALS}" != "${PHP_TOTALS}" ]; then
+    echo "ERROR: The first start of koillection-rs changed the totals of Legacy PHP"
+    diff <(echo "${PHP_TOTALS}") <(echo "${RUST_TOTALS}") || true
+    exit 1
+fi
+echo "PASS: Price totals of Legacy PHP are unchanged after the first start."
+
 # 1. Authenticate using existing Legacy PHP password hash & Legacy PHP encrypted JWT keypair
 RUST_TOKEN="$(curl -sf -X POST http://localhost:8082/api/authentication_token \
     -H 'Content-Type: application/json' \

@@ -27,6 +27,7 @@ use crate::routes::collections::{
     extract_multipart_file, hydrate_collection_dtos, COLLECTION_SELECT_COLUMNS,
 };
 use crate::routes::tags::{AutocompleteQuery, TAG_SELECT_COLUMNS_ALIASED};
+use crate::services::advanced_search::NUMBER_PATTERN;
 use crate::services::cached_values::recompute_user_collections_cached_values;
 use crate::services::logging::{log_create, log_delete, CLASS_ITEM};
 use crate::services::source_address::{new_source_address, updated_source_address};
@@ -68,14 +69,14 @@ pub fn push_item_order_clause(
         }
         Some(custom_label) => {
             // Sort by matching datum value on the item (numeric when numeric/price/rating, else text)
-            qb.push(
+            qb.push(format!(
                 " ORDER BY (SELECT CASE \
-                    WHEN d.type IN ('number', 'price', 'rating') AND d.value ~ '^-?[0-9]+(\\.[0-9]+)?$' \
+                    WHEN d.type IN ('number', 'price', 'rating') AND d.value ~ '{NUMBER_PATTERN}' \
                     THEN LPAD(FLOOR(d.value::numeric + 1000000000)::text, 20, '0') || '.' || \
                          RPAD(COALESCE(SPLIT_PART(d.value, '.', 2), '0'), 6, '0') \
                     ELSE LOWER(COALESCE(d.value, '')) END \
-                  FROM koi_datum d WHERE d.item_id = i.id AND d.label = ",
-            );
+                  FROM koi_datum d WHERE d.item_id = i.id AND d.label = "
+            ));
             qb.push_bind(custom_label.to_string());
             qb.push(format!(
                 " ORDER BY d.position ASC NULLS LAST, d.id ASC LIMIT 1) {dir} NULLS LAST, LOWER(i.name) ASC, i.id ASC"
@@ -578,7 +579,8 @@ pub async fn update_item(
     if visibility_changed {
         cascade_item_data_visibility(&mut tx, &trimmed_id, final_visibility).await?;
     }
-    if visibility_changed || collection_changed {
+    // Price totals count each copy
+    if visibility_changed || collection_changed || quantity != existing.quantity {
         recompute_user_collections_cached_values(&mut tx, &owner_id).await?;
     }
 

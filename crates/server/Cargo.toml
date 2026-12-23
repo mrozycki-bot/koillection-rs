@@ -32,8 +32,8 @@ rustix = { version = "1", features = ["process"] }
 rsa = { version = "0.9", features = ["pem"] }
 scraper = "0.22"
 serde.workspace = true
-serde_json.workspace = true
-sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "mysql", "chrono", "json", "migrate"] }
+serde_json = { workspace = true, features = ["raw_value"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "mysql", "chrono", "json", "migrate", "bigdecimal"] }
 sxd-document = "0.3"
 sxd-xpath = "0.4"
 tempfile = "3"
