@@ -3,6 +3,7 @@ pub mod datum_display;
 pub mod datum_editor;
 pub mod features;
 pub mod form_state;
+pub mod host_key_card;
 pub mod layout;
 pub mod page_task;
 pub mod paged_list;

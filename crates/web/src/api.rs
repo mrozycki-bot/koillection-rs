@@ -10,25 +10,26 @@ use koillection_shared::{
     AuthSessionResponse, AuthStatusResponse, AutocompleteResultDto, BatchTaggingRequest,
     BatchTaggingResponse, BreadcrumbItem, ChoiceListCreateRequest, ChoiceListDto,
     ChoiceListUpdateRequest, CollectionCreateRequest, CollectionDeleteImpactDto, CollectionDto,
-    CollectionUpdateRequest, DatumCreateRequest, DatumDto, DatumLabelOptionDto, DatumUpdateRequest,
-    DeleteUnusedTagsResponse, DisplayConfigurationPatch, DisplayConfigurationSpaDto,
-    FieldCreateRequest, FieldDto, FieldUpdateRequest, FirstConnectionRequest,
-    GenerateSshKeyResponse, GitHubPagesActionResponse, GitHubPagesConfigDto,
-    GitHubPagesVisibilityCheckRequest, GitHubPagesVisibilityCheckResponse, GuessItemNameResponse,
-    HydraCollection, ImportDraftDto, ImportExecuteRequest, ImportJobDto, ImportMappingRequest,
-    ImportPreviewDto, InventoryCheckRequest, InventoryCreateRequest, InventoryDto,
-    ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemUpdateRequest, LoanCreateRequest,
-    LoanDto, LogDto, LoginRequest, MeDto, MeUpdateRequest, PhotoCreateRequest, PhotoDto,
-    PhotoUpdateRequest, PrintableListDto, PublicConfigDto, RootDisplayConfigurationsResponse,
-    ScrapeRequest, ScrapeResultDto, ScraperCreateRequest, ScraperDto, ScraperUpdateRequest,
-    SearchCreateRequest, SearchDto, SearchExecuteRequest, SearchExecuteResponse, SearchResultsDto,
-    SearchSection, SearchUpdateRequest, SharedAlbumDetailDto, SharedCollectionDetailDto,
-    SharedFeaturesDto, SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto,
-    SharedWishlistDetailDto, SignatureDto, SortWishesRequest, StatisticsDto, SuggestedFieldDto,
-    TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest,
-    TagCreateRequest, TagDto, TagUpdateRequest, TagUsagePageDto, TemplateCreateRequest,
-    TemplateDto, TemplateUpdateRequest, TransferWishRequest, TriggerGitHubPagesExportRequest,
-    UnusedTagsDto, UpdateGitHubPagesConfigRequest, WishCreateRequest, WishDto, WishUpdateRequest,
+    CollectionUpdateRequest, ConfirmGitHostKeyRequest, DatumCreateRequest, DatumDto,
+    DatumLabelOptionDto, DatumUpdateRequest, DeleteUnusedTagsResponse, DisplayConfigurationPatch,
+    DisplayConfigurationSpaDto, FieldCreateRequest, FieldDto, FieldUpdateRequest,
+    FirstConnectionRequest, GenerateSshKeyResponse, GitHubPagesActionResponse,
+    GitHubPagesConfigDto, GitHubPagesVisibilityCheckRequest, GitHubPagesVisibilityCheckResponse,
+    GuessItemNameResponse, HydraCollection, ImportDraftDto, ImportExecuteRequest, ImportJobDto,
+    ImportMappingRequest, ImportPreviewDto, InventoryCheckRequest, InventoryCreateRequest,
+    InventoryDto, ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemUpdateRequest,
+    LoanCreateRequest, LoanDto, LogDto, LoginRequest, MeDto, MeUpdateRequest, PhotoCreateRequest,
+    PhotoDto, PhotoUpdateRequest, PrintableListDto, PublicConfigDto,
+    RootDisplayConfigurationsResponse, ScrapeRequest, ScrapeResultDto, ScraperCreateRequest,
+    ScraperDto, ScraperUpdateRequest, SearchCreateRequest, SearchDto, SearchExecuteRequest,
+    SearchExecuteResponse, SearchResultsDto, SearchSection, SearchUpdateRequest,
+    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedFeaturesDto, SharedItemDetailDto,
+    SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest,
+    StatisticsDto, SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest,
+    TagCategoryDto, TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest,
+    TagUsagePageDto, TemplateCreateRequest, TemplateDto, TemplateUpdateRequest,
+    TransferWishRequest, TriggerGitHubPagesExportRequest, UnusedTagsDto,
+    UpdateGitHubPagesConfigRequest, WishCreateRequest, WishDto, WishUpdateRequest,
     WishlistCreateRequest, WishlistDeleteImpactDto, WishlistDto, WishlistUpdateRequest,
     WEB_APP_HEADER,
 };
@@ -1237,6 +1238,15 @@ pub async fn test_github_pages_connection() -> Result<GitHubPagesActionResponse,
     post_json(
         "/api/exports/github-pages/test-connection",
         &serde_json::json!({}),
+    )
+    .await
+}
+
+/// Trusts the key of the SSH server that `test_github_pages_connection` returned.
+pub async fn confirm_github_pages_host_key(key: String) -> Result<GitHubPagesConfigDto, String> {
+    put_json(
+        "/api/exports/github-pages/host-key",
+        &ConfirmGitHostKeyRequest { key },
     )
     .await
 }

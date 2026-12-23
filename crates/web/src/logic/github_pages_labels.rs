@@ -1,11 +1,15 @@
 //! Labels of the GitHub Pages export page.
 
-use koillection_shared::{VisibilityWarningItemDto, GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION};
+use koillection_shared::{
+    VisibilityWarningItemDto, GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION,
+    GITHUB_PAGES_STATUS_NEEDS_HOST_KEY,
+};
 
 pub fn status_label(status: Option<&str>) -> &str {
     match status {
         None => "Never run",
         Some(GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION) => "Needs your confirmation",
+        Some(GITHUB_PAGES_STATUS_NEEDS_HOST_KEY) => "Waiting for you to confirm the server's key",
         Some(other) => other,
     }
 }
@@ -16,6 +20,16 @@ pub fn warning_label(w: &VisibilityWarningItemDto) -> String {
         other => other,
     };
     format!("[{kind}] {} ({})", w.name, w.visibility)
+}
+
+/// The file on an SSH server that holds the key, for `ssh-keygen -lf`.
+pub fn host_key_file(algorithm: &str) -> String {
+    let kind = match algorithm {
+        "ssh-rsa" => "rsa",
+        other if other.starts_with("ecdsa-") => "ecdsa",
+        _ => "ed25519",
+    };
+    format!("/etc/ssh/ssh_host_{kind}_key.pub")
 }
 
 /// Whether an export to this address sends the access token without encryption.
@@ -45,6 +59,21 @@ mod tests {
             "Needs your confirmation"
         );
         assert_eq!(status_label(Some("success")), "success");
+        assert_eq!(
+            status_label(Some(GITHUB_PAGES_STATUS_NEEDS_HOST_KEY)),
+            "Waiting for you to confirm the server's key"
+        );
+    }
+
+    #[test]
+    fn host_key_file_follows_the_algorithm() {
+        for (algorithm, file) in [
+            ("ssh-ed25519", "/etc/ssh/ssh_host_ed25519_key.pub"),
+            ("ssh-rsa", "/etc/ssh/ssh_host_rsa_key.pub"),
+            ("ecdsa-sha2-nistp256", "/etc/ssh/ssh_host_ecdsa_key.pub"),
+        ] {
+            assert_eq!(host_key_file(algorithm), file);
+        }
     }
 
     #[test]

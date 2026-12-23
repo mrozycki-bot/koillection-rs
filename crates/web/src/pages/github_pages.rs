@@ -17,6 +17,7 @@ use crate::components::features::IfFeature;
 use crate::components::form_state::{
     list_or_warning, view_load_error, view_loading, view_warnings,
 };
+use crate::components::host_key_card::{HostKeyCard, UnconfirmedHostKey};
 use crate::components::layout::AppLayout;
 use crate::logic::github_pages_labels::{sends_token_unencrypted, status_label, warning_label};
 use crate::router::Route;
@@ -67,6 +68,7 @@ pub fn github_pages_export_page() -> Html {
     let pending_confirm_warnings = use_state(|| Option::<Vec<VisibilityWarningItemDto>>::None);
     let pending_confirm_msg = use_state(|| Option::<String>::None);
     let pending_confirm_token = use_state(|| Option::<String>::None);
+    let host_key = use_state(|| Option::<UnconfirmedHostKey>::None);
     let confirm_box = use_node_ref();
     {
         // The review button is at the top of the page, far from the confirmation box
@@ -214,6 +216,7 @@ pub fn github_pages_export_page() -> Html {
         let debounce_seconds = debounce_seconds.clone();
         let pending_confirm_warnings = pending_confirm_warnings.clone();
         let pending_confirm_msg = pending_confirm_msg.clone();
+        let host_key = host_key.clone();
 
         Callback::from(move |ev: SubmitEvent| {
             ev.prevent_default();
@@ -222,6 +225,7 @@ pub fn github_pages_export_page() -> Html {
             notice.set(None);
             pending_confirm_warnings.set(None);
             pending_confirm_msg.set(None);
+            host_key.set(None);
 
             let pat_opt = if *clear_pat {
                 Some(String::new())
@@ -358,29 +362,83 @@ pub fn github_pages_export_page() -> Html {
     };
 
     // Test connection handler
-    let on_test_connection = {
+    let test_connection = {
         let testing = testing.clone();
         let error = error.clone();
         let notice = notice.clone();
+        let host_key = host_key.clone();
 
-        Callback::from(move |_: MouseEvent| {
+        Callback::from(move |()| {
             testing.set(true);
             error.set(None);
             notice.set(None);
+            host_key.set(None);
 
             let testing = testing.clone();
             let error = error.clone();
             let notice = notice.clone();
+            let host_key = host_key.clone();
 
             spawn_local(async move {
                 match api::test_github_pages_connection().await {
                     Ok(resp) if resp.ok => notice.set(Some(resp.message)),
-                    Ok(resp) => error.set(Some(resp.message)),
+                    Ok(resp) => match resp.host_key {
+                        Some(key) => host_key.set(Some(UnconfirmedHostKey {
+                            message: resp.message,
+                            key,
+                            previous_fingerprint: resp.previous_fingerprint,
+                        })),
+                        None => error.set(Some(resp.message)),
+                    },
                     Err(e) => error.set(Some(e)),
                 }
                 testing.set(false);
             });
         })
+    };
+    let on_test_connection = {
+        let test_connection = test_connection.clone();
+        Callback::from(move |_: MouseEvent| test_connection.emit(()))
+    };
+
+    // Trusts exactly the key that is shown, and then tests the login
+    let on_confirm_host_key = {
+        let testing = testing.clone();
+        let error = error.clone();
+        let config = config.clone();
+        let host_key = host_key.clone();
+
+        Callback::from(move |_: MouseEvent| {
+            let Some(shown) = (*host_key).clone() else {
+                return;
+            };
+            testing.set(true);
+            error.set(None);
+
+            let testing = testing.clone();
+            let error = error.clone();
+            let config = config.clone();
+            let host_key = host_key.clone();
+            let test_connection = test_connection.clone();
+
+            spawn_local(async move {
+                match api::confirm_github_pages_host_key(shown.key.key).await {
+                    Ok(updated) => {
+                        config.set(Some(updated));
+                        test_connection.emit(());
+                    }
+                    Err(e) => {
+                        host_key.set(None);
+                        error.set(Some(e));
+                        testing.set(false);
+                    }
+                }
+            });
+        })
+    };
+    let on_cancel_host_key = {
+        let host_key = host_key.clone();
+        Callback::from(move |_: MouseEvent| host_key.set(None))
     };
 
     // Trigger manual export handler (optionally confirming non-public content)
@@ -475,6 +533,7 @@ pub fn github_pages_export_page() -> Html {
         c.last_export_status.as_deref() == Some(GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION)
             && !c.respect_public_visibility_only
     });
+    let needs_host_key = config.as_ref().is_some_and(|c| c.needs_host_key);
     let git_available = config.as_ref().map(|c| c.git_available).unwrap_or(true);
     let has_pat_token = config.as_ref().map(|c| c.has_pat_token).unwrap_or(false);
     let has_ssh_key = config
@@ -529,6 +588,34 @@ pub fn github_pages_export_page() -> Html {
                                 data-testid="gh-review-non-public-btn"
                             >
                                 {"Review Non-Public Content"}
+                            </button>
+                        </div>
+                    </div>
+                }
+
+                if let Some(ref unconfirmed) = *host_key {
+                    <HostKeyCard
+                        unconfirmed={unconfirmed.clone()}
+                        busy={*testing}
+                        on_confirm={on_confirm_host_key}
+                        on_cancel={on_cancel_host_key}
+                    />
+                } else if needs_host_key {
+                    <div
+                        data-testid="gh-needs-host-key"
+                        style="margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: #fffbeb; color: #92400e; border: 1px solid #f59e0b;"
+                    >
+                        <strong>{"Exports wait until you confirm the key of your git server. "}</strong>
+                        {"The key proves that Koillection sends your export to the right server. Without your confirmation, nothing is published."}
+                        <div class="page-actions" style="margin-top: 0.6rem;">
+                            <button
+                                type="button"
+                                class="btn btn-primary btn-sm"
+                                disabled={*testing || !git_available}
+                                onclick={on_test_connection.clone()}
+                                data-testid="gh-check-host-key-btn"
+                            >
+                                { if *testing { "Checking..." } else { "Check the Server's Key" } }
                             </button>
                         </div>
                     </div>
@@ -773,6 +860,12 @@ pub fn github_pages_export_page() -> Html {
                                                 value={pub_key.clone()}
                                             />
                                         </div>
+                                    }
+
+                                    if let Some(key) = config.as_ref().and_then(|c| c.ssh_host_key.as_ref()) {
+                                        <p data-testid="gh-confirmed-host-key" style="font-size:0.85rem;overflow-wrap:anywhere;">
+                                            {"Confirmed key of "}<code>{ &key.server }</code>{": "}<code>{ &key.fingerprint }</code>
+                                        </p>
                                     }
 
                                     <label for="gh-ssh-key" style="font-size:0.9rem;">{"Or paste an existing SSH Private Key (optional)"}</label>
