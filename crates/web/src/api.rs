@@ -1119,6 +1119,8 @@ pub async fn scrape_file(
         .map_err(|_| "Failed to append scrapImage".to_string())?;
     form.append_with_str("scrapPrice", if scrap_price { "true" } else { "false" })
         .map_err(|_| "Failed to append scrapPrice".to_string())?;
+    form.append_with_str("downloadImage", "true")
+        .map_err(|_| "Failed to append downloadImage".to_string())?;
 
     post_form(&format!("/api/scrapers/{scraper_id}/scrape"), form).await
 }

@@ -2,15 +2,17 @@ use koillection_shared::{
     wishlist_iri, Feature, ScrapeResultDto, WishCreateRequest, WishDto, WishUpdateRequest,
 };
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
+use web_sys::{HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::datum_editor::apply_scraped_image;
 use crate::components::features::IfFeature;
-use crate::components::form_state::{image_error, use_load, use_page_open};
+use crate::components::form_state::{image_error, use_edited, use_load, use_page_open};
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
+use crate::components::scraped_image::{view_scraped_image, UploadChoice};
 use crate::logic::changes::{changed, changed_source, changed_text, linked_id, non_blank};
 use crate::router::Route;
 
@@ -76,7 +78,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
     let comment = use_state(|| initial(|w| w.comment.as_deref().unwrap_or_default(), ""));
     let visibility = use_state(|| initial(|w| &w.visibility, "public"));
     let delete_image = use_state(|| false);
-    let selected_file = use_state(|| None::<File>);
+    let image = use_edited(UploadChoice::default);
     // Only what was scraped in this form. The saved address stays without it.
     let scraped_from_url = use_state(|| None::<String>);
     let submitting = use_state(|| false);
@@ -92,7 +94,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
         let comment = comment.clone();
         let visibility = visibility.clone();
         let delete_image = delete_image.clone();
-        let selected_file = selected_file.clone();
+        let image = image.clone();
         let scraped_from_url = scraped_from_url.clone();
         let submitting = submitting.clone();
         let error = error.clone();
@@ -111,7 +113,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
             let comment = comment.clone();
             let visibility = visibility.clone();
             let delete_image = delete_image.clone();
-            let selected_file = selected_file.clone();
+            let image = image.clone();
             let scraped_from_url = scraped_from_url.clone();
             let submitting = submitting.clone();
             let error = error.clone();
@@ -132,8 +134,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
                             visibility: changed(&old.visibility, &*visibility),
                             position: None,
                             // A new image replaces the old one, which stays if the upload fails
-                            delete_image: (*delete_image && selected_file.is_none())
-                                .then_some(true),
+                            delete_image: (*delete_image && image.file().is_none()).then_some(true),
                             scraped_from_url: changed_source(
                                 old.scraped_from_url.as_deref(),
                                 scraped_from_url.as_deref(),
@@ -158,7 +159,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
                     let id = wish.id.clone();
                     // A retry after a failed upload must not create the wish again
                     saved.set(Some(wish));
-                    if let Some(ref file) = *selected_file {
+                    if let Some(file) = image.file() {
                         api::upload_wish_image(&id, file)
                             .await
                             .map_err(|err| image_error("wish", &err))?;
@@ -201,7 +202,9 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
         let name = name.clone();
         let price = price.clone();
         let url = url.clone();
+        let image = image.clone();
         Callback::from(move |res: ScrapeResultDto| {
+            apply_scraped_image(res.image_data_url.as_deref(), &image);
             if let Some(scraped_name) = res.name.filter(|s| !s.trim().is_empty()) {
                 name.set(scraped_name);
             }
@@ -368,14 +371,18 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
                             accept="image/png,image/jpeg,image/webp,image/avif"
                             data-testid="wish-image-input"
                             onchange={{
-                                let selected_file = selected_file.clone();
+                                let image = image.clone();
                                 Callback::from(move |e: Event| {
                                     let input: HtmlInputElement = e.target_unchecked_into();
                                     let file = input.files().and_then(|fl| fl.get(0));
-                                    selected_file.set(file);
+                                    image.edit(move |image| image.choose(file));
                                 })
                             }}
                         />
+                        { view_scraped_image(&image, "wish-scraped-image", {
+                            let image = image.clone();
+                            Callback::from(move |()| image.edit(|image| image.set_scraped(None)))
+                        }) }
                     </div>
 
                     <div class="form-actions">

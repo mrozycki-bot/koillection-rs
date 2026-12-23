@@ -3,7 +3,7 @@ use koillection_shared::{
     Feature, ScrapeResultDto, TemplateDto,
 };
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{File, HtmlInputElement, HtmlSelectElement};
+use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
@@ -18,6 +18,7 @@ use crate::components::form_state::{
 };
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
+use crate::components::scraped_image::{view_scraped_image, UploadChoice};
 use crate::logic::changes::{
     changed, changed_color, changed_link, changed_source, link, linked_id, non_blank,
 };
@@ -100,7 +101,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
     let default_template_id =
         use_state(|| initial(|c| linked_id(c.items_default_template.as_deref()), ""));
     let delete_image = use_state(|| false);
-    let selected_file = use_state(|| None::<File>);
+    let image = use_edited(UploadChoice::default);
     let drafts = use_edited(|| data.drafts.clone());
     // Only what was scraped in this form. The saved address stays without it.
     let scraped_from_url = use_state(|| None::<String>);
@@ -116,7 +117,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
         let color = color.clone();
         let default_template_id = default_template_id.clone();
         let delete_image = delete_image.clone();
-        let selected_file = selected_file.clone();
+        let image = image.clone();
         let drafts = drafts.clone();
         let scraped_from_url = scraped_from_url.clone();
         let submitting = submitting.clone();
@@ -135,7 +136,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
             let color = color.clone();
             let default_template_id = default_template_id.clone();
             let delete_image = delete_image.clone();
-            let selected_file = selected_file.clone();
+            let image = image.clone();
             let drafts = drafts.clone();
             let scraped_from_url = scraped_from_url.clone();
             let submitting = submitting.clone();
@@ -158,8 +159,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                             color: changed_color(&old.color, &color),
                             visibility: changed(&old.visibility, &*visibility),
                             // A new image replaces the old one, which stays if the upload fails
-                            delete_image: (*delete_image && selected_file.is_none())
-                                .then_some(true),
+                            delete_image: (*delete_image && image.file().is_none()).then_some(true),
                             children_display_configuration: None,
                             items_display_configuration: changed_mode_patch(
                                 &old.items_display_configuration.display_mode,
@@ -189,12 +189,13 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                     };
                     let id = collection.id.clone();
                     saved.set(Some(collection));
-                    if let Some(ref file) = *selected_file {
+                    if let Some(file) = image.file() {
                         let uploaded = api::upload_collection_image(&id, file)
                             .await
                             .map_err(|err| image_error("collection", &err))?;
                         saved.set(Some(uploaded));
-                        selected_file.set(None);
+                        let uploaded = file.clone();
+                        image.edit(move |image| image.mark_uploaded(&uploaded));
                     }
                     delete_image.set(false);
                     save_drafts(DataOwner::Collection(&id), &drafts)
@@ -233,8 +234,9 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
         let scraped_from_url = scraped_from_url.clone();
         let title = title.clone();
         let drafts = drafts.clone();
+        let image = image.clone();
         Callback::from(move |res: ScrapeResultDto| {
-            apply_scraped(res, &title, &drafts, &scraped_from_url)
+            apply_scraped(res, &title, &drafts, &image, &scraped_from_url)
         })
     };
 
@@ -370,14 +372,18 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                                 accept="image/*"
                                 data-testid="collection-image-input"
                                 onchange={{
-                                    let selected_file = selected_file.clone();
+                                    let image = image.clone();
                                     Callback::from(move |e: Event| {
                                         let input: HtmlInputElement = e.target_unchecked_into();
                                         let file = input.files().and_then(|fl| fl.get(0));
-                                        selected_file.set(file);
+                                        image.edit(move |image| image.choose(file));
                                     })
                                 }}
                             />
+                            { view_scraped_image(&image, "collection-scraped-image", {
+                                let image = image.clone();
+                                Callback::from(move |()| image.edit(|image| image.set_scraped(None)))
+                            }) }
                         </div>
                         <IfFeature feature={Feature::Templates}>
                             <div class="form-group">

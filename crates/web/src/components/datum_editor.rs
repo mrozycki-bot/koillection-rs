@@ -11,6 +11,9 @@ use crate::components::features::IfFeature;
 use crate::components::form_state::{
     list_or_warning, unlisted_option, use_edited, use_load, view_warnings, Edited, UNLISTED_ENTRY,
 };
+use crate::components::scraped_image::{
+    scraped_image, view_scraped_image, ScrapedImage, UploadChoice,
+};
 use crate::logic::changes::{linked_id, non_blank};
 use crate::logic::datum_draft::{self, NewField};
 use crate::logic::datum_value::{choice_options, toggle_choice};
@@ -23,6 +26,7 @@ pub fn apply_scraped(
     result: ScrapeResultDto,
     name: &UseStateHandle<String>,
     drafts: &Edited<DraftList>,
+    image: &Edited<UploadChoice>,
     scraped_from_url: &UseStateHandle<Option<String>>,
 ) {
     if result.scraped_url.is_some() {
@@ -31,8 +35,28 @@ pub fn apply_scraped(
     if let Some(scraped_name) = result.name.as_deref().and_then(non_blank) {
         name.set(scraped_name);
     }
+    apply_scraped_image(result.image_data_url.as_deref(), image);
     let data = result.data;
-    drafts.edit(move |list| list.apply_scraped(data));
+    let images: Vec<(String, ScrapedImage)> = data
+        .iter()
+        .filter_map(|datum| {
+            let image = scraped_image(datum.image_data_url.as_deref()?)?;
+            Some((datum.label.clone(), image))
+        })
+        .collect();
+    drafts.edit(move |list| {
+        list.apply_scraped(data);
+        for (label, image) in images {
+            list.set_scraped_image(&label, image);
+        }
+    });
+}
+
+/// Offers the scraped main image to a form. Without one, the form keeps what it has.
+pub fn apply_scraped_image(data_url: Option<&str>, image: &Edited<UploadChoice>) {
+    if let Some(scraped) = data_url.and_then(scraped_image) {
+        image.edit(move |image| image.set_scraped(Some(scraped)));
+    }
 }
 
 /// Lists to choose from in the editor.
@@ -434,7 +458,7 @@ fn render_value_input(
                     let file = input.files().and_then(|fl| fl.get(0));
                     drafts.edit(move |list| {
                         if let Some(row) = list.row_mut(key) {
-                            row.pending_file = file;
+                            row.upload.choose(file);
                         }
                     });
                 })
@@ -448,6 +472,18 @@ fn render_value_input(
                         data-testid={format!("datum-file-{idx}")}
                         onchange={on_file}
                     />
+                    { view_scraped_image(
+                        &draft.upload,
+                        &format!("datum-scraped-image-{idx}"),
+                        {
+                            let drafts = drafts.clone();
+                            Callback::from(move |()| drafts.edit(move |list| {
+                                if let Some(row) = list.row_mut(key) {
+                                    row.upload.set_scraped(None);
+                                }
+                            }))
+                        },
+                    ) }
                     if let Some(media) = draft.existing_media() {
                         <small class="text-muted">{ format!("Current: {media}") }</small>
                     }
@@ -714,7 +750,7 @@ async fn save_draft(
         id
     };
 
-    let Some(ref file) = row.pending_file else {
+    let Some(file) = row.upload.file() else {
         return Ok(());
     };
     let saved = match row.datum_type.as_str() {
@@ -727,10 +763,7 @@ async fn save_draft(
     let uploaded = file.clone();
     drafts.edit(move |list| {
         if let Some(row) = list.row_mut(key) {
-            // The user may have chosen another file in the meantime
-            if row.pending_file.as_ref() == Some(&uploaded) {
-                row.pending_file = None;
-            }
+            row.upload.mark_uploaded(&uploaded);
         }
     });
     Ok(())

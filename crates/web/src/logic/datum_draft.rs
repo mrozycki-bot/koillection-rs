@@ -7,6 +7,7 @@ use koillection_shared::{
 
 use crate::logic::changes::{changed, changed_link, link, linked_id, non_blank, positions};
 use crate::logic::datum_value::{scraped_value, value_to_save};
+use crate::logic::upload_choice::{ScrapedImage, UploadChoice};
 
 /// Editable form of a `Datum`. `F` is the type of a file to upload.
 #[derive(Clone, PartialEq)]
@@ -20,7 +21,7 @@ pub struct DraftDatum<F> {
     pub currency: String,
     pub choice_list_id: String,
     pub visibility: String,
-    pub pending_file: Option<F>,
+    pub upload: UploadChoice<F>,
     /// What the server has, `None` for a new field.
     pub saved: Option<DatumDto>,
 }
@@ -39,7 +40,7 @@ impl<F> DraftDatum<F> {
             currency: String::new(),
             choice_list_id: String::new(),
             visibility: "public".to_string(),
-            pending_file: None,
+            upload: UploadChoice::default(),
             saved: None,
         }
     }
@@ -53,7 +54,7 @@ impl<F> DraftDatum<F> {
             currency: dto.currency.clone().unwrap_or_default(),
             choice_list_id: linked_id(dto.choice_list.as_deref()).to_string(),
             visibility: dto.visibility.clone(),
-            pending_file: None,
+            upload: UploadChoice::default(),
             saved: Some(dto.clone()),
         }
     }
@@ -261,6 +262,17 @@ impl<F> DraftList<F> {
         }
     }
 
+    /// Offers a scraped image to the image field with this label.
+    pub fn set_scraped_image(&mut self, label: &str, image: ScrapedImage<F>) {
+        let row = self
+            .rows
+            .iter_mut()
+            .find(|row| row.datum_type == "image" && row.label.eq_ignore_ascii_case(label));
+        if let Some(row) = row {
+            row.upload.set_scraped(Some(image));
+        }
+    }
+
     pub fn move_up(&mut self, key: u32) {
         if let Some(index) = self.index(key).filter(|index| *index > 0) {
             self.rows.swap(index - 1, index);
@@ -353,6 +365,7 @@ mod tests {
             datum_type: datum_type.to_string(),
             value: value.map(str::to_string),
             image_url: None,
+            image_data_url: None,
             position: 0,
         }
     }
@@ -422,6 +435,28 @@ mod tests {
         ]);
         let values: Vec<&str> = list.rows().iter().map(|r| r.value.as_str()).collect();
         assert_eq!(values, [r#"["D, E"]"#, "Text", "", "412"]);
+    }
+
+    #[test]
+    fn scraped_images_go_to_image_fields() {
+        let mut list = Drafts::from_dtos(&[
+            dto("a", "image", None, 0),
+            dto("b", "text", Some("Text"), 1),
+        ]);
+        let image = || ScrapedImage {
+            file: (),
+            preview: "data:".into(),
+        };
+        list.apply_scraped(vec![scraped("New", "image", None)]);
+        for label in ["label A", "Label b", "New"] {
+            list.set_scraped_image(label, image());
+        }
+        let uploads: Vec<bool> = list
+            .rows()
+            .iter()
+            .map(|row| row.upload.file().is_some())
+            .collect();
+        assert_eq!(uploads, [true, false, true]);
     }
 
     #[test]

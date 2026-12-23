@@ -16,4 +16,5 @@ pub mod item_changes;
 pub mod paging;
 pub mod search_builder;
 pub mod template_changes;
+pub mod upload_choice;
 pub mod url_pattern;

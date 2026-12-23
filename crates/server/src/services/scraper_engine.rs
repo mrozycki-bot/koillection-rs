@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::LazyLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use ego_tree::NodeRef;
@@ -15,6 +15,9 @@ use sxd_xpath::nodeset::Node as XPathNode;
 use sxd_xpath::{Context, Factory, Value as XPathValue};
 use url::Url;
 
+use crate::services::image_download::{
+    download_image, DownloadedImage, ImageDownloadError, IMAGE_DOWNLOAD_LIMITS,
+};
 use crate::services::ssrf::{ssrf_safe_get, AllowedLocalServers, DownloadLimits, FetchedResource};
 use crate::services::text_encoding::{decode_html, decode_json};
 
@@ -49,6 +52,12 @@ static PRICE_DECIMAL_RE: LazyLock<Regex> =
 static WISH_PRICE_STRIP_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[^0-9.,-]+").expect("valid wish price strip regex"));
 
+/// For all images of one scrape together. They stay in memory until the answer is sent.
+const SCRAPE_IMAGE_LIMITS: DownloadLimits = DownloadLimits {
+    max_bytes: 20 * 1024 * 1024,
+    timeout: Duration::from_secs(30),
+};
+
 /// Abstraction over HTTP fetching so unit tests can inject a deterministic mock transport.
 pub trait ScrapeTransport: Send + Sync {
     fn fetch<'a>(
@@ -56,6 +65,12 @@ pub trait ScrapeTransport: Send + Sync {
         url: &'a str,
         headers: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = Result<FetchedResource, String>> + Send + 'a>>;
+
+    fn fetch_image<'a>(
+        &'a self,
+        url: &'a str,
+        limits: DownloadLimits,
+    ) -> Pin<Box<dyn Future<Output = Result<DownloadedImage, ImageDownloadError>> + Send + 'a>>;
 }
 
 /// Production HTTP transport using the SSRF-guarded `reqwest` client.
@@ -75,6 +90,15 @@ impl ScrapeTransport for LiveScrapeTransport {
                 .await
                 .map_err(|err| format!("Scraping error: {err}"))
         })
+    }
+
+    fn fetch_image<'a>(
+        &'a self,
+        url: &'a str,
+        limits: DownloadLimits,
+    ) -> Pin<Box<dyn Future<Output = Result<DownloadedImage, ImageDownloadError>> + Send + 'a>>
+    {
+        Box::pin(download_image(url, limits, &self.allowed_local_servers))
     }
 }
 
@@ -169,24 +193,48 @@ pub async fn execute_scrape<T: ScrapeTransport>(
     }
 
     if opts.download_image {
-        if let Some(ref img_url) = result.image {
-            if let Ok(fetched) = transport.fetch(img_url, &[]).await {
-                if fetched.status < 400 && !fetched.body.is_empty() {
-                    let mime = fetched
-                        .content_type
-                        .as_deref()
-                        .and_then(|ct| ct.split(';').next())
-                        .map(str::trim)
-                        .filter(|ct| ct.starts_with("image/"))
-                        .unwrap_or("image/jpeg");
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&fetched.body);
-                    result.image_data_url = Some(format!("data:{mime};base64,{b64}"));
-                }
-            }
-        }
+        download_images(&mut result, transport, SCRAPE_IMAGE_LIMITS).await;
     }
 
     Ok(result)
+}
+
+/// Downloads the images that were found, one after the other. `limits` apply to all of them
+/// together. An image that cannot be downloaded only adds a warning.
+async fn download_images<T: ScrapeTransport>(
+    result: &mut ScrapeResultDto,
+    transport: &T,
+    limits: DownloadLimits,
+) {
+    let deadline = Instant::now() + limits.timeout;
+    let mut free_bytes = limits.max_bytes;
+
+    let main = result.image.as_deref().map(|address| {
+        let name = "The image".to_string();
+        (name, address, &mut result.image_data_url)
+    });
+    let fields = result.data.iter_mut().filter_map(|datum| {
+        let name = format!("The image of \"{}\"", datum.label);
+        Some((name, datum.image_url.as_deref()?, &mut datum.image_data_url))
+    });
+    for (name, address, data_url) in main.into_iter().chain(fields) {
+        let limits = DownloadLimits {
+            max_bytes: IMAGE_DOWNLOAD_LIMITS.max_bytes.min(free_bytes),
+            timeout: IMAGE_DOWNLOAD_LIMITS
+                .timeout
+                .min(deadline.saturating_duration_since(Instant::now())),
+        };
+        match transport.fetch_image(address, limits).await {
+            Ok(image) => {
+                free_bytes = free_bytes.saturating_sub(image.bytes.len());
+                let encoded = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
+                *data_url = Some(format!("data:{};base64,{encoded}", image.mime_type));
+            }
+            Err(err) => result
+                .warnings
+                .push(format!("{name} could not be downloaded: {err}")),
+        }
+    }
 }
 
 fn scrape_html(
@@ -244,6 +292,7 @@ fn scrape_html(
             datum_type: path.path_type.clone(),
             value,
             image_url,
+            image_data_url: None,
             position: path.position,
         });
     }
@@ -255,6 +304,7 @@ fn scrape_html(
         price,
         scraped_url: None,
         data,
+        warnings: Vec::new(),
     })
 }
 
@@ -315,6 +365,7 @@ fn scrape_json(
             datum_type: path.path_type.clone(),
             value,
             image_url,
+            image_data_url: None,
             position: path.position,
         });
     }
@@ -326,6 +377,7 @@ fn scrape_json(
         price,
         scraped_url: None,
         data,
+        warnings: Vec::new(),
     })
 }
 
@@ -941,7 +993,8 @@ mod tests {
     use axum::{routing, Router};
 
     use super::*;
-    use crate::services::test_support::serve;
+    use crate::services::ssrf::FetchError;
+    use crate::services::test_support::{png, serve};
 
     struct MockTransport {
         responses: HashMap<String, FetchedResource>,
@@ -959,6 +1012,21 @@ mod tests {
                 .cloned()
                 .ok_or_else(|| format!("Mock URL not found: {url}"));
             Box::pin(async move { res })
+        }
+
+        fn fetch_image<'a>(
+            &'a self,
+            url: &'a str,
+            _limits: DownloadLimits,
+        ) -> Pin<Box<dyn Future<Output = Result<DownloadedImage, ImageDownloadError>> + Send + 'a>>
+        {
+            let bytes = self.responses.get(url).map(|res| res.body.clone());
+            Box::pin(async move {
+                Ok(DownloadedImage {
+                    bytes: bytes.ok_or(ImageDownloadError::Status(404))?,
+                    mime_type: "image/png",
+                })
+            })
         }
     }
 
@@ -1026,6 +1094,150 @@ mod tests {
             )
             .as_deref(),
             Some("https://books.example.com/images/dune.jpg")
+        );
+    }
+
+    fn image_field(name: &str, path: &str) -> ScraperPathSpec {
+        ScraperPathSpec {
+            id: name.to_string(),
+            name: name.to_string(),
+            path_type: "image".to_string(),
+            path: path.to_string(),
+            position: 0,
+        }
+    }
+
+    fn data_url(png: &[u8]) -> String {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+        format!("data:image/png;base64,{encoded}")
+    }
+
+    #[tokio::test]
+    async fn images_are_downloaded_and_failures_become_warnings() {
+        let router = Router::new()
+            .route("/", routing::get(|| async { "<h1>Dune</h1>" }))
+            // The stated types are wrong on purpose
+            .route(
+                "/cover",
+                routing::get(|| async { ([(CONTENT_TYPE, "text/html")], png(4, 4)) }),
+            )
+            .route(
+                "/page",
+                routing::get(|| async { ([(CONTENT_TYPE, "image/png")], "<html></html>") }),
+            );
+        let server = serve(router).await;
+
+        let mut def = definition("html", "#//h1#");
+        def.image_path = Some("/page".to_string());
+        def.data_paths = vec![
+            image_field("Cover", "/cover"),
+            image_field("Back", "/missing"),
+            image_field("Local", "http://127.0.0.1:1/a.png"),
+        ];
+        let result = scrape_from(&server, "/", &def).await.unwrap();
+
+        assert_eq!(result.name.as_deref(), Some("Dune"));
+        assert_eq!(result.image_data_url, None);
+        assert_eq!(result.data[0].image_data_url, Some(data_url(&png(4, 4))));
+        assert_eq!(result.data[1].image_data_url, None);
+        assert_eq!(result.data[2].image_data_url, None);
+        assert_eq!(
+            result.warnings,
+            [
+                format!(
+                    "The image could not be downloaded: {}",
+                    ImageDownloadError::NotAnImage
+                ),
+                "The image of \"Back\" could not be downloaded: the server answered with status 404"
+                    .to_string(),
+                format!(
+                    "The image of \"Local\" could not be downloaded: {}",
+                    FetchError::AddressNotAllowed
+                ),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn limits_apply_to_all_images_together() {
+        let router = Router::new()
+            .route("/a", routing::get(|| async { png(4, 4) }))
+            .route(
+                "/silent",
+                routing::get(|| async { std::future::pending::<()>().await }),
+            );
+        let server = serve(router).await;
+        let transport = LiveScrapeTransport {
+            allowed_local_servers: AllowedLocalServers::parse(&server),
+        };
+        let found = |paths: &[&str]| ScrapeResultDto {
+            data: paths
+                .iter()
+                .map(|path| ScrapedDatumDto {
+                    label: path.to_string(),
+                    datum_type: "image".to_string(),
+                    value: None,
+                    image_url: Some(format!("http://{server}{path}")),
+                    image_data_url: None,
+                    position: 0,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let downloaded = |result: &ScrapeResultDto| -> Vec<bool> {
+            result
+                .data
+                .iter()
+                .map(|datum| datum.image_data_url.is_some())
+                .collect()
+        };
+
+        let mut result = found(&["/a", "/a", "/a"]);
+        let limits = DownloadLimits {
+            max_bytes: png(4, 4).len() * 2,
+            ..SCRAPE_IMAGE_LIMITS
+        };
+        download_images(&mut result, &transport, limits).await;
+        assert_eq!(downloaded(&result), [true, true, false]);
+
+        let mut result = found(&["/a", "/silent", "/a"]);
+        let limits = DownloadLimits {
+            timeout: Duration::from_millis(500),
+            ..SCRAPE_IMAGE_LIMITS
+        };
+        download_images(&mut result, &transport, limits).await;
+        assert_eq!(downloaded(&result), [true, false, false]);
+        assert_eq!(result.warnings.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_scraped_when_no_field_is_chosen() {
+        let page = "<h1>Dune</h1><b>10</b>";
+        let server = serve(Router::new().route("/", routing::get(move || async move { page })));
+        let server = server.await;
+        let mut def = definition("html", "#//h1#");
+        def.scraper_type = "wish".to_string();
+        def.image_path = Some("/missing.png".to_string());
+        def.price_path = Some("#//b#".to_string());
+        def.data_paths = vec![image_field("Cover", "/missing.png")];
+
+        let url = format!("http://{server}/");
+        let opts = ScrapeExecutionOptions {
+            scrap_name: false,
+            scrap_image: false,
+            scrap_price: false,
+            data_path_ids: Some(HashSet::new()),
+            ..options(ScrapeSource::Url(url.clone()))
+        };
+        let transport = LiveScrapeTransport {
+            allowed_local_servers: AllowedLocalServers::parse(&server),
+        };
+        assert_eq!(
+            execute_scrape(&def, &opts, &transport).await,
+            Ok(ScrapeResultDto {
+                scraped_url: Some(url),
+                ..Default::default()
+            })
         );
     }
 

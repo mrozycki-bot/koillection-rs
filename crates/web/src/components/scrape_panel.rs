@@ -28,6 +28,7 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
     let loading = use_state(|| false);
     let error = use_state(|| None::<String>);
     let success = use_state(|| false);
+    let warnings = use_state(Vec::<String>::new);
 
     {
         let scraper_type = props.scraper_type.to_string();
@@ -105,6 +106,7 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
         let loading = loading.clone();
         let error = error.clone();
         let success = success.clone();
+        let warnings = warnings.clone();
         let on_scraped = props.on_scraped.clone();
 
         Callback::from(move |_| {
@@ -122,11 +124,13 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
             let loading = loading.clone();
             let error = error.clone();
             let success = success.clone();
+            let warnings = warnings.clone();
             let on_scraped = on_scraped.clone();
 
             loading.set(true);
             error.set(None);
             success.set(false);
+            warnings.set(Vec::new());
 
             spawn_local(async move {
                 let res = if is_file {
@@ -143,7 +147,7 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
                         scrap_image: Some(do_image),
                         scrap_price: Some(do_price),
                         data_path_ids: None,
-                        download_image: Some(false),
+                        download_image: Some(true),
                     };
                     api::scrape_url(&sid, &req).await
                 };
@@ -151,6 +155,7 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
                 match res {
                     Ok(result) => {
                         success.set(true);
+                        warnings.set(result.warnings.clone());
                         on_scraped.emit(result);
                     }
                     Err(err) => {
@@ -187,6 +192,9 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
                             {"Scraped fields applied to form."}
                         </div>
                     }
+                    { for warnings.iter().map(|warning| html! {
+                        <div class="alert-warning" role="status" data-testid="scrape-warning">{ warning }</div>
+                    }) }
                     if let Some(ref address) = props.scraped_from_url {
                         <p data-testid="scraped-from-url">
                             {"Scraped from: "}

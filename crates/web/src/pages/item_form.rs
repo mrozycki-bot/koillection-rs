@@ -3,7 +3,7 @@ use koillection_shared::{
     TagAutocompleteItem, TagCreateRequest,
 };
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement, KeyboardEvent};
+use web_sys::{HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement, KeyboardEvent};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
@@ -18,6 +18,7 @@ use crate::components::form_state::{
 };
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
+use crate::components::scraped_image::{view_scraped_image, UploadChoice};
 use crate::logic::datum_draft::NewField;
 use crate::logic::item_changes::{ItemInput, SavedItem};
 use crate::router::Route;
@@ -201,7 +202,7 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
     let collection_id = use_state(|| data.collection_id.clone());
     let visibility = use_state(|| item(|i| i.visibility.clone(), "public"));
     let delete_image = use_state(|| false);
-    let selected_file = use_state(|| None::<File>);
+    let image = use_edited(UploadChoice::default);
     let drafts = use_edited(|| data.drafts.clone());
     let selected_tags = use_edited(|| data.tags.clone());
     let tag_query = use_state(String::new);
@@ -222,7 +223,7 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
         let collection_id = collection_id.clone();
         let visibility = visibility.clone();
         let delete_image = delete_image.clone();
-        let selected_file = selected_file.clone();
+        let image = image.clone();
         let drafts = drafts.clone();
         let selected_tags = selected_tags.clone();
         let selected_related = selected_related.clone();
@@ -242,14 +243,14 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
                 collection_id: (*collection_id).clone(),
                 visibility: (*visibility).clone(),
                 // A new image replaces the old one, which stays if the upload fails
-                delete_image: *delete_image && selected_file.is_none(),
+                delete_image: *delete_image && image.file().is_none(),
                 tag_ids: None,
                 related_ids: selected_related.iter().map(|r| r.id.clone()).collect(),
                 scraped_from_url: (*scraped_from_url).clone(),
             };
             let saved = saved.clone();
             let delete_image = delete_image.clone();
-            let selected_file = selected_file.clone();
+            let image = image.clone();
             let drafts = drafts.clone();
             let selected_tags = selected_tags.clone();
             let submitting = submitting.clone();
@@ -277,12 +278,13 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
                         related_ids: input.related_ids,
                     };
                     saved.set(Some(now_saved.clone()));
-                    if let Some(ref file) = *selected_file {
+                    if let Some(file) = image.file() {
                         now_saved.item = api::upload_item_image(&id, file)
                             .await
                             .map_err(|err| image_error("item", &err))?;
                         saved.set(Some(now_saved));
-                        selected_file.set(None);
+                        let uploaded = file.clone();
+                        image.edit(move |image| image.mark_uploaded(&uploaded));
                     }
                     delete_image.set(false);
                     save_drafts(DataOwner::Item(&id), &drafts)
@@ -359,8 +361,9 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
         let scraped_from_url = scraped_from_url.clone();
         let name = name.clone();
         let drafts = drafts.clone();
+        let image = image.clone();
         Callback::from(move |res: ScrapeResultDto| {
-            apply_scraped(res, &name, &drafts, &scraped_from_url)
+            apply_scraped(res, &name, &drafts, &image, &scraped_from_url)
         })
     };
 
@@ -495,14 +498,18 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
                             accept="image/*"
                             data-testid="item-image-input"
                             onchange={{
-                                let selected_file = selected_file.clone();
+                                let image = image.clone();
                                 Callback::from(move |e: Event| {
                                     let input: HtmlInputElement = e.target_unchecked_into();
                                     let file = input.files().and_then(|fl| fl.get(0));
-                                    selected_file.set(file);
+                                    image.edit(move |image| image.choose(file));
                                 })
                             }}
                         />
+                        { view_scraped_image(&image, "item-scraped-image", {
+                            let image = image.clone();
+                            Callback::from(move |()| image.edit(|image| image.set_scraped(None)))
+                        }) }
                     </div>
 
                     if let Some(img) = existing_image {

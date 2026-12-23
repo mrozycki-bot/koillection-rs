@@ -7,3 +7,4 @@ pub mod layout;
 pub mod page_task;
 pub mod paged_list;
 pub mod scrape_panel;
+pub mod scraped_image;

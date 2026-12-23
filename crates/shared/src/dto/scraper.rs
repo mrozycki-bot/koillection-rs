@@ -118,6 +118,7 @@ pub struct ScrapeRequest {
     #[serde(default)]
     pub data_path_ids: Option<Vec<String>>,
     #[serde(default)]
+    /// Also download the main image and the images of the fields.
     pub download_image: Option<bool>,
 }
 
@@ -130,6 +131,9 @@ pub struct ScrapedDatumDto {
     pub datum_type: String,
     pub value: Option<String>,
     pub image_url: Option<String>,
+    /// The downloaded image as a `data:` URL.
+    #[serde(default)]
+    pub image_data_url: Option<String>,
     pub position: i32,
 }
 
@@ -139,9 +143,13 @@ pub struct ScrapedDatumDto {
 pub struct ScrapeResultDto {
     pub name: Option<String>,
     pub image: Option<String>,
+    /// The downloaded image as a `data:` URL.
     pub image_data_url: Option<String>,
     pub price: Option<String>,
     /// The address as the user typed it. `None` for a file.
     pub scraped_url: Option<String>,
     pub data: Vec<ScrapedDatumDto>,
+    /// Images that could not be downloaded.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
