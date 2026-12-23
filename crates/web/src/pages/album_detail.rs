@@ -4,7 +4,9 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::logic::delete_texts::album_impact_text;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -23,6 +25,7 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let reload_trigger = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let id = props.id.clone();
@@ -65,18 +68,43 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
 
     let on_delete_album = {
         let id = props.id.clone();
+        let album = album.clone();
         let navigator = navigator.clone();
-        let error = error.clone();
-        Callback::from(move |_| {
-            let id = id.clone();
-            let navigator = navigator.clone();
-            let error = error.clone();
-            spawn_local(async move {
-                match api::delete_album(&id).await {
-                    Ok(()) => navigator.push(&Route::Albums),
-                    Err(err) => error.set(Some(err)),
+        let confirm = confirm.clone();
+        Callback::from(move |_: MouseEvent| {
+            let Some(ref found) = *album else {
+                return;
+            };
+            let request = ConfirmRequest::delete(
+                "album",
+                &found.title,
+                "Everything inside it, at every level, is deleted too.",
+                {
+                    let id = id.clone();
+                    let navigator = navigator.clone();
+                    move || {
+                        let id = id.clone();
+                        let navigator = navigator.clone();
+                        async move {
+                            api::delete_album(&id).await?;
+                            navigator.push(&Route::Albums);
+                            Ok(())
+                        }
+                    }
+                },
+            )
+            .with_count({
+                let id = id.clone();
+                move || {
+                    let id = id.clone();
+                    async move {
+                        Ok(album_impact_text(
+                            &api::fetch_album_delete_impact(&id).await?,
+                        ))
+                    }
                 }
             });
+            confirm.set(Some(request));
         })
     };
 
@@ -176,19 +204,27 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                                         Callback::from(move |_| lightbox_photo.set(Some(photo_for_lb.clone())))
                                     };
                                     let on_delete_photo = {
-                                        let pid = photo_id.clone();
+                                        let id = photo_id.clone();
+                                        let name = photo.title.clone();
                                         let reload_trigger = reload_trigger.clone();
-                                        let error = error.clone();
-                                        Callback::from(move |_| {
-                                            let pid = pid.clone();
+                                        let confirm = confirm.clone();
+                                        Callback::from(move |_: MouseEvent| {
+                                            let id = id.clone();
                                             let reload_trigger = reload_trigger.clone();
-                                            let error = error.clone();
-                                            spawn_local(async move {
-                                                match api::delete_photo(&pid).await {
-                                                    Ok(()) => reload_trigger.set(*reload_trigger + 1),
-                                                    Err(err) => error.set(Some(err)),
-                                                }
-                                            });
+                                            confirm.set(Some(ConfirmRequest::delete(
+                                                "photo",
+                                                &name,
+                                                "The image file is deleted too.",
+                                                move || {
+                                                    let id = id.clone();
+                                                    let reload_trigger = reload_trigger.clone();
+                                                    async move {
+                                                        api::delete_photo(&id).await?;
+                                                        reload_trigger.set(*reload_trigger + 1);
+                                                        Ok(())
+                                                    }
+                                                },
+                                            )));
                                         })
                                     };
 
@@ -252,6 +288,7 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                         </div>
                     }
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

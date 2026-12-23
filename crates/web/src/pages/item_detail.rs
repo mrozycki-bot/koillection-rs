@@ -4,6 +4,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::datum_display::DatumDisplayList;
 use crate::components::layout::AppLayout;
 use crate::router::Route;
@@ -23,6 +24,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let lightbox_open = use_state(|| false);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let id = props.id.clone();
@@ -69,28 +71,32 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
         let id = props.id.clone();
         let item = item.clone();
         let navigator = navigator.clone();
-        let error = error.clone();
-
-        Callback::from(move |_| {
-            let id = id.clone();
-            let col_id = item
-                .as_ref()
-                .map(|i| extract_id_from_iri(&i.collection).to_string());
-            let navigator = navigator.clone();
-            let error = error.clone();
-
-            spawn_local(async move {
-                match api::delete_item(&id).await {
-                    Ok(()) => {
-                        if let Some(cid) = col_id {
-                            navigator.push(&Route::CollectionDetail { id: cid });
-                        } else {
-                            navigator.push(&Route::Collections);
+        let confirm = confirm.clone();
+        Callback::from(move |_: MouseEvent| {
+            let Some(ref found) = *item else {
+                return;
+            };
+            let col_id = extract_id_from_iri(&found.collection).to_string();
+            let request = ConfirmRequest::delete(
+                "item",
+                &found.name,
+                "Its data, images, files and loans are deleted too.",
+                {
+                    let id = id.clone();
+                    let navigator = navigator.clone();
+                    move || {
+                        let id = id.clone();
+                        let col_id = col_id.clone();
+                        let navigator = navigator.clone();
+                        async move {
+                            api::delete_item(&id).await?;
+                            navigator.push(&Route::CollectionDetail { id: col_id });
+                            Ok(())
                         }
                     }
-                    Err(err) => error.set(Some(err)),
-                }
-            });
+                },
+            );
+            confirm.set(Some(request));
         })
     };
 
@@ -111,6 +117,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                 } else if let Some(ref it) = *item {
                     { render_item_content(it, &data, &tags, &related_items, &lightbox_open, &on_delete) }
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

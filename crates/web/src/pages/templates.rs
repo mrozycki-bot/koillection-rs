@@ -4,6 +4,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::router::Route;
 
@@ -13,6 +14,7 @@ pub fn templates_page() -> Html {
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let reload = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let templates = templates.clone();
@@ -68,18 +70,26 @@ pub fn templates_page() -> Html {
                             { for templates.iter().map(|tpl| {
                                 let id = tpl.id.clone();
                                 let del_id = tpl.id.clone();
+                                let name = tpl.name.clone();
+                                let confirm = confirm.clone();
                                 let reload = reload.clone();
-                                let error = error.clone();
                                 let on_delete = Callback::from(move |_| {
                                     let del_id = del_id.clone();
                                     let reload = reload.clone();
-                                    let error = error.clone();
-                                    spawn_local(async move {
-                                        match api::delete_template(&del_id).await {
-                                            Ok(()) => reload.set(*reload + 1),
-                                            Err(err) => error.set(Some(err)),
-                                        }
-                                    });
+                                    confirm.set(Some(ConfirmRequest::delete(
+                                        "template",
+                                        &name,
+                                        "The fields of this template are deleted too. Items created from it keep their data.",
+                                        move || {
+                                            let del_id = del_id.clone();
+                                            let reload = reload.clone();
+                                            async move {
+                                                api::delete_template(&del_id).await?;
+                                                reload.set(*reload + 1);
+                                                Ok(())
+                                            }
+                                        },
+                                    )));
                                 });
                                 html! {
                                     <tr data-testid={format!("template-row-{}", tpl.id)}>
@@ -112,6 +122,7 @@ pub fn templates_page() -> Html {
                         </tbody>
                     </table>
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

@@ -5,6 +5,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::router::Route;
 
@@ -14,6 +15,7 @@ pub fn loans_page() -> Html {
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let reload_tick = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let loans = loans.clone();
@@ -54,16 +56,23 @@ pub fn loans_page() -> Html {
 
     let on_delete = {
         let reload_tick = reload_tick.clone();
-        let error = error.clone();
-        Callback::from(move |loan_id: String| {
+        let confirm = confirm.clone();
+        Callback::from(move |(id, name): (String, String)| {
             let reload_tick = reload_tick.clone();
-            let error = error.clone();
-            spawn_local(async move {
-                match api::delete_loan(&loan_id).await {
-                    Ok(()) => reload_tick.set(*reload_tick + 1),
-                    Err(err) => error.set(Some(err)),
-                }
-            });
+            confirm.set(Some(ConfirmRequest::delete(
+                "loan to",
+                &name,
+                "The loan disappears from the history of the item. The item is kept.",
+                move || {
+                    let id = id.clone();
+                    let reload_tick = reload_tick.clone();
+                    async move {
+                        api::delete_loan(&id).await?;
+                        reload_tick.set(*reload_tick + 1);
+                        Ok(())
+                    }
+                },
+            )));
         })
     };
 
@@ -101,7 +110,7 @@ pub fn loans_page() -> Html {
                                 <tbody>
                                     { for active_loans.iter().map(|loan| {
                                         let id_for_return = loan.id.clone();
-                                        let id_for_delete = loan.id.clone();
+                                        let to_delete = (loan.id.clone(), loan.lent_to.clone());
                                         let on_return = on_return.clone();
                                         let on_delete = on_delete.clone();
                                         let item_id = loan
@@ -135,7 +144,7 @@ pub fn loans_page() -> Html {
                                                             type="button"
                                                             class="btn btn-danger btn-sm"
                                                             data-testid="delete-loan-btn"
-                                                            onclick={Callback::from(move |_| on_delete.emit(id_for_delete.clone()))}
+                                                            onclick={Callback::from(move |_| on_delete.emit(to_delete.clone()))}
                                                         >
                                                             {"Delete"}
                                                         </button>
@@ -165,7 +174,7 @@ pub fn loans_page() -> Html {
                                 </thead>
                                 <tbody>
                                     { for returned_loans.iter().map(|loan| {
-                                        let id_for_delete = loan.id.clone();
+                                        let to_delete = (loan.id.clone(), loan.lent_to.clone());
                                         let on_delete = on_delete.clone();
                                         html! {
                                             <tr data-testid="loan-row-returned">
@@ -177,7 +186,7 @@ pub fn loans_page() -> Html {
                                                         type="button"
                                                         class="btn btn-danger btn-sm"
                                                         data-testid="delete-loan-btn"
-                                                        onclick={Callback::from(move |_| on_delete.emit(id_for_delete.clone()))}
+                                                        onclick={Callback::from(move |_| on_delete.emit(to_delete.clone()))}
                                                     >
                                                         {"Delete"}
                                                     </button>
@@ -190,6 +199,7 @@ pub fn loans_page() -> Html {
                         }
                     </div>
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

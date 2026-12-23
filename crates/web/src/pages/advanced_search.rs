@@ -11,6 +11,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::logic::search_builder::{
     default_block, default_filter, effective_operator, remove_block, remove_filter,
@@ -40,6 +41,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
     let error = use_state(|| Option::<String>::None);
     let notice = use_state(|| Option::<String>::None);
     let running = use_state(|| false);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     // Load saved searches, collections, tags, datum labels, and active saved search (if any)
     {
@@ -222,25 +224,32 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
         let saved_searches = saved_searches.clone();
         let current_id = current_id.clone();
         let navigator = navigator.clone();
-        let error = error.clone();
-        Callback::from(move |id: String| {
+        let confirm = confirm.clone();
+        Callback::from(move |(id, name): (String, String)| {
             let saved_searches = saved_searches.clone();
             let current_id = current_id.clone();
             let navigator = navigator.clone();
-            let error = error.clone();
-            spawn_local(async move {
-                match api::delete_advanced_search(&id).await {
-                    Ok(()) => {
+            confirm.set(Some(ConfirmRequest::delete(
+                "saved search",
+                &name,
+                "Only the search is deleted, not the items it finds.",
+                move || {
+                    let id = id.clone();
+                    let saved_searches = saved_searches.clone();
+                    let current_id = current_id.clone();
+                    let navigator = navigator.clone();
+                    async move {
+                        api::delete_advanced_search(&id).await?;
                         if let Ok(list) = api::fetch_advanced_searches().await {
                             saved_searches.set(list);
                         }
                         if current_id.as_deref() == Some(id.as_str()) {
                             navigator.push(&Route::AdvancedSearch);
                         }
+                        Ok(())
                     }
-                    Err(err) => error.set(Some(err)),
-                }
-            });
+                },
+            )));
         })
     };
 
@@ -269,7 +278,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                         } else {
                             <ul class="saved-searches-list">
                                 { for saved_searches.iter().map(|s| {
-                                    let sid = s.id.clone();
+                                    let to_delete = (s.id.clone(), s.name.clone());
                                     let on_del = on_delete_saved.clone();
                                     let is_active = current_id.as_deref() == Some(s.id.as_str());
                                     html! {
@@ -283,7 +292,9 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                                             <button
                                                 type="button"
                                                 class="btn btn-danger btn-xs"
-                                                onclick={Callback::from(move |_| on_del.emit(sid.clone()))}
+                                                aria-label={format!("Delete saved search {}", s.name)}
+                                                data-testid="delete-saved-search-btn"
+                                                onclick={Callback::from(move |_| on_del.emit(to_delete.clone()))}
                                             >
                                                 {"×"}
                                             </button>
@@ -369,6 +380,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                         }
                     </div>
                 </div>
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

@@ -5,6 +5,7 @@ use yew::prelude::*;
 
 use crate::api;
 use crate::auth::{AuthAction, AuthContext};
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 
 const CURRENCIES: [&str; 10] = [
@@ -65,6 +66,7 @@ pub fn profile_page() -> Html {
     let saving = use_state(|| false);
     let error = use_state(|| Option::<String>::None);
     let success = use_state(|| Option::<String>::None);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     let username = use_state(String::new);
     let email = use_state(String::new);
@@ -198,23 +200,32 @@ pub fn profile_page() -> Html {
         let me = me.clone();
         let error = error.clone();
         let success = success.clone();
-        Callback::from(move |_| {
+        let confirm = confirm.clone();
+        Callback::from(move |_: MouseEvent| {
             let auth = auth.clone();
             let me = me.clone();
             let error = error.clone();
             let success = success.clone();
-            error.set(None);
-            success.set(None);
-            spawn_local(async move {
-                match api::delete_me_avatar().await {
-                    Ok(updated) => {
+            confirm.set(Some(ConfirmRequest::new(
+                "Remove your avatar?",
+                "The uploaded picture is deleted.",
+                "Remove Avatar",
+                move || {
+                    let auth = auth.clone();
+                    let me = me.clone();
+                    let error = error.clone();
+                    let success = success.clone();
+                    async move {
+                        error.set(None);
+                        success.set(None);
+                        let updated = api::delete_me_avatar().await?;
                         auth.dispatch(AuthAction::SetUser(me_to_summary(&updated)));
                         me.set(Some(updated));
                         success.set(Some("Avatar removed.".to_string()));
+                        Ok(())
                     }
-                    Err(err) => error.set(Some(err)),
-                }
-            });
+                },
+            )));
         })
     };
 
@@ -402,6 +413,7 @@ pub fn profile_page() -> Html {
                         </button>
                     </form>
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

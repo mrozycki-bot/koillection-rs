@@ -7,7 +7,9 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::logic::delete_texts::unused_tags_text;
 use crate::pages::tag_categories::css_hex_color;
 use crate::router::Route;
 
@@ -20,6 +22,7 @@ pub fn tags_page() -> Html {
     let error = use_state(|| None::<String>);
     let notice = use_state(|| None::<String>);
     let reload = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let tags = tags.clone();
@@ -53,21 +56,28 @@ pub fn tags_page() -> Html {
 
     let on_delete_unused = {
         let reload = reload.clone();
-        let error = error.clone();
         let notice = notice.clone();
-        Callback::from(move |_| {
+        let confirm = confirm.clone();
+        Callback::from(move |_: MouseEvent| {
             let reload = reload.clone();
-            let error = error.clone();
             let notice = notice.clone();
-            spawn_local(async move {
-                match api::delete_unused_tags().await {
-                    Ok(res) => {
+            let request = ConfirmRequest::new(
+                "Delete unused tags?",
+                "This deletes all tags that no item uses.",
+                "Delete",
+                move || {
+                    let reload = reload.clone();
+                    let notice = notice.clone();
+                    async move {
+                        let res = api::delete_unused_tags().await?;
                         notice.set(Some(format!("Deleted {} unused tag(s).", res.deleted)));
                         reload.set(*reload + 1);
+                        Ok(())
                     }
-                    Err(err) => error.set(Some(err)),
-                }
-            });
+                },
+            )
+            .with_count(|| async { Ok(unused_tags_text(&api::fetch_unused_tags().await?)) });
+            confirm.set(Some(request));
         })
     };
 
@@ -198,6 +208,7 @@ pub fn tags_page() -> Html {
                         }) }
                     </div>
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

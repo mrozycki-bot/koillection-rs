@@ -12,6 +12,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::logic::github_pages_labels::{status_label, warning_label};
 use crate::router::Route;
@@ -23,6 +24,7 @@ pub fn github_pages_export_page() -> Html {
     let testing = use_state(|| false);
     let triggering = use_state(|| false);
     let generating_key = use_state(|| false);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     let error = use_state(|| Option::<String>::None);
     let notice = use_state(|| Option::<String>::None);
@@ -282,7 +284,7 @@ pub fn github_pages_export_page() -> Html {
     };
 
     // Generate SSH keypair handler
-    let on_generate_ssh_key = {
+    let generate_ssh_key = {
         let generating_key = generating_key.clone();
         let error = error.clone();
         let notice = notice.clone();
@@ -290,11 +292,7 @@ pub fn github_pages_export_page() -> Html {
         let ssh_public_key = ssh_public_key.clone();
         let config = config.clone();
 
-        Callback::from(move |_: MouseEvent| {
-            generating_key.set(true);
-            error.set(None);
-            notice.set(None);
-
+        move || {
             let generating_key = generating_key.clone();
             let error = error.clone();
             let notice = notice.clone();
@@ -302,22 +300,52 @@ pub fn github_pages_export_page() -> Html {
             let ssh_public_key = ssh_public_key.clone();
             let config = config.clone();
 
-            spawn_local(async move {
-                match api::generate_github_pages_ssh_key().await {
-                    Ok(resp) => {
-                        auth_method.set("ssh".to_string());
-                        ssh_public_key.set(Some(resp.ssh_public_key));
-                        if let Ok(cfg) = api::fetch_github_pages_config().await {
-                            config.set(Some(cfg));
-                        }
-                        notice.set(Some(
-                            "New Ed25519 SSH deploy key generated. Add the public key below to your GitHub repository Deploy Keys with write access."
-                                .to_string(),
-                        ));
+            async move {
+                generating_key.set(true);
+                error.set(None);
+                notice.set(None);
+                let result = api::generate_github_pages_ssh_key().await;
+                if let Ok(ref resp) = result {
+                    auth_method.set("ssh".to_string());
+                    ssh_public_key.set(Some(resp.ssh_public_key.clone()));
+                    if let Ok(cfg) = api::fetch_github_pages_config().await {
+                        config.set(Some(cfg));
                     }
-                    Err(e) => error.set(Some(e)),
+                    notice.set(Some(
+                        "New Ed25519 SSH deploy key generated. Add the public key below to your GitHub repository Deploy Keys with write access."
+                            .to_string(),
+                    ));
                 }
                 generating_key.set(false);
+                result.map(|_| ())
+            }
+        }
+    };
+    let on_generate_ssh_key = {
+        let error = error.clone();
+        let config = config.clone();
+        let ssh_public_key = ssh_public_key.clone();
+        let confirm = confirm.clone();
+
+        Callback::from(move |_: MouseEvent| {
+            // Ask also if the configuration could not be loaded, because there may be a key
+            let may_have_key =
+                ssh_public_key.is_some() || config.as_ref().is_none_or(|c| c.has_ssh_private_key);
+            if may_have_key {
+                confirm.set(Some(ConfirmRequest::new(
+                    "Replace the existing SSH deploy key?",
+                    "The current key is deleted. Exports over SSH fail until you add the new public key to the GitHub repository.",
+                    "Replace Key",
+                    generate_ssh_key.clone(),
+                )));
+                return;
+            }
+            let error = error.clone();
+            let generated = generate_ssh_key();
+            spawn_local(async move {
+                if let Err(err) = generated.await {
+                    error.set(Some(err));
+                }
             });
         })
     };
@@ -722,6 +750,7 @@ pub fn github_pages_export_page() -> Html {
                                                 readonly=true
                                                 rows="2"
                                                 class="form-control"
+                                                data-testid="gh-ssh-public-key"
                                                 style="font-family:monospace;font-size:0.8rem;"
                                                 value={pub_key.clone()}
                                             />
@@ -1194,6 +1223,7 @@ pub fn github_pages_export_page() -> Html {
                         </section>
                     }
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

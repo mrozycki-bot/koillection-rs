@@ -7,8 +7,10 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::datum_display::DatumDisplayList;
 use crate::components::layout::AppLayout;
+use crate::logic::delete_texts::collection_impact_text;
 use crate::logic::display_settings::{section_patch, sorted_section_patch, SortedSectionSettings};
 use crate::pages::collections::{render_collections_grid, render_collections_list};
 use crate::router::Route;
@@ -30,6 +32,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
     let error = use_state(|| None::<String>);
     let show_config = use_state(|| false);
     let reload_trigger = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     // Inline DisplayConfiguration form state
     let children_mode = use_state(|| "grid".to_string());
@@ -118,18 +121,43 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
 
     let on_delete = {
         let id = props.id.clone();
+        let collection = collection.clone();
         let navigator = navigator.clone();
-        let error = error.clone();
-        Callback::from(move |_| {
-            let id = id.clone();
-            let navigator = navigator.clone();
-            let error = error.clone();
-            spawn_local(async move {
-                match api::delete_collection(&id).await {
-                    Ok(()) => navigator.push(&Route::Collections),
-                    Err(err) => error.set(Some(err)),
+        let confirm = confirm.clone();
+        Callback::from(move |_: MouseEvent| {
+            let Some(ref found) = *collection else {
+                return;
+            };
+            let request = ConfirmRequest::delete(
+                "collection",
+                &found.title,
+                "Everything inside it, at every level, is deleted too.",
+                {
+                    let id = id.clone();
+                    let navigator = navigator.clone();
+                    move || {
+                        let id = id.clone();
+                        let navigator = navigator.clone();
+                        async move {
+                            api::delete_collection(&id).await?;
+                            navigator.push(&Route::Collections);
+                            Ok(())
+                        }
+                    }
+                },
+            )
+            .with_count({
+                let id = id.clone();
+                move || {
+                    let id = id.clone();
+                    async move {
+                        Ok(collection_impact_text(
+                            &api::fetch_collection_delete_impact(&id).await?,
+                        ))
+                    }
                 }
             });
+            confirm.set(Some(request));
         })
     };
 
@@ -411,6 +439,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                         }
                     </>
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

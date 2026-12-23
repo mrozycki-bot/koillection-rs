@@ -5,29 +5,29 @@ use gloo_storage::{LocalStorage, Storage};
 use koillection_shared::{
     AdminConfigurationDto, AdminConfigurationUpdateRequest, AdminDashboardDto, AdminErrorDto,
     AdminRefreshCachesResultDto, AdminUserCreateRequest, AdminUserDto, AdminUserUpdateRequest,
-    AlbumCreateRequest, AlbumDto, AlbumUpdateRequest, ApiErrorBody, AuthSessionResponse,
-    AuthStatusResponse, AutocompleteResultDto, BatchTaggingRequest, BatchTaggingResponse,
-    BreadcrumbItem, ChoiceListCreateRequest, ChoiceListDto, ChoiceListUpdateRequest,
-    CollectionCreateRequest, CollectionDto, CollectionUpdateRequest, DatumCreateRequest, DatumDto,
-    DatumLabelOptionDto, DatumUpdateRequest, DeleteUnusedTagsResponse, DisplayConfigurationPatch,
-    DisplayConfigurationSpaDto, FieldCreateRequest, FieldDto, FieldUpdateRequest,
-    FirstConnectionRequest, GenerateSshKeyResponse, GitHubPagesActionResponse,
-    GitHubPagesConfigDto, GitHubPagesVisibilityCheckRequest, GitHubPagesVisibilityCheckResponse,
-    GuessItemNameResponse, ImportDraftDto, ImportExecuteRequest, ImportJobDto,
-    ImportMappingRequest, ImportPreviewDto, InventoryCheckRequest, InventoryCreateRequest,
-    InventoryDto, ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemUpdateRequest,
-    LoanCreateRequest, LoanDto, LogDto, LoginRequest, MeDto, MeUpdateRequest, PhotoCreateRequest,
-    PhotoDto, PhotoUpdateRequest, PrintableListDto, PublicConfigDto,
-    RootDisplayConfigurationsResponse, ScrapeRequest, ScrapeResultDto, ScraperCreateRequest,
-    ScraperDto, ScraperUpdateRequest, SearchCreateRequest, SearchDto, SearchExecuteRequest,
-    SearchExecuteResponse, SearchResultsDto, SearchUpdateRequest, SharedAlbumDetailDto,
-    SharedCollectionDetailDto, SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto,
-    SharedWishlistDetailDto, SignatureDto, SortWishesRequest, StatisticsDto, SuggestedFieldDto,
-    TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest,
-    TagCreateRequest, TagDto, TagUpdateRequest, TemplateCreateRequest, TemplateDto,
-    TemplateUpdateRequest, TransferWishRequest, TriggerGitHubPagesExportRequest,
-    UpdateGitHubPagesConfigRequest, WishCreateRequest, WishDto, WishUpdateRequest,
-    WishlistCreateRequest, WishlistDto, WishlistUpdateRequest,
+    AlbumCreateRequest, AlbumDeleteImpactDto, AlbumDto, AlbumUpdateRequest, ApiErrorBody,
+    AuthSessionResponse, AuthStatusResponse, AutocompleteResultDto, BatchTaggingRequest,
+    BatchTaggingResponse, BreadcrumbItem, ChoiceListCreateRequest, ChoiceListDto,
+    ChoiceListUpdateRequest, CollectionCreateRequest, CollectionDeleteImpactDto, CollectionDto,
+    CollectionUpdateRequest, DatumCreateRequest, DatumDto, DatumLabelOptionDto, DatumUpdateRequest,
+    DeleteUnusedTagsResponse, DisplayConfigurationPatch, DisplayConfigurationSpaDto,
+    FieldCreateRequest, FieldDto, FieldUpdateRequest, FirstConnectionRequest,
+    GenerateSshKeyResponse, GitHubPagesActionResponse, GitHubPagesConfigDto,
+    GitHubPagesVisibilityCheckRequest, GitHubPagesVisibilityCheckResponse, GuessItemNameResponse,
+    ImportDraftDto, ImportExecuteRequest, ImportJobDto, ImportMappingRequest, ImportPreviewDto,
+    InventoryCheckRequest, InventoryCreateRequest, InventoryDto, ItemAutocompleteItem,
+    ItemCreateRequest, ItemDto, ItemUpdateRequest, LoanCreateRequest, LoanDto, LogDto,
+    LoginRequest, MeDto, MeUpdateRequest, PhotoCreateRequest, PhotoDto, PhotoUpdateRequest,
+    PrintableListDto, PublicConfigDto, RootDisplayConfigurationsResponse, ScrapeRequest,
+    ScrapeResultDto, ScraperCreateRequest, ScraperDto, ScraperUpdateRequest, SearchCreateRequest,
+    SearchDto, SearchExecuteRequest, SearchExecuteResponse, SearchResultsDto, SearchUpdateRequest,
+    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedItemDetailDto, SharedProfileDto,
+    SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest, StatisticsDto,
+    SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto,
+    TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest, TemplateCreateRequest,
+    TemplateDto, TemplateUpdateRequest, TransferWishRequest, TriggerGitHubPagesExportRequest,
+    UnusedTagsDto, UpdateGitHubPagesConfigRequest, WishCreateRequest, WishDto, WishUpdateRequest,
+    WishlistCreateRequest, WishlistDeleteImpactDto, WishlistDto, WishlistUpdateRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -231,6 +231,10 @@ pub async fn update_collection(
     req: &CollectionUpdateRequest,
 ) -> Result<CollectionDto, String> {
     patch_json(&format!("/api/collections/{id}"), req).await
+}
+
+pub async fn fetch_collection_delete_impact(id: &str) -> Result<CollectionDeleteImpactDto, String> {
+    get_json(&format!("/api/collections/{id}/delete-impact")).await
 }
 
 pub async fn delete_collection(id: &str) -> Result<(), String> {
@@ -459,6 +463,10 @@ pub async fn fetch_tag_display_config(id: &str) -> Result<DisplayConfigurationSp
     get_json(&format!("/api/tags/{id}/display-configuration")).await
 }
 
+pub async fn fetch_unused_tags() -> Result<UnusedTagsDto, String> {
+    get_json("/api/tags/unused").await
+}
+
 pub async fn delete_unused_tags() -> Result<DeleteUnusedTagsResponse, String> {
     delete_json("/api/tags/unused").await
 }
@@ -544,6 +552,10 @@ pub async fn update_wishlist(id: &str, req: &WishlistUpdateRequest) -> Result<Wi
     patch_json(&format!("/api/wishlists/{id}"), req).await
 }
 
+pub async fn fetch_wishlist_delete_impact(id: &str) -> Result<WishlistDeleteImpactDto, String> {
+    get_json(&format!("/api/wishlists/{id}/delete-impact")).await
+}
+
 pub async fn delete_wishlist(id: &str) -> Result<(), String> {
     delete_req(&format!("/api/wishlists/{id}")).await
 }
@@ -625,6 +637,10 @@ pub async fn create_album(req: &AlbumCreateRequest) -> Result<AlbumDto, String> 
 
 pub async fn update_album(id: &str, req: &AlbumUpdateRequest) -> Result<AlbumDto, String> {
     patch_json(&format!("/api/albums/{id}"), req).await
+}
+
+pub async fn fetch_album_delete_impact(id: &str) -> Result<AlbumDeleteImpactDto, String> {
+    get_json(&format!("/api/albums/{id}/delete-impact")).await
 }
 
 pub async fn delete_album(id: &str) -> Result<(), String> {

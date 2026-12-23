@@ -4,6 +4,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::router::Route;
 
@@ -23,6 +24,7 @@ pub fn tag_categories_page() -> Html {
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let reload = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let categories = categories.clone();
@@ -80,19 +82,27 @@ pub fn tag_categories_page() -> Html {
                             { for categories.iter().map(|cat| {
                                 let id = cat.id.clone();
                                 let del_id = cat.id.clone();
+                                let name = cat.label.clone();
+                                let confirm = confirm.clone();
                                 let reload = reload.clone();
-                                let error = error.clone();
                                 let css_color = css_hex_color(&cat.color);
                                 let on_delete = Callback::from(move |_| {
                                     let del_id = del_id.clone();
                                     let reload = reload.clone();
-                                    let error = error.clone();
-                                    spawn_local(async move {
-                                        match api::delete_tag_category(&del_id).await {
-                                            Ok(()) => reload.set(*reload + 1),
-                                            Err(err) => error.set(Some(err)),
-                                        }
-                                    });
+                                    confirm.set(Some(ConfirmRequest::delete(
+                                        "tag category",
+                                        &name,
+                                        "Tags in this category are kept, but become uncategorized.",
+                                        move || {
+                                            let del_id = del_id.clone();
+                                            let reload = reload.clone();
+                                            async move {
+                                                api::delete_tag_category(&del_id).await?;
+                                                reload.set(*reload + 1);
+                                                Ok(())
+                                            }
+                                        },
+                                    )));
                                 });
                                 html! {
                                     <tr data-testid={format!("tag-category-row-{}", cat.id)}>
@@ -134,6 +144,7 @@ pub fn tag_categories_page() -> Html {
                         </tbody>
                     </table>
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

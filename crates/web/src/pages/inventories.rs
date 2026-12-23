@@ -10,6 +10,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::router::Route;
 
@@ -19,6 +20,7 @@ pub fn inventories_page() -> Html {
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let reload_tick = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let inventories = inventories.clone();
@@ -44,16 +46,23 @@ pub fn inventories_page() -> Html {
 
     let on_delete = {
         let reload_tick = reload_tick.clone();
-        let error = error.clone();
-        Callback::from(move |id: String| {
+        let confirm = confirm.clone();
+        Callback::from(move |(id, name): (String, String)| {
             let reload_tick = reload_tick.clone();
-            let error = error.clone();
-            spawn_local(async move {
-                match api::delete_inventory(&id).await {
-                    Ok(()) => reload_tick.set(*reload_tick + 1),
-                    Err(err) => error.set(Some(err)),
-                }
-            });
+            confirm.set(Some(ConfirmRequest::delete(
+                "inventory",
+                &name,
+                "",
+                move || {
+                    let id = id.clone();
+                    let reload_tick = reload_tick.clone();
+                    async move {
+                        api::delete_inventory(&id).await?;
+                        reload_tick.set(*reload_tick + 1);
+                        Ok(())
+                    }
+                },
+            )));
         })
     };
 
@@ -91,7 +100,7 @@ pub fn inventories_page() -> Html {
                                     let total: u64 = inv.content.iter().map(|c| c.total_items).sum();
                                     let checked: u64 = inv.content.iter().map(|c| c.total_checked_items).sum();
                                     let inv_id = inv.id.clone();
-                                    let del_id = inv.id.clone();
+                                    let to_delete = (inv.id.clone(), inv.name.clone());
                                     let on_delete = on_delete.clone();
                                     html! {
                                         <tr data-testid="inventory-row">
@@ -107,7 +116,7 @@ pub fn inventories_page() -> Html {
                                                     type="button"
                                                     class="btn btn-danger btn-sm"
                                                     data-testid="delete-inventory-btn"
-                                                    onclick={Callback::from(move |_| on_delete.emit(del_id.clone()))}
+                                                    onclick={Callback::from(move |_| on_delete.emit(to_delete.clone()))}
                                                 >
                                                     {"Delete"}
                                                 </button>
@@ -119,6 +128,7 @@ pub fn inventories_page() -> Html {
                         </table>
                     </div>
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }
@@ -294,6 +304,7 @@ pub fn inventory_detail_page(props: &InventoryDetailProps) -> Html {
     let inventory = use_state(|| None::<InventoryDto>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let id = props.id.clone();
@@ -341,19 +352,28 @@ pub fn inventory_detail_page(props: &InventoryDetailProps) -> Html {
     };
 
     let on_delete = {
-        let inv_id = props.id.clone();
+        let id = props.id.clone();
+        let inventory = inventory.clone();
         let navigator = navigator.clone();
-        let error = error.clone();
-        Callback::from(move |_| {
-            let inv_id = inv_id.clone();
-            let navigator = navigator.clone();
-            let error = error.clone();
-            spawn_local(async move {
-                match api::delete_inventory(&inv_id).await {
-                    Ok(()) => navigator.push(&Route::Inventories),
-                    Err(err) => error.set(Some(err)),
+        let confirm = confirm.clone();
+        Callback::from(move |_: MouseEvent| {
+            let Some(ref found) = *inventory else {
+                return;
+            };
+            let request = ConfirmRequest::delete("inventory", &found.name, "", {
+                let id = id.clone();
+                let navigator = navigator.clone();
+                move || {
+                    let id = id.clone();
+                    let navigator = navigator.clone();
+                    async move {
+                        api::delete_inventory(&id).await?;
+                        navigator.push(&Route::Inventories);
+                        Ok(())
+                    }
                 }
             });
+            confirm.set(Some(request));
         })
     };
 
@@ -374,6 +394,7 @@ pub fn inventory_detail_page(props: &InventoryDetailProps) -> Html {
                 } else if let Some(ref inv) = *inventory {
                     { render_inventory_detail_body(inv, &on_toggle_item, &on_delete) }
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

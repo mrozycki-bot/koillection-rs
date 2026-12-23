@@ -8,6 +8,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::router::Route;
 
@@ -22,6 +23,7 @@ pub fn scrapers_page() -> Html {
     let import_status = use_state(|| None::<String>);
     let exported_json = use_state(|| None::<(String, String)>);
     let reload_counter = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let scrapers = scrapers.clone();
@@ -53,17 +55,24 @@ pub fn scrapers_page() -> Html {
     }
 
     let on_delete = {
-        let error = error.clone();
         let reload_counter = reload_counter.clone();
-        Callback::from(move |id: String| {
-            let error = error.clone();
+        let confirm = confirm.clone();
+        Callback::from(move |(id, name): (String, String)| {
             let reload_counter = reload_counter.clone();
-            spawn_local(async move {
-                match api::delete_scraper(&id).await {
-                    Ok(()) => reload_counter.set(*reload_counter + 1),
-                    Err(err) => error.set(Some(err)),
-                }
-            });
+            confirm.set(Some(ConfirmRequest::delete(
+                "scraper",
+                &name,
+                "",
+                move || {
+                    let id = id.clone();
+                    let reload_counter = reload_counter.clone();
+                    async move {
+                        api::delete_scraper(&id).await?;
+                        reload_counter.set(*reload_counter + 1);
+                        Ok(())
+                    }
+                },
+            )));
         })
     };
 
@@ -167,7 +176,7 @@ pub fn scrapers_page() -> Html {
                             { for scrapers.iter().map(|s| {
                                 let sid = s.id.clone();
                                 let sname = s.name.clone();
-                                let del_id = s.id.clone();
+                                let to_delete = (s.id.clone(), s.name.clone());
                                 let on_del = on_delete.clone();
                                 let on_exp = on_export.clone();
                                 html! {
@@ -194,7 +203,8 @@ pub fn scrapers_page() -> Html {
                                             <button
                                                 type="button"
                                                 class="btn btn-danger btn-sm"
-                                                onclick={Callback::from(move |_| on_del.emit(del_id.clone()))}
+                                                data-testid="delete-scraper-btn"
+                                                onclick={Callback::from(move |_| on_del.emit(to_delete.clone()))}
                                             >
                                                 {"Delete"}
                                             </button>
@@ -253,6 +263,7 @@ pub fn scrapers_page() -> Html {
                         </button>
                     </form>
                 </div>
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

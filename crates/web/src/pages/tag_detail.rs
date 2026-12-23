@@ -7,6 +7,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::logic::display_settings::{sorted_section_patch, SortedSectionSettings};
 use crate::pages::tag_categories::css_hex_color;
@@ -28,6 +29,7 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
     let error = use_state(|| None::<String>);
     let show_config = use_state(|| false);
     let reload_trigger = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     let items_mode = use_state(|| "grid".to_string());
     let items_sort = use_state(String::new);
@@ -99,18 +101,32 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
 
     let on_delete = {
         let id = props.id.clone();
+        let tag = tag.clone();
         let navigator = navigator.clone();
-        let error = error.clone();
-        Callback::from(move |_| {
-            let id = id.clone();
-            let navigator = navigator.clone();
-            let error = error.clone();
-            spawn_local(async move {
-                match api::delete_tag(&id).await {
-                    Ok(()) => navigator.push(&Route::Tags),
-                    Err(err) => error.set(Some(err)),
-                }
-            });
+        let confirm = confirm.clone();
+        Callback::from(move |_: MouseEvent| {
+            let Some(ref found) = *tag else {
+                return;
+            };
+            let request = ConfirmRequest::delete(
+                "tag",
+                &found.label,
+                "The tag is removed from all items. The items are kept.",
+                {
+                    let id = id.clone();
+                    let navigator = navigator.clone();
+                    move || {
+                        let id = id.clone();
+                        let navigator = navigator.clone();
+                        async move {
+                            api::delete_tag(&id).await?;
+                            navigator.push(&Route::Tags);
+                            Ok(())
+                        }
+                    }
+                },
+            );
+            confirm.set(Some(request));
         })
     };
 
@@ -389,6 +405,7 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
                         }
                     </>
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

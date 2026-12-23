@@ -10,6 +10,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::auth::AuthContext;
 use crate::branding::BrandingContext;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::logic::format::format_bytes;
 use crate::router::Route;
@@ -208,6 +209,7 @@ pub fn admin_users_page() -> Html {
     let loading = use_state(|| true);
     let error = use_state(|| Option::<String>::None);
     let reload_tick = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let users = users.clone();
@@ -227,17 +229,23 @@ pub fn admin_users_page() -> Html {
 
     let on_delete = {
         let reload_tick = reload_tick.clone();
-        let error = error.clone();
-        Callback::from(move |id: String| {
+        let confirm = confirm.clone();
+        Callback::from(move |(id, username): (String, String)| {
             let reload_tick = reload_tick.clone();
-            let error = error.clone();
-            error.set(None);
-            spawn_local(async move {
-                match api::delete_admin_user(&id).await {
-                    Ok(()) => reload_tick.set((*reload_tick).wrapping_add(1)),
-                    Err(err) => error.set(Some(err)),
-                }
-            });
+            confirm.set(Some(ConfirmRequest::delete(
+                "user",
+                &username,
+                "Everything this user owns is deleted too: collections, items, wishlists, albums, tags and uploaded files.",
+                move || {
+                    let id = id.clone();
+                    let reload_tick = reload_tick.clone();
+                    async move {
+                        api::delete_admin_user(&id).await?;
+                        reload_tick.set((*reload_tick).wrapping_add(1));
+                        Ok(())
+                    }
+                },
+            )));
         })
     };
 
@@ -278,7 +286,7 @@ pub fn admin_users_page() -> Html {
                                 </thead>
                                 <tbody>
                                     { for users.iter().map(|u| {
-                                        let uid = u.id.clone();
+                                        let to_delete = (u.id.clone(), u.username.clone());
                                         let on_del = on_delete.clone();
                                         html! {
                                             <tr key={u.id.clone()}>
@@ -311,7 +319,8 @@ pub fn admin_users_page() -> Html {
                                                             class="btn btn-danger btn-sm"
                                                             disabled={u.is_admin}
                                                             title={if u.is_admin { "Admin users cannot be deleted" } else { "Delete user" }}
-                                                            onclick={Callback::from(move |_| on_del.emit(uid.clone()))}
+                                                            data-testid="delete-user-btn"
+                                                            onclick={Callback::from(move |_| on_del.emit(to_delete.clone()))}
                                                         >
                                                             {"Delete"}
                                                         </button>
@@ -325,6 +334,7 @@ pub fn admin_users_page() -> Html {
                         </div>
                     }
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }
@@ -587,6 +597,7 @@ pub fn admin_configuration_page() -> Html {
     let saving = use_state(|| false);
     let error = use_state(|| Option::<String>::None);
     let success = use_state(|| Option::<String>::None);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     let app_name = use_state(String::new);
     let thumbnails_format = use_state(String::new);
@@ -717,23 +728,31 @@ pub fn admin_configuration_page() -> Html {
         let config = config.clone();
         let error = error.clone();
         let success = success.clone();
-        Callback::from(move |_| {
+        let confirm = confirm.clone();
+        Callback::from(move |_: MouseEvent| {
             let branding = branding.clone();
             let config = config.clone();
             let error = error.clone();
             let success = success.clone();
-            error.set(None);
-            success.set(None);
-            spawn_local(async move {
-                match api::delete_admin_logo().await {
-                    Ok(updated) => {
-                        config.set(Some(updated));
+            confirm.set(Some(ConfirmRequest::new(
+                "Remove the app logo?",
+                "The default logo is shown to all users again.",
+                "Remove Logo",
+                move || {
+                    let branding = branding.clone();
+                    let config = config.clone();
+                    let error = error.clone();
+                    let success = success.clone();
+                    async move {
+                        error.set(None);
+                        success.set(None);
+                        config.set(Some(api::delete_admin_logo().await?));
                         branding.refresh.emit(());
                         success.set(Some("App logo removed.".to_string()));
+                        Ok(())
                     }
-                    Err(err) => error.set(Some(err)),
-                }
-            });
+                },
+            )));
         })
     };
 
@@ -902,6 +921,7 @@ pub fn admin_configuration_page() -> Html {
                         </form>
                     }
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

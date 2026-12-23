@@ -8,7 +8,9 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::logic::delete_texts::wishlist_impact_text;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -29,6 +31,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let reload_trigger = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let id = props.id.clone();
@@ -81,18 +84,43 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
 
     let on_delete_wishlist = {
         let id = props.id.clone();
+        let wishlist = wishlist.clone();
         let navigator = navigator.clone();
-        let error = error.clone();
-        Callback::from(move |_| {
-            let id = id.clone();
-            let navigator = navigator.clone();
-            let error = error.clone();
-            spawn_local(async move {
-                match api::delete_wishlist(&id).await {
-                    Ok(()) => navigator.push(&Route::Wishlists),
-                    Err(err) => error.set(Some(err)),
+        let confirm = confirm.clone();
+        Callback::from(move |_: MouseEvent| {
+            let Some(ref found) = *wishlist else {
+                return;
+            };
+            let request = ConfirmRequest::delete(
+                "wishlist",
+                &found.name,
+                "Everything inside it, at every level, is deleted too.",
+                {
+                    let id = id.clone();
+                    let navigator = navigator.clone();
+                    move || {
+                        let id = id.clone();
+                        let navigator = navigator.clone();
+                        async move {
+                            api::delete_wishlist(&id).await?;
+                            navigator.push(&Route::Wishlists);
+                            Ok(())
+                        }
+                    }
+                },
+            )
+            .with_count({
+                let id = id.clone();
+                move || {
+                    let id = id.clone();
+                    async move {
+                        Ok(wishlist_impact_text(
+                            &api::fetch_wishlist_delete_impact(&id).await?,
+                        ))
+                    }
                 }
             });
+            confirm.set(Some(request));
         })
     };
 
@@ -330,19 +358,27 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                                     };
 
                                     let on_delete_wish = {
-                                        let wid = wish_id.clone();
+                                        let id = wish_id.clone();
+                                        let name = wish.name.clone();
                                         let reload_trigger = reload_trigger.clone();
-                                        let error = error.clone();
-                                        Callback::from(move |_| {
-                                            let wid = wid.clone();
+                                        let confirm = confirm.clone();
+                                        Callback::from(move |_: MouseEvent| {
+                                            let id = id.clone();
                                             let reload_trigger = reload_trigger.clone();
-                                            let error = error.clone();
-                                            spawn_local(async move {
-                                                match api::delete_wish(&wid).await {
-                                                    Ok(()) => reload_trigger.set(*reload_trigger + 1),
-                                                    Err(err) => error.set(Some(err)),
-                                                }
-                                            });
+                                            confirm.set(Some(ConfirmRequest::delete(
+                                                "wish",
+                                                &name,
+                                                "Its image is deleted too.",
+                                                move || {
+                                                    let id = id.clone();
+                                                    let reload_trigger = reload_trigger.clone();
+                                                    async move {
+                                                        api::delete_wish(&id).await?;
+                                                        reload_trigger.set(*reload_trigger + 1);
+                                                        Ok(())
+                                                    }
+                                                },
+                                            )));
                                         })
                                     };
 
@@ -416,6 +452,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                         }
                     </section>
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }

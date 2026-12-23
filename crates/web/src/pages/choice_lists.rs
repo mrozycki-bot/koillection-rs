@@ -4,6 +4,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::router::Route;
 
@@ -13,6 +14,7 @@ pub fn choice_lists_page() -> Html {
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let reload = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
         let lists = lists.clone();
@@ -69,18 +71,26 @@ pub fn choice_lists_page() -> Html {
                             { for lists.iter().map(|cl| {
                                 let id = cl.id.clone();
                                 let del_id = cl.id.clone();
+                                let name = cl.name.clone();
+                                let confirm = confirm.clone();
                                 let reload = reload.clone();
-                                let error = error.clone();
                                 let on_delete = Callback::from(move |_| {
                                     let del_id = del_id.clone();
                                     let reload = reload.clone();
-                                    let error = error.clone();
-                                    spawn_local(async move {
-                                        match api::delete_choice_list(&del_id).await {
-                                            Ok(()) => reload.set(*reload + 1),
-                                            Err(err) => error.set(Some(err)),
-                                        }
-                                    });
+                                    confirm.set(Some(ConfirmRequest::delete(
+                                        "choice list",
+                                        &name,
+                                        "Fields and data that use this list are kept, but lose their connection to it.",
+                                        move || {
+                                            let del_id = del_id.clone();
+                                            let reload = reload.clone();
+                                            async move {
+                                                api::delete_choice_list(&del_id).await?;
+                                                reload.set(*reload + 1);
+                                                Ok(())
+                                            }
+                                        },
+                                    )));
                                 });
                                 html! {
                                     <tr data-testid={format!("choice-list-row-{}", cl.id)}>
@@ -120,6 +130,7 @@ pub fn choice_lists_page() -> Html {
                         </tbody>
                     </table>
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }
