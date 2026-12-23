@@ -102,6 +102,19 @@
             doCheck = false;
           };
 
+          # Web unit tests run natively: the WASM build below cannot execute them
+          webTestArgs = commonArgs // {
+            pname = "koillection-web-native";
+            cargoExtraArgs = "-p koillection-web";
+          };
+
+          koillection-web-tests = craneLib.cargoTest (
+            webTestArgs
+            // {
+              cargoArtifacts = craneLib.buildDepsOnly webTestArgs;
+            }
+          );
+
           wasmCargoArtifacts = craneLib.buildDepsOnly (
             wasmArgs
             // {
@@ -115,6 +128,7 @@
               cargoArtifacts = wasmCargoArtifacts;
               trunkIndexPath = "crates/web/index.html";
               wasm-bindgen-cli = pkgs.wasm-bindgen-cli;
+              passthru.tests.unit = koillection-web-tests;
               buildPhaseCargoCommand = ''
                 (
                   cd crates/web
@@ -199,6 +213,7 @@
         {
           koillection-server = pkgSet.koillection-server;
           koillection-web = pkgSet.koillection-web;
+          koillection-web-tests = pkgSet.koillection-web.tests.unit;
         }
         // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           nixos-module-eval = nixosModuleCheck;
