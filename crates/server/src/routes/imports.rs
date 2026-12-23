@@ -22,7 +22,7 @@ use crate::models::user::UserRow;
 use crate::services::import_archive::extract_images_zip;
 use crate::services::import_service::{
     build_preview_rows, find_duplicate_rows, parse_csv_bytes, prefill_mapping, validate_draft,
-    ImportJobMessage, StoredImportDraft,
+    validate_mapping_types, ImportJobMessage, StoredImportDraft,
 };
 use crate::state::AppState;
 
@@ -189,6 +189,8 @@ pub async fn update_import_mapping(
     require_import_enabled(&state, &auth.user).await?;
     let owner_id = auth.user.id.trim().to_string();
     verify_collection_ownership(&state, &collection_id, &owner_id).await?;
+
+    validate_mapping_types(&payload.mapping)?;
 
     let updated = state
         .import_drafts
@@ -361,10 +363,10 @@ pub async fn execute_import(
     .await
     .map_err(|err| ApiError::internal(format!("Failed to create import job: {err}")))?;
 
-    // Remove draft from active store (worker owns cleanup of temp files)
+    // Move the draft out of the active store (the worker owns cleanup of its temp files)
     let owned_draft = state
         .import_drafts
-        .remove(&draft_id, &owner_id, &collection_id)
+        .start_import(&draft_id, &owner_id, &collection_id)
         .await
         .unwrap_or(draft);
 

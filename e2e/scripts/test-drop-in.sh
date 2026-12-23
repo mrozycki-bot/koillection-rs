@@ -235,6 +235,36 @@ assert "App\\Entity\\Item" in classes, classes
 '
 echo "PASS: Legacy PHP logs preserved accurately."
 
+# 6. An import that was running when the server stopped is shown as failed after the restart
+docker exec -i "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection <<SQL
+UPDATE koi_configuration SET value = '1' WHERE label = 'enable-import';
+INSERT INTO koi_import (
+    id, collection_id, owner_id, filename, status, total_rows, processed_rows,
+    imported_items, errors, created_at
+) VALUES
+    ('01950000-0000-7000-8000-000000000021', '${COL_ID}', '${USER_ID}', 'running.csv', 'processing',
+     40, 20, 20, '[{"lines":[3],"message":"kept"}]', NOW()),
+    ('01950000-0000-7000-8000-000000000022', '${COL_ID}', '${USER_ID}', 'queued.csv', 'pending',
+     40, 0, 0, '[]', NOW()),
+    ('01950000-0000-7000-8000-000000000023', '${COL_ID}', '${USER_ID}', 'finished.csv', 'done',
+     40, 40, 40, '[]', NOW());
+SQL
+"${COMPOSE[@]}" --profile rust-yew restart koillection-rust
+"${COMPOSE[@]}" --profile rust-yew up -d --wait koillection-rust
+curl -sf http://localhost:8082/api/imports \
+    -H "Authorization: Bearer ${RUST_TOKEN}" \
+    -H 'Accept: application/json' | python3 -c '
+import sys, json
+jobs = {j["filename"]: j for j in json.load(sys.stdin)}
+assert {n: j["status"] for n, j in jobs.items()} == {
+    "running.csv": "failed", "queued.csv": "failed", "finished.csv": "done"}, jobs
+messages = [e["message"] for e in jobs["running.csv"]["errors"]]
+assert messages[0] == "kept" and "restarted" in messages[1], jobs
+assert jobs["running.csv"]["finishedAt"], jobs
+assert jobs["finished.csv"]["errors"] == [], jobs
+'
+echo "PASS: Interrupted imports are shown as failed after a restart."
+
 echo "=== [Drop-In Test] 6/6: Verifying CLI maintenance subcommands inside koillection-rs container ==="
 docker exec "${RUST_CID}" koillection-rs refresh-cached-values
 docker exec "${RUST_CID}" koillection-rs regenerate-logs

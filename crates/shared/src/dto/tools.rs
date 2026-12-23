@@ -158,13 +158,16 @@ pub struct ImportExecuteRequest {
     pub selected_rows: Vec<usize>,
 }
 
-/// Batch error recorded inside `koi_import.errors`.
+/// Batch error or warning recorded inside `koi_import.errors`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportJobErrorDto {
     #[serde(default)]
     pub lines: Vec<usize>,
     pub message: String,
+    /// The rows were imported, but something in them was left out. Legacy PHP ignores this field.
+    #[serde(default)]
+    pub warning: bool,
 }
 
 /// Import job status DTO matching `koi_import`.

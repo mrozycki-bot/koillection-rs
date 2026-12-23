@@ -12,6 +12,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::logic::import_messages::import_messages;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -354,8 +355,8 @@ pub fn import_mapping_page(props: &CollectionImportDraftProps) -> Html {
                                                     <input type="text" value={col_map.datum_label.clone()} oninput={on_label_change} />
                                                 </td>
                                                 <td>
-                                                    <select value={col_map.datum_type.clone()} onchange={on_type_change}>
-                                                        { for ["text", "textarea", "number", "price", "date", "rating", "checkbox", "country", "link", "list"].iter().map(|t| {
+                                                    <select value={col_map.datum_type.clone()} onchange={on_type_change} data-testid="mapping-datum-type-select">
+                                                        { for ["text", "textarea", "number", "price", "date", "rating", "checkbox", "country", "link"].iter().map(|t| {
                                                             html! {
                                                                 <option value={*t} selected={col_map.datum_type == *t}>{ *t }</option>
                                                             }
@@ -699,7 +700,9 @@ pub fn imports_page() -> Html {
                         </thead>
                         <tbody>
                             { for jobs.iter().map(|job| {
+                                let messages = import_messages(&job.errors);
                                 html! {
+                                    <>
                                     <tr data-testid="import-job-row">
                                         <td>{ &job.filename }</td>
                                         <td>
@@ -720,6 +723,23 @@ pub fn imports_page() -> Html {
                                         <td>{ job.imported_items }</td>
                                         <td>{ &job.created_at }</td>
                                     </tr>
+                                    if !messages.is_empty() {
+                                        <tr>
+                                            <td colspan="6">
+                                                { for messages.into_iter().map(|message| {
+                                                    let (class, test_id) = if message.warning {
+                                                        ("import-warning", "import-job-warning")
+                                                    } else {
+                                                        ("import-error", "import-job-error")
+                                                    };
+                                                    html! {
+                                                        <div class={class} data-testid={test_id}>{ message.text }</div>
+                                                    }
+                                                }) }
+                                            </td>
+                                        </tr>
+                                    }
+                                    </>
                                 }
                             }) }
                         </tbody>

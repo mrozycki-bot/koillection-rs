@@ -5,26 +5,31 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{NaiveDate, Utc};
+use chrono::{NaiveDate, NaiveDateTime, Utc};
+use futures_util::StreamExt;
 use koillection_shared::{
-    DatumType, ImportArchiveEntryDto, ImportColumnMapping, ImportDraftDto, ImportJobErrorDto,
-    ImportPreviewDatumDto, ImportPreviewRowDto, ImportValidationErrorDto, SearchNormalizer,
-    Visibility,
+    ConstraintViolation, DatumType, ImportArchiveEntryDto, ImportColumnMapping, ImportDraftDto,
+    ImportJobErrorDto, ImportPreviewDatumDto, ImportPreviewRowDto, ImportValidationErrorDto,
+    SearchNormalizer, Visibility,
 };
-use sqlx::PgPool;
-use tokio::sync::{mpsc, RwLock};
+use sqlx::{PgPool, Postgres, Transaction};
+use tokio::sync::{mpsc, Mutex, RwLock};
 use uuid::Uuid;
 
 use crate::api::error::ApiError;
 use crate::models::user::is_user_enabled;
 use crate::services::cached_values::recompute_user_collections_cached_values;
+use crate::services::github_pages::{notify_content_changed, GitHubPagesJobMessage};
+use crate::services::image_download::{download_image, IMAGE_DOWNLOAD_LIMITS};
 use crate::services::import_archive::ExtractedArchiveEntry;
 use crate::services::logging::{log_create, CLASS_ITEM, CLASS_TAG};
-use crate::services::upload::save_item_image;
+use crate::services::ssrf::AllowedLocalServers;
+use crate::services::upload::{save_item_image, UploadedImagePaths};
 use crate::services::visibility::compute_final_visibility;
 
 const DRAFT_TTL: Duration = Duration::from_secs(3600);
 const BATCH_SIZE: usize = 20;
+const PARALLEL_IMAGE_DOWNLOADS: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct StoredImportDraft {
@@ -83,6 +88,8 @@ impl StoredImportDraft {
 #[derive(Default)]
 pub struct ImportDraftStore {
     drafts: RwLock<HashMap<String, StoredImportDraft>>,
+    /// Drafts whose import is queued or running. The worker deletes their files when it is done.
+    importing: RwLock<HashSet<String>>,
 }
 
 impl ImportDraftStore {
@@ -133,7 +140,9 @@ impl ImportDraftStore {
         Some(draft.clone())
     }
 
-    pub async fn remove(
+    /// Takes a draft out of the store to import it. Its files are kept until
+    /// [`finish_import`](Self::finish_import).
+    pub async fn start_import(
         &self,
         draft_id: &str,
         owner_id: &str,
@@ -143,11 +152,15 @@ impl ImportDraftStore {
         let matches = guard
             .get(draft_id)
             .is_some_and(|d| d.owner_id == owner_id && d.collection_id == collection_id);
-        if matches {
-            guard.remove(draft_id)
-        } else {
-            None
+        if !matches {
+            return None;
         }
+        self.importing.write().await.insert(draft_id.to_string());
+        guard.remove(draft_id)
+    }
+
+    pub async fn finish_import(&self, draft_id: &str) {
+        self.importing.write().await.remove(draft_id);
     }
 
     /// Removes expired drafts from memory and deletes their temp directories.
@@ -171,8 +184,9 @@ impl ImportDraftStore {
         // Also sweep orphaned temp directories older than DRAFT_TTL on disk
         if let Ok(entries) = fs::read_dir(drafts_root) {
             let active_ids: HashSet<String> = {
-                let guard = self.drafts.read().await;
-                guard.keys().cloned().collect()
+                let drafts = self.drafts.read().await;
+                let importing = self.importing.read().await;
+                drafts.keys().chain(importing.iter()).cloned().collect()
             };
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -322,6 +336,40 @@ fn is_url(value: &str) -> bool {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
     } else {
         false
+    }
+}
+
+/// Whether browsers may load `value` as the preview of an image: only `http`, `https` and `//`.
+fn is_web_address(value: &str) -> bool {
+    value.starts_with("//")
+        || value.split_once("://").is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+        })
+}
+
+/// Rejects field types that a CSV column cannot be imported as, such as `list`.
+pub fn validate_mapping_types(mapping: &[ImportColumnMapping]) -> Result<(), ApiError> {
+    let violations: Vec<ConstraintViolation> = mapping
+        .iter()
+        .enumerate()
+        .filter(|(_, column)| {
+            !DatumType::AVAILABLE_FOR_IMPORT
+                .iter()
+                .any(|datum_type| datum_type.as_str() == column.datum_type)
+        })
+        .map(|(idx, _)| ConstraintViolation {
+            property_path: format!("mapping[{idx}].datumType"),
+            message: "This field type cannot be imported from CSV.".to_string(),
+            code: None,
+        })
+        .collect();
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::unprocessable(
+            "This field type cannot be imported from CSV.",
+            violations,
+        ))
     }
 }
 
@@ -505,7 +553,7 @@ pub fn build_preview_rows(
             let image_preview_url = if image_cell.is_empty() {
                 None
             } else if is_url(image_cell) {
-                Some(image_cell.to_string())
+                is_web_address(image_cell).then(|| image_cell.to_string())
             } else if draft
                 .archive_entries
                 .get(image_cell)
@@ -598,21 +646,44 @@ fn url_encode_component(input: &str) -> String {
     encoded
 }
 
-/// Spawns the background Tokio worker that processes queued bulk import jobs.
-pub async fn run_import_worker(
-    pool: PgPool,
-    uploads_dir: PathBuf,
-    mut rx: mpsc::Receiver<ImportJobMessage>,
-    github_pages_tx: mpsc::Sender<crate::services::github_pages::GitHubPagesJobMessage>,
-) {
-    while let Some(job) = rx.recv().await {
-        process_import_job(&pool, &uploads_dir, &job).await;
-        crate::services::github_pages::notify_content_changed(
-            &github_pages_tx,
-            &job.draft.owner_id,
-        );
-        job.draft.remove_temp_files();
+/// What the import worker needs besides the job itself.
+pub struct ImportWorker {
+    pub pool: PgPool,
+    pub uploads_dir: PathBuf,
+    pub allowed_local_servers: AllowedLocalServers,
+    pub drafts: Arc<ImportDraftStore>,
+    pub github_pages_tx: mpsc::Sender<GitHubPagesJobMessage>,
+}
+
+impl ImportWorker {
+    /// Processes queued bulk import jobs one after another.
+    pub async fn run(self, mut rx: mpsc::Receiver<ImportJobMessage>) {
+        while let Some(job) = rx.recv().await {
+            process_import_job(&self, &job).await;
+            notify_content_changed(&self.github_pages_tx, &job.draft.owner_id);
+            job.draft.remove_temp_files();
+            self.drafts.finish_import(&job.draft.id).await;
+        }
     }
+}
+
+/// Marks the imports that an earlier run of the server did not finish as failed. Their uploaded
+/// files are gone from memory, so they cannot be resumed. Must run before the worker starts.
+pub async fn fail_interrupted_imports(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE koi_import \
+         SET status = 'failed', finished_at = $1, errors = (errors::jsonb || $2::jsonb)::json \
+         WHERE status IN ('pending', 'processing')",
+    )
+    .bind(Utc::now().naive_utc())
+    .bind(errors_json(&[ImportJobErrorDto {
+        lines: Vec::new(),
+        message: "The server was restarted before the import finished.".to_string(),
+        warning: false,
+    }]))
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
 }
 
 /// Spawns the hourly background cleanup task for expired import draft files.
@@ -630,7 +701,14 @@ pub async fn run_draft_cleanup_task(store: Arc<ImportDraftStore>, uploads_dir: P
     }
 }
 
-async fn process_import_job(pool: &PgPool, uploads_dir: &Path, job: &ImportJobMessage) {
+/// Why an import stopped, and the rows that were not imported because of it.
+struct ImportFailure {
+    rows: Vec<usize>,
+    message: String,
+}
+
+async fn process_import_job(worker: &ImportWorker, job: &ImportJobMessage) {
+    let pool = &worker.pool;
     if let Err(err) = sqlx::query("UPDATE koi_import SET status = 'processing' WHERE id = $1")
         .bind(&job.import_id)
         .execute(pool)
@@ -640,8 +718,56 @@ async fn process_import_job(pool: &PgPool, uploads_dir: &Path, job: &ImportJobMe
         return;
     }
 
-    // Fetch collection visibility & thumbnails format
-    let col_info: Option<(String, String)> = sqlx::query_as(
+    let result = import_rows(worker, job).await;
+
+    // Also after a failure, because earlier batches stay imported
+    if let Err(message) = refresh_cached_values(pool, &job.draft.owner_id).await {
+        tracing::warn!(import_id = %job.import_id, error = %message, "Failed to refresh cached values after import");
+    }
+
+    let (status, errors) = match result {
+        Ok(()) => ("done", Vec::new()),
+        Err(failure) => (
+            "failed",
+            vec![ImportJobErrorDto {
+                lines: failure.rows.iter().map(|row| row + 2).collect(),
+                message: failure.message,
+                warning: false,
+            }],
+        ),
+    };
+    if let Err(err) = sqlx::query(
+        "UPDATE koi_import \
+         SET status = $1, finished_at = $2, errors = (errors::jsonb || $3::jsonb)::json \
+         WHERE id = $4",
+    )
+    .bind(status)
+    .bind(Utc::now().naive_utc())
+    .bind(errors_json(&errors))
+    .bind(&job.import_id)
+    .execute(pool)
+    .await
+    {
+        tracing::error!(import_id = %job.import_id, error = %err, "Failed to save the import result");
+    }
+}
+
+fn errors_json(errors: &[ImportJobErrorDto]) -> serde_json::Value {
+    serde_json::to_value(errors).unwrap_or_else(|_| serde_json::json!([]))
+}
+
+async fn refresh_cached_values(pool: &PgPool, owner_id: &str) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|err| err.to_string())?;
+    recompute_user_collections_cached_values(&mut tx, owner_id)
+        .await
+        .map_err(|err| err.detail)?;
+    tx.commit().await.map_err(|err| err.to_string())
+}
+
+/// Imports the selected rows in batches. Batches before a failed one stay imported.
+async fn import_rows(worker: &ImportWorker, job: &ImportJobMessage) -> Result<(), ImportFailure> {
+    let pool = &worker.pool;
+    let collection: Option<(String, String)> = sqlx::query_as(
         "SELECT visibility, final_visibility FROM koi_collection WHERE id = $1 AND owner_id = $2",
     )
     .bind(&job.draft.collection_id)
@@ -650,10 +776,15 @@ async fn process_import_job(pool: &PgPool, uploads_dir: &Path, job: &ImportJobMe
     .await
     .ok()
     .flatten();
-
-    let Some((collection_visibility, collection_final_visibility)) = col_info else {
-        mark_import_failed(pool, &job.import_id, &[], "Target collection not found.").await;
-        return;
+    let Some((visibility, final_visibility)) = collection else {
+        return Err(ImportFailure {
+            rows: Vec::new(),
+            message: "Target collection not found.".to_string(),
+        });
+    };
+    let collection = CollectionVisibility {
+        own: visibility,
+        effective: final_visibility,
     };
 
     let thumb_format: Option<String> =
@@ -664,432 +795,423 @@ async fn process_import_job(pool: &PgPool, uploads_dir: &Path, job: &ImportJobMe
             .flatten()
             .flatten();
 
-    let mut processed_rows: i32 = 0;
-    let mut imported_items: i32 = 0;
-
     for chunk in job.selected_rows.chunks(BATCH_SIZE) {
+        let failure = |message: String| ImportFailure {
+            rows: chunk.to_vec(),
+            message,
+        };
+
         // Checked for every batch, because the owner may be disabled while the import runs
         match is_user_enabled(pool, &job.draft.owner_id).await {
             Ok(true) => {}
-            Ok(false) => {
-                mark_import_failed(pool, &job.import_id, chunk, "The account is disabled.").await;
-                return;
-            }
-            Err(err) => {
-                mark_import_failed(
-                    pool,
-                    &job.import_id,
-                    chunk,
-                    &format!("Failed to check the account: {err}"),
-                )
-                .await;
-                return;
-            }
+            Ok(false) => return Err(failure("The account is disabled.".to_string())),
+            Err(err) => return Err(failure(format!("Failed to check the account: {err}"))),
         }
 
-        let mut tx = match pool.begin().await {
-            Ok(tx) => tx,
-            Err(err) => {
-                mark_import_failed(
-                    pool,
-                    &job.import_id,
-                    chunk,
-                    &format!("Database transaction error: {err}"),
-                )
-                .await;
-                return;
-            }
-        };
-
-        let mut batch_imported = 0i32;
-
-        for &row_idx in chunk {
-            let Some(row) = job.draft.rows.get(row_idx) else {
-                continue;
-            };
-
-            let name = get_cell(row, job.draft.name_index);
-            if name.is_empty() {
-                continue;
-            }
-
-            let quantity = get_cell(row, job.draft.quantity_index)
-                .parse::<i32>()
-                .ok()
-                .filter(|&q| q >= 1)
-                .unwrap_or(1);
-
-            let vis_cell = get_cell(row, job.draft.visibility_index);
-            let item_visibility = if vis_cell.is_empty() {
-                collection_visibility.clone()
-            } else {
-                vis_cell.to_lowercase()
-            };
-
-            let item_final_visibility =
-                compute_final_visibility(&item_visibility, Some(&collection_final_visibility))
-                    .unwrap_or("private")
-                    .to_string();
-
-            // Process optional archive image
-            let image_cell = get_cell(row, job.draft.image_index);
-            let mut image_path: Option<String> = None;
-            let mut small_thumb: Option<String> = None;
-            let mut large_thumb: Option<String> = None;
-
-            if !image_cell.is_empty() && !is_url(image_cell) {
-                if let Some(entry) = job.draft.archive_entries.get(image_cell) {
-                    if let Some(ref disk_path) = entry.path {
-                        match fs::read(disk_path) {
-                            Ok(bytes) => {
-                                match save_item_image(
-                                    uploads_dir,
-                                    &job.draft.owner_id,
-                                    job.disk_space_allowed,
-                                    &bytes,
-                                    Some(image_cell),
-                                    entry.mime_type.as_deref(),
-                                    thumb_format.as_deref(),
-                                ) {
-                                    Ok(saved) => {
-                                        image_path = Some(saved.image);
-                                        small_thumb = saved.small_thumbnail;
-                                        large_thumb = saved.large_thumbnail;
-                                    }
-                                    Err(err) => {
-                                        let _ = tx.rollback().await;
-                                        mark_import_failed(
-                                            pool,
-                                            &job.import_id,
-                                            chunk,
-                                            &err.detail,
-                                        )
-                                        .await;
-                                        return;
-                                    }
-                                }
-                            }
-                            Err(err) => {
-                                let _ = tx.rollback().await;
-                                mark_import_failed(
-                                    pool,
-                                    &job.import_id,
-                                    chunk,
-                                    &format!("Failed to read extracted image: {err}"),
-                                )
-                                .await;
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-
-            let item_id = Uuid::now_v7().to_string();
-            let normalized_name = SearchNormalizer::normalize(name);
-            let now = Utc::now().naive_utc();
-
-            if let Err(err) = sqlx::query(
-                "INSERT INTO koi_item ( \
-                    id, collection_id, owner_id, name, normalized_name, quantity, description, \
-                    image, image_small_thumbnail, image_large_thumbnail, seen_counter, \
-                    visibility, parent_visibility, final_visibility, scraped_from_url, created_at \
-                 ) VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, $9, 0, $10, $11, $12, NULL, $13)",
-            )
-            .bind(&item_id)
-            .bind(&job.draft.collection_id)
-            .bind(&job.draft.owner_id)
-            .bind(name)
-            .bind(&normalized_name)
-            .bind(quantity)
-            .bind(&image_path)
-            .bind(&small_thumb)
-            .bind(&large_thumb)
-            .bind(&item_visibility)
-            .bind(&collection_final_visibility)
-            .bind(&item_final_visibility)
-            .bind(now)
-            .execute(&mut *tx)
-            .await
-            {
-                let _ = tx.rollback().await;
-                mark_import_failed(
-                    pool,
-                    &job.import_id,
-                    chunk,
-                    &format!("Failed to insert item '{name}': {err}"),
-                )
-                .await;
-                return;
-            }
-
-            if let Err(err) =
-                log_create(&mut tx, &job.draft.owner_id, &item_id, name, CLASS_ITEM).await
-            {
-                let _ = tx.rollback().await;
-                mark_import_failed(pool, &job.import_id, chunk, &err.detail).await;
-                return;
-            }
-
-            // Collect tags from tags column and custom datum columns
-            let mut item_tags = parse_tags(get_cell(row, job.draft.tags_index));
-
-            for col_map in &job.draft.mapping {
-                let raw = get_cell(row, Some(col_map.column_index));
-                let (datum_value, currency) = if col_map.datum_type == "price" {
-                    if let Some((amt, cur)) = parse_price_cell(raw) {
-                        (Some(amt), Some(cur))
-                    } else {
-                        (None, Some(job.owner_currency.clone()))
-                    }
-                } else if col_map.datum_type == "country" && !raw.is_empty() {
-                    (Some(raw.to_ascii_uppercase()), None)
-                } else if raw.is_empty() {
-                    (None, None)
-                } else {
-                    (Some(raw.to_string()), None)
-                };
-
-                let datum_vis = if Visibility::from_str(&col_map.datum_visibility).is_ok() {
-                    col_map.datum_visibility.as_str()
-                } else {
-                    "public"
-                };
-                let datum_final_vis =
-                    compute_final_visibility(datum_vis, Some(&item_final_visibility))
-                        .unwrap_or("private");
-                let norm_val = datum_value.as_deref().map(SearchNormalizer::normalize);
-                let datum_id = Uuid::now_v7().to_string();
-
-                if let Err(err) = sqlx::query(
-                    "INSERT INTO koi_datum ( \
-                        id, item_id, collection_id, choice_list_id, owner_id, type, label, \
-                        value, normalized_value, position, currency, \
-                        visibility, parent_visibility, final_visibility, created_at \
-                     ) VALUES ($1, $2, NULL, NULL, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
-                )
-                .bind(&datum_id)
-                .bind(&item_id)
-                .bind(&job.draft.owner_id)
-                .bind(&col_map.datum_type)
-                .bind(&col_map.datum_label)
-                .bind(&datum_value)
-                .bind(&norm_val)
-                .bind(col_map.datum_position)
-                .bind(&currency)
-                .bind(datum_vis)
-                .bind(&item_final_visibility)
-                .bind(datum_final_vis)
-                .bind(now)
-                .execute(&mut *tx)
-                .await
-                {
-                    let _ = tx.rollback().await;
-                    mark_import_failed(
-                        pool,
-                        &job.import_id,
-                        chunk,
-                        &format!("Failed to insert datum '{}': {err}", col_map.datum_label),
-                    )
-                    .await;
-                    return;
-                }
-
-                if col_map.create_corresponding_tags {
-                    if let Some(ref val) = datum_value {
-                        for tag in parse_tags(val) {
-                            if !item_tags.contains(&tag) {
-                                item_tags.push(tag);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Link or create tags
-            for tag_label in &item_tags {
-                let existing_tag_id: Option<String> = sqlx::query_scalar(
-                    "SELECT id FROM koi_tag WHERE owner_id = $1 AND label = $2 LIMIT 1",
-                )
-                .bind(&job.draft.owner_id)
-                .bind(tag_label)
-                .fetch_optional(&mut *tx)
-                .await
-                .ok()
-                .flatten();
-
-                let tag_id = if let Some(tid) = existing_tag_id {
-                    tid.trim().to_string()
-                } else {
-                    let dc_id = Uuid::now_v7().to_string();
-                    if let Err(err) = sqlx::query(
-                        "INSERT INTO koi_display_configuration ( \
-                            id, owner_id, display_mode, sorting_direction, \
-                            show_visibility, show_actions, show_number_of_children, \
-                            show_number_of_items, show_item_quantities, columns, created_at \
-                         ) VALUES ($1, $2, 'grid', 'ASC', TRUE, TRUE, TRUE, TRUE, FALSE, '[]'::json, $3)",
-                    )
-                    .bind(&dc_id)
-                    .bind(&job.draft.owner_id)
-                    .bind(now)
-                    .execute(&mut *tx)
-                    .await
-                    {
-                        let _ = tx.rollback().await;
-                        mark_import_failed(
-                            pool,
-                            &job.import_id,
-                            chunk,
-                            &format!("Failed to create tag display config: {err}"),
-                        )
-                        .await;
-                        return;
-                    }
-
-                    let new_tag_id = Uuid::now_v7().to_string();
-                    let norm_label = SearchNormalizer::normalize(tag_label);
-                    if let Err(err) = sqlx::query(
-                        "INSERT INTO koi_tag ( \
-                            id, owner_id, category_id, items_display_configuration_id, \
-                            label, normalized_label, description, image, image_small_thumbnail, \
-                            seen_counter, visibility, created_at \
-                         ) VALUES ($1, $2, NULL, $3, $4, $5, NULL, NULL, NULL, 0, 'public', $6)",
-                    )
-                    .bind(&new_tag_id)
-                    .bind(&job.draft.owner_id)
-                    .bind(&dc_id)
-                    .bind(tag_label)
-                    .bind(&norm_label)
-                    .bind(now)
-                    .execute(&mut *tx)
-                    .await
-                    {
-                        let _ = tx.rollback().await;
-                        mark_import_failed(
-                            pool,
-                            &job.import_id,
-                            chunk,
-                            &format!("Failed to create tag '{tag_label}': {err}"),
-                        )
-                        .await;
-                        return;
-                    }
-
-                    if let Err(err) = log_create(
-                        &mut tx,
-                        &job.draft.owner_id,
-                        &new_tag_id,
-                        tag_label,
-                        CLASS_TAG,
-                    )
-                    .await
-                    {
-                        let _ = tx.rollback().await;
-                        mark_import_failed(pool, &job.import_id, chunk, &err.detail).await;
-                        return;
-                    }
-
-                    new_tag_id
-                };
-
-                if let Err(err) = sqlx::query(
-                    "INSERT INTO koi_item_tag (item_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-                )
-                .bind(&item_id)
-                .bind(&tag_id)
-                .execute(&mut *tx)
-                .await
-                {
-                    let _ = tx.rollback().await;
-                    mark_import_failed(
-                        pool,
-                        &job.import_id,
-                        chunk,
-                        &format!("Failed to attach tag '{tag_label}': {err}"),
-                    )
-                    .await;
-                    return;
-                }
-            }
-
-            batch_imported += 1;
-        }
-
-        processed_rows += chunk.len() as i32;
-        imported_items += batch_imported;
-
-        if let Err(err) = sqlx::query(
-            "UPDATE koi_import SET processed_rows = $1, imported_items = $2 WHERE id = $3",
+        // Before the transaction, so that slow downloads do not keep it open
+        let images = save_batch_images(
+            &worker.uploads_dir,
+            &worker.allowed_local_servers,
+            job,
+            thumb_format.as_deref(),
+            chunk,
         )
-        .bind(processed_rows)
-        .bind(imported_items)
-        .bind(&job.import_id)
-        .execute(&mut *tx)
-        .await
-        {
-            let _ = tx.rollback().await;
-            mark_import_failed(
-                pool,
-                &job.import_id,
-                chunk,
-                &format!("Failed to update import progress: {err}"),
-            )
-            .await;
-            return;
-        }
+        .await;
 
-        if let Err(err) = tx.commit().await {
-            mark_import_failed(
-                pool,
-                &job.import_id,
-                chunk,
-                &format!("Failed to commit import batch: {err}"),
-            )
-            .await;
-            return;
+        if let Err(message) = import_batch(pool, job, &collection, chunk, &images).await {
+            for image in images.saved.iter().flatten() {
+                image.unlink(&worker.uploads_dir);
+            }
+            return Err(failure(message));
         }
     }
-
-    // Recompute cached_values for owner's collections and mark import done
-    if let Ok(mut tx) = pool.begin().await {
-        if let Err(err) =
-            recompute_user_collections_cached_values(&mut tx, &job.draft.owner_id).await
-        {
-            tracing::warn!(import_id = %job.import_id, error = %err.detail, "Failed to refresh cached values after import");
-        }
-        let finished_at = Utc::now().naive_utc();
-        let _ =
-            sqlx::query("UPDATE koi_import SET status = 'done', finished_at = $1 WHERE id = $2")
-                .bind(finished_at)
-                .bind(&job.import_id)
-                .execute(&mut *tx)
-                .await;
-        let _ = tx.commit().await;
-    }
+    Ok(())
 }
 
-async fn mark_import_failed(pool: &PgPool, import_id: &str, rows: &[usize], message: &str) {
-    let lines: Vec<usize> = rows.iter().map(|r| r + 2).collect();
-    let error_entry = vec![ImportJobErrorDto {
-        lines,
-        message: message.to_string(),
-    }];
-    let errors_json = serde_json::to_value(&error_entry).unwrap_or_else(|_| serde_json::json!([]));
-    let finished_at = Utc::now().naive_utc();
+/// The images of one batch that are on disk, but not in the database yet.
+struct BatchImages {
+    /// One entry for each row of the batch, in the same order.
+    saved: Vec<Option<UploadedImagePaths>>,
+    warnings: Vec<ImportJobErrorDto>,
+}
 
-    let _ = sqlx::query(
-        "UPDATE koi_import SET status = 'failed', errors = $1, finished_at = $2 WHERE id = $3",
+/// Downloads or unpacks the images of a batch and saves them. An image that fails only adds a
+/// warning, and its item is imported without it.
+async fn save_batch_images(
+    uploads_dir: &Path,
+    allowed_local: &AllowedLocalServers,
+    job: &ImportJobMessage,
+    thumb_format: Option<&str>,
+    chunk: &[usize],
+) -> BatchImages {
+    // Saved one at a time, so that each quota check sees the files saved before it
+    let saving = Mutex::new(());
+    let load_and_save = |row_idx: usize| {
+        let saving = &saving;
+        async move {
+            let Some(image) = load_row_image(allowed_local, job, row_idx).await? else {
+                return Ok(None);
+            };
+            let _guard = saving.lock().await;
+            save_image(uploads_dir, job, thumb_format, image)
+                .await
+                .map(Some)
+        }
+    };
+    // Collected first, because the compiler cannot prove that a lazy iterator here is `Send`
+    let pending: Vec<_> = chunk
+        .iter()
+        .map(|&row_idx| load_and_save(row_idx))
+        .collect();
+    let results: Vec<Result<Option<UploadedImagePaths>, String>> =
+        futures_util::stream::iter(pending)
+            .buffered(PARALLEL_IMAGE_DOWNLOADS)
+            .collect()
+            .await;
+
+    let mut images = BatchImages {
+        saved: Vec::with_capacity(chunk.len()),
+        warnings: Vec::new(),
+    };
+    for (&row_idx, result) in chunk.iter().zip(results) {
+        images.saved.push(result.unwrap_or_else(|reason| {
+            images.warnings.push(ImportJobErrorDto {
+                lines: vec![row_idx + 2],
+                message: format!("The image was not saved: {reason}"),
+                warning: true,
+            });
+            None
+        }));
+    }
+    images
+}
+
+struct RowImage {
+    bytes: Vec<u8>,
+    mime_type: Option<String>,
+}
+
+/// Gets the image of a row from its web address or from the uploaded archive.
+async fn load_row_image(
+    allowed_local: &AllowedLocalServers,
+    job: &ImportJobMessage,
+    row_idx: usize,
+) -> Result<Option<RowImage>, String> {
+    let Some((row, _)) = importable_row(job, row_idx) else {
+        return Ok(None);
+    };
+    let cell = get_cell(row, job.draft.image_index);
+    if cell.is_empty() {
+        return Ok(None);
+    }
+    if is_url(cell) {
+        let image = download_image(cell, IMAGE_DOWNLOAD_LIMITS, allowed_local)
+            .await
+            .map_err(|err| err.to_string())?;
+        return Ok(Some(RowImage {
+            bytes: image.bytes,
+            mime_type: Some(image.mime_type.to_string()),
+        }));
+    }
+
+    let entry = job.draft.archive_entries.get(cell);
+    let Some((path, mime_type)) =
+        entry.and_then(|entry| Some((entry.path.as_ref()?, entry.mime_type.clone())))
+    else {
+        return Err("it is not in the archive".to_string());
+    };
+    let bytes = tokio::fs::read(path)
+        .await
+        .map_err(|_| "it could not be read from the archive".to_string())?;
+    Ok(Some(RowImage { bytes, mime_type }))
+}
+
+async fn save_image(
+    uploads_dir: &Path,
+    job: &ImportJobMessage,
+    thumb_format: Option<&str>,
+    image: RowImage,
+) -> Result<UploadedImagePaths, String> {
+    let uploads_dir = uploads_dir.to_path_buf();
+    let owner_id = job.draft.owner_id.clone();
+    let disk_space_allowed = job.disk_space_allowed;
+    let thumb_format = thumb_format.map(ToString::to_string);
+    // Decoding and resizing are slow. This also turns a panic of the image decoder into an error
+    tokio::task::spawn_blocking(move || {
+        save_item_image(
+            &uploads_dir,
+            &owner_id,
+            disk_space_allowed,
+            &image.bytes,
+            None,
+            image.mime_type.as_deref(),
+            thumb_format.as_deref(),
+        )
+    })
+    .await
+    .map_err(|_| "the image could not be processed".to_string())?
+    .map_err(|err| err.detail)
+}
+
+/// The cells and the item name of a row, or `None` if the row cannot become an item.
+fn importable_row(job: &ImportJobMessage, row_idx: usize) -> Option<(&[String], &str)> {
+    let row = job.draft.rows.get(row_idx)?;
+    let name = get_cell(row, job.draft.name_index);
+    (!name.is_empty()).then_some((row.as_slice(), name))
+}
+
+struct CollectionVisibility {
+    own: String,
+    effective: String,
+}
+
+/// Creates the items of one batch and updates the progress, all in one transaction. An error
+/// message means that nothing of the batch was stored.
+async fn import_batch(
+    pool: &PgPool,
+    job: &ImportJobMessage,
+    collection: &CollectionVisibility,
+    chunk: &[usize],
+    images: &BatchImages,
+) -> Result<(), String> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|err| format!("Database transaction error: {err}"))?;
+
+    let mut imported = 0i32;
+    for (&row_idx, image) in chunk.iter().zip(&images.saved) {
+        if let Some((row, name)) = importable_row(job, row_idx) {
+            import_row(&mut tx, job, collection, row, name, image.as_ref()).await?;
+            imported += 1;
+        }
+    }
+
+    sqlx::query(
+        "UPDATE koi_import \
+         SET processed_rows = processed_rows + $1, imported_items = imported_items + $2, \
+             errors = (errors::jsonb || $3::jsonb)::json \
+         WHERE id = $4",
     )
-    .bind(errors_json)
-    .bind(finished_at)
-    .bind(import_id)
-    .execute(pool)
-    .await;
+    .bind(chunk.len() as i32)
+    .bind(imported)
+    .bind(errors_json(&images.warnings))
+    .bind(&job.import_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| format!("Failed to update import progress: {err}"))?;
+
+    tx.commit()
+        .await
+        .map_err(|err| format!("Failed to commit import batch: {err}"))
+}
+
+/// Creates one item with its custom fields and tags.
+async fn import_row(
+    tx: &mut Transaction<'_, Postgres>,
+    job: &ImportJobMessage,
+    collection: &CollectionVisibility,
+    row: &[String],
+    name: &str,
+    image: Option<&UploadedImagePaths>,
+) -> Result<(), String> {
+    let quantity = get_cell(row, job.draft.quantity_index)
+        .parse::<i32>()
+        .ok()
+        .filter(|&q| q >= 1)
+        .unwrap_or(1);
+
+    let vis_cell = get_cell(row, job.draft.visibility_index);
+    let item_visibility = if vis_cell.is_empty() {
+        collection.own.clone()
+    } else {
+        vis_cell.to_lowercase()
+    };
+
+    let item_final_visibility =
+        compute_final_visibility(&item_visibility, Some(&collection.effective))
+            .unwrap_or("private")
+            .to_string();
+
+    let item_id = Uuid::now_v7().to_string();
+    let normalized_name = SearchNormalizer::normalize(name);
+    let now = Utc::now().naive_utc();
+
+    sqlx::query(
+        "INSERT INTO koi_item ( \
+            id, collection_id, owner_id, name, normalized_name, quantity, description, \
+            image, image_small_thumbnail, image_large_thumbnail, seen_counter, \
+            visibility, parent_visibility, final_visibility, scraped_from_url, created_at \
+         ) VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, $9, 0, $10, $11, $12, NULL, $13)",
+    )
+    .bind(&item_id)
+    .bind(&job.draft.collection_id)
+    .bind(&job.draft.owner_id)
+    .bind(name)
+    .bind(&normalized_name)
+    .bind(quantity)
+    .bind(image.map(|i| &i.image))
+    .bind(image.and_then(|i| i.small_thumbnail.as_ref()))
+    .bind(image.and_then(|i| i.large_thumbnail.as_ref()))
+    .bind(&item_visibility)
+    .bind(&collection.effective)
+    .bind(&item_final_visibility)
+    .bind(now)
+    .execute(&mut **tx)
+    .await
+    .map_err(|err| format!("Failed to insert item '{name}': {err}"))?;
+
+    log_create(tx, &job.draft.owner_id, &item_id, name, CLASS_ITEM)
+        .await
+        .map_err(|err| err.detail)?;
+
+    // Collect tags from tags column and custom datum columns
+    let mut item_tags = parse_tags(get_cell(row, job.draft.tags_index));
+
+    for col_map in &job.draft.mapping {
+        let raw = get_cell(row, Some(col_map.column_index));
+        let (datum_value, currency) = if col_map.datum_type == "price" {
+            if let Some((amt, cur)) = parse_price_cell(raw) {
+                (Some(amt), Some(cur))
+            } else {
+                (None, Some(job.owner_currency.clone()))
+            }
+        } else if col_map.datum_type == "country" && !raw.is_empty() {
+            (Some(raw.to_ascii_uppercase()), None)
+        } else if raw.is_empty() {
+            (None, None)
+        } else {
+            (Some(raw.to_string()), None)
+        };
+
+        let datum_vis = if Visibility::from_str(&col_map.datum_visibility).is_ok() {
+            col_map.datum_visibility.as_str()
+        } else {
+            "public"
+        };
+        let datum_final_vis =
+            compute_final_visibility(datum_vis, Some(&item_final_visibility)).unwrap_or("private");
+        let norm_val = datum_value.as_deref().map(SearchNormalizer::normalize);
+        let datum_id = Uuid::now_v7().to_string();
+
+        sqlx::query(
+            "INSERT INTO koi_datum ( \
+                id, item_id, collection_id, choice_list_id, owner_id, type, label, \
+                value, normalized_value, position, currency, \
+                visibility, parent_visibility, final_visibility, created_at \
+             ) VALUES ($1, $2, NULL, NULL, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        )
+        .bind(&datum_id)
+        .bind(&item_id)
+        .bind(&job.draft.owner_id)
+        .bind(&col_map.datum_type)
+        .bind(&col_map.datum_label)
+        .bind(&datum_value)
+        .bind(&norm_val)
+        .bind(col_map.datum_position)
+        .bind(&currency)
+        .bind(datum_vis)
+        .bind(&item_final_visibility)
+        .bind(datum_final_vis)
+        .bind(now)
+        .execute(&mut **tx)
+        .await
+        .map_err(|err| format!("Failed to insert datum '{}': {err}", col_map.datum_label))?;
+
+        if col_map.create_corresponding_tags {
+            if let Some(ref val) = datum_value {
+                for tag in parse_tags(val) {
+                    if !item_tags.contains(&tag) {
+                        item_tags.push(tag);
+                    }
+                }
+            }
+        }
+    }
+
+    for tag_label in &item_tags {
+        let tag_id = find_or_create_tag(tx, &job.draft.owner_id, tag_label, now).await?;
+        sqlx::query(
+            "INSERT INTO koi_item_tag (item_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        )
+        .bind(&item_id)
+        .bind(&tag_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|err| format!("Failed to attach tag '{tag_label}': {err}"))?;
+    }
+    Ok(())
+}
+
+/// Returns the ID of the owner's tag with this label.
+async fn find_or_create_tag(
+    tx: &mut Transaction<'_, Postgres>,
+    owner_id: &str,
+    label: &str,
+    now: NaiveDateTime,
+) -> Result<String, String> {
+    let existing_tag_id: Option<String> =
+        sqlx::query_scalar("SELECT id FROM koi_tag WHERE owner_id = $1 AND label = $2 LIMIT 1")
+            .bind(owner_id)
+            .bind(label)
+            .fetch_optional(&mut **tx)
+            .await
+            .ok()
+            .flatten();
+    if let Some(id) = existing_tag_id {
+        return Ok(id.trim().to_string());
+    }
+
+    let dc_id = Uuid::now_v7().to_string();
+    sqlx::query(
+        "INSERT INTO koi_display_configuration ( \
+            id, owner_id, display_mode, sorting_direction, \
+            show_visibility, show_actions, show_number_of_children, \
+            show_number_of_items, show_item_quantities, columns, created_at \
+         ) VALUES ($1, $2, 'grid', 'ASC', TRUE, TRUE, TRUE, TRUE, FALSE, '[]'::json, $3)",
+    )
+    .bind(&dc_id)
+    .bind(owner_id)
+    .bind(now)
+    .execute(&mut **tx)
+    .await
+    .map_err(|err| format!("Failed to create tag display config: {err}"))?;
+
+    let tag_id = Uuid::now_v7().to_string();
+    sqlx::query(
+        "INSERT INTO koi_tag ( \
+            id, owner_id, category_id, items_display_configuration_id, \
+            label, normalized_label, description, image, image_small_thumbnail, \
+            seen_counter, visibility, created_at \
+         ) VALUES ($1, $2, NULL, $3, $4, $5, NULL, NULL, NULL, 0, 'public', $6)",
+    )
+    .bind(&tag_id)
+    .bind(owner_id)
+    .bind(&dc_id)
+    .bind(label)
+    .bind(SearchNormalizer::normalize(label))
+    .bind(now)
+    .execute(&mut **tx)
+    .await
+    .map_err(|err| format!("Failed to create tag '{label}': {err}"))?;
+
+    log_create(tx, owner_id, &tag_id, label, CLASS_TAG)
+        .await
+        .map_err(|err| err.detail)?;
+    Ok(tag_id)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::SystemTime;
+
+    use axum::{routing, Router};
+    use tempfile::tempdir;
+
     use super::*;
+    use crate::services::test_support::{png, serve};
+    use crate::services::upload::user_used_disk_space;
 
     fn sample_draft(csv: &str) -> StoredImportDraft {
         let (headers, rows) = parse_csv_bytes(csv.as_bytes()).unwrap();
@@ -1152,6 +1274,186 @@ mod tests {
         assert!(codes.contains(&"error.import.invalid_rating"));
         assert!(codes.contains(&"error.import.invalid_price"));
         assert!(codes.contains(&"error.import.invalid_date"));
+    }
+
+    #[test]
+    fn only_web_addresses_are_previewed() {
+        let draft = sample_draft(
+            "name,image\n\
+             a,http://example.com/a.png\n\
+             b,HTTPS://example.com/b.png\n\
+             c,//example.com/c.png\n\
+             d,ftp://example.com/d.png\n\
+             e,javascript://example.com/%0Aalert(1)\n\
+             f,file:///etc/passwd\n",
+        );
+        let previews: Vec<Option<String>> =
+            build_preview_rows(&draft, "public", "EUR", &HashSet::new())
+                .into_iter()
+                .map(|row| row.image_preview_url)
+                .collect();
+        assert_eq!(
+            previews,
+            [
+                Some("http://example.com/a.png".to_string()),
+                Some("HTTPS://example.com/b.png".to_string()),
+                Some("//example.com/c.png".to_string()),
+                None,
+                None,
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn mapping_rejects_types_that_cannot_be_imported() {
+        let mapping = |datum_type: &str| {
+            let mut mapping = sample_draft("name,Authors,Year\nDune,Frank Herbert,1965\n").mapping;
+            mapping[1].datum_type = datum_type.to_string();
+            mapping
+        };
+        for datum_type in ["text", "markdown", "checkbox"] {
+            assert!(validate_mapping_types(&mapping(datum_type)).is_ok());
+        }
+        for datum_type in ["list", "choice-list", "image", "", "unknown"] {
+            let violations = validate_mapping_types(&mapping(datum_type))
+                .unwrap_err()
+                .violations
+                .unwrap();
+            assert_eq!(violations.len(), 1);
+            assert_eq!(violations[0].property_path, "mapping[1].datumType");
+        }
+    }
+
+    #[tokio::test]
+    async fn cleanup_keeps_the_files_of_queued_and_running_imports() {
+        let root = tempdir().unwrap();
+        let store = ImportDraftStore::new();
+        let old = SystemTime::now() - DRAFT_TTL * 2;
+        for id in ["importing", "forgotten"] {
+            let dir = root.path().join(id);
+            fs::create_dir(&dir).unwrap();
+            fs::File::open(&dir).unwrap().set_modified(old).unwrap();
+        }
+        let mut draft = sample_draft("name\nDune\n");
+        draft.id = "importing".to_string();
+        store.insert(draft).await;
+        assert!(store
+            .start_import("importing", "somebody-else", "col-1")
+            .await
+            .is_none());
+        let started = store.start_import("importing", "user-1", "col-1").await;
+        assert!(started.is_some());
+
+        assert_eq!(store.cleanup_expired(root.path()).await, 1);
+        assert!(root.path().join("importing").exists());
+        assert!(!root.path().join("forgotten").exists());
+
+        store.finish_import("importing").await;
+        assert_eq!(store.cleanup_expired(root.path()).await, 1);
+        assert!(!root.path().join("importing").exists());
+    }
+
+    fn sample_job(csv: &str, disk_space_allowed: i64) -> ImportJobMessage {
+        let draft = sample_draft(csv);
+        ImportJobMessage {
+            import_id: "import-1".to_string(),
+            selected_rows: (0..draft.rows.len()).collect(),
+            draft,
+            owner_currency: "EUR".to_string(),
+            disk_space_allowed,
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_images_become_warnings_without_the_address() {
+        let router = Router::new()
+            .route("/good", routing::get(|| async { png(4, 4) }))
+            .route("/text", routing::get(|| async { "secret" }));
+        let server = serve(router).await;
+        let uploads = tempdir().unwrap();
+        let job = sample_job(
+            &format!(
+                "name,image\n\
+                 a,http://{server}/good?token=secret\n\
+                 b,http://{server}/text?token=secret\n\
+                 c,\n\
+                 d,http://localhost:1/?token=secret\n\
+                 e,lost.png\n\
+                 ,http://{server}/good\n"
+            ),
+            1_000_000,
+        );
+
+        let images = save_batch_images(
+            uploads.path(),
+            &AllowedLocalServers::parse(&server),
+            &job,
+            None,
+            &job.selected_rows,
+        )
+        .await;
+
+        let saved: Vec<bool> = images.saved.iter().map(Option::is_some).collect();
+        assert_eq!(saved, [true, false, false, false, false, false]);
+        let warnings: Vec<(&[usize], &str)> = images
+            .warnings
+            .iter()
+            .map(|w| (w.lines.as_slice(), w.message.as_str()))
+            .collect();
+        assert_eq!(
+            warnings,
+            [
+                (
+                    &[3][..],
+                    "The image was not saved: the file is not a supported image"
+                ),
+                (&[5], "The image was not saved: this URL cannot be reached"),
+                (&[6], "The image was not saved: it is not in the archive"),
+            ]
+        );
+        assert!(images.warnings.iter().all(|w| w.warning));
+
+        let image = images.saved[0].as_ref().unwrap();
+        assert!(image.image.ends_with(".png"));
+        image.unlink(uploads.path());
+        assert_eq!(user_used_disk_space(uploads.path(), "user-1"), 0);
+    }
+
+    #[tokio::test]
+    async fn downloads_run_four_at_a_time_and_respect_the_quota_together() {
+        static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+        static MOST_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+        let router = Router::new().route(
+            "/",
+            routing::get(|| async {
+                let active = ACTIVE.fetch_add(1, Ordering::SeqCst) + 1;
+                MOST_ACTIVE.fetch_max(active, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                ACTIVE.fetch_sub(1, Ordering::SeqCst);
+                png(4, 4)
+            }),
+        );
+        let server = serve(router).await;
+        let uploads = tempdir().unwrap();
+        let rows = format!("item,http://{server}/\n").repeat(10);
+        // Room for exactly three images
+        let quota = png(4, 4).len() as i64 * 3;
+        let job = sample_job(&format!("name,image\n{rows}"), quota);
+
+        let images = save_batch_images(
+            uploads.path(),
+            &AllowedLocalServers::parse(&server),
+            &job,
+            None,
+            &job.selected_rows,
+        )
+        .await;
+
+        assert_eq!(MOST_ACTIVE.load(Ordering::SeqCst), PARALLEL_IMAGE_DOWNLOADS);
+        assert_eq!(images.saved.iter().flatten().count(), 3);
+        assert_eq!(images.warnings.len(), 7);
+        assert_eq!(user_used_disk_space(uploads.path(), "user-1"), quota as u64);
     }
 
     #[test]

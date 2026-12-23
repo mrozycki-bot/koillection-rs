@@ -6,5 +6,6 @@ pub mod delete_texts;
 pub mod display_settings;
 pub mod format;
 pub mod github_pages_labels;
+pub mod import_messages;
 pub mod search_builder;
 pub mod url_pattern;

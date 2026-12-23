@@ -16,7 +16,7 @@ use koillection_server::routes;
 use koillection_server::services::error_logger::{run_error_logger_worker, DatabaseErrorLayer};
 use koillection_server::services::github_pages::run_github_pages_worker;
 use koillection_server::services::import_service::{
-    run_draft_cleanup_task, run_import_worker, ImportDraftStore,
+    fail_interrupted_imports, run_draft_cleanup_task, ImportDraftStore, ImportWorker,
 };
 use koillection_server::services::latest_release::LatestReleaseChecker;
 use koillection_server::state::AppState;
@@ -216,12 +216,19 @@ async fn run_serve() -> anyhow::Result<()> {
 
     let shared_config = Arc::new(config.clone());
 
-    tokio::spawn(run_import_worker(
-        pool.clone(),
-        config.uploads_dir.clone(),
-        import_rx,
-        github_pages_tx.clone(),
-    ));
+    match fail_interrupted_imports(&pool).await {
+        Ok(0) => {}
+        Ok(imports) => tracing::warn!(imports, "Marked interrupted imports as failed"),
+        Err(err) => tracing::error!(error = %err, "Failed to mark interrupted imports as failed"),
+    }
+    let import_worker = ImportWorker {
+        pool: pool.clone(),
+        uploads_dir: config.uploads_dir.clone(),
+        allowed_local_servers: config.allowed_local_servers.clone(),
+        drafts: Arc::clone(&import_drafts),
+        github_pages_tx: github_pages_tx.clone(),
+    };
+    tokio::spawn(import_worker.run(import_rx));
     tokio::spawn(run_draft_cleanup_task(
         Arc::clone(&import_drafts),
         config.uploads_dir.clone(),

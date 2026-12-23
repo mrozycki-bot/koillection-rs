@@ -222,6 +222,20 @@ impl DatumType {
         Self::Section,
     ];
 
+    /// Types that a CSV column can be imported as.
+    pub const AVAILABLE_FOR_IMPORT: [Self; 10] = [
+        Self::Text,
+        Self::Textarea,
+        Self::Markdown,
+        Self::Link,
+        Self::Country,
+        Self::Date,
+        Self::Rating,
+        Self::Number,
+        Self::Price,
+        Self::Checkbox,
+    ];
+
     pub const ALL_STRS: [&'static str; 18] = [
         "text",
         "textarea",

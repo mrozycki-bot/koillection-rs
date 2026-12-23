@@ -13,6 +13,12 @@ services:
 
   mock-http:
     image: nginx:alpine
+    # The app may reach this server as `mock-images` (see ALLOWED_LOCAL_SERVERS), but not as `mock-http`
+    networks:
+      default:
+        aliases: [mock-images]
+    volumes:
+      - mock_http_files:/usr/share/nginx/html
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ > /dev/null || exit 1"]
       interval: 2s
@@ -68,6 +74,7 @@ services:
       DB_PASSWORD: password
       FRANKENPHP_SERVER_NAME: ":80"
       CORS_ALLOW_ORIGIN: "^https?://.*$$"
+      ALLOWED_LOCAL_SERVERS: mock-images:80
     volumes:
       - e2e_uploads:/uploads
     depends_on:
@@ -88,10 +95,13 @@ services:
       BASE_URL: ${BASE_URL:-http://koillection-legacy}
       DATABASE_URL: postgresql://postgres:password@postgresql:5432/koillection
       MOCK_SERVER_URL: http://mock-http:80
+      MOCK_IMAGES_URL: http://mock-images
+      MOCK_SERVER_DIR: /mock-http
       UPLOADS_DIR: /uploads
     volumes:
       - ./:/work
       - e2e_uploads:/uploads
+      - mock_http_files:/mock-http
       - playwright_node_modules:/work/node_modules
     depends_on:
       postgresql:
@@ -101,4 +111,5 @@ services:
 
 volumes:
   e2e_uploads:
+  mock_http_files:
   playwright_node_modules:

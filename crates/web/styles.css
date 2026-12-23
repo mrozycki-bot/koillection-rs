@@ -209,6 +209,21 @@ body {
   font-size: 0.9rem;
 }
 
+.import-error,
+.import-warning {
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.import-error {
+  color: var(--danger);
+}
+
+.import-warning::before {
+  content: "Warning: ";
+  font-weight: 600;
+}
+
 .loading-screen {
   min-height: 100vh;
   display: flex;
