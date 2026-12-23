@@ -685,7 +685,9 @@ pub fn imports_page() -> Html {
                 if *loading {
                     <div class="empty-state">{"Loading imports..."}</div>
                 } else if jobs.is_empty() {
-                    <div class="empty-state">{"No imports have been run yet."}</div>
+                    if error.is_none() {
+                        <div class="empty-state">{"No imports have been run yet."}</div>
+                    }
                 } else {
                     <table class="data-table" data-testid="imports-table">
                         <thead>

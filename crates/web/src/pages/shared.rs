@@ -97,7 +97,7 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
                                     >
                                         <div class="entity-card" data-testid="shared-collection-card">
                                             if let Some(ref img) = col.image {
-                                                <img src={format!("/{img}")} alt={col.title.clone()} class="card-thumb" />
+                                                <img loading="lazy" src={format!("/{img}")} alt={col.title.clone()} class="card-thumb" />
                                             }
                                             <div class="card-title">{ &col.title }</div>
                                         </div>
@@ -198,7 +198,7 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
                                     >
                                         <div class="entity-card">
                                             if let Some(ref img) = child.image {
-                                                <img src={format!("/{img}")} alt={child.title.clone()} class="card-thumb" />
+                                                <img loading="lazy" src={format!("/{img}")} alt={child.title.clone()} class="card-thumb" />
                                             }
                                             <div class="card-title">{ &child.title }</div>
                                         </div>
@@ -224,7 +224,7 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
                                     >
                                         <div class="entity-card">
                                             if let Some(img) = thumb {
-                                                <img src={format!("/{img}")} alt={it.name.clone()} class="card-thumb" />
+                                                <img loading="lazy" src={format!("/{img}")} alt={it.name.clone()} class="card-thumb" />
                                             }
                                             <div class="card-title">{ &it.name }</div>
                                         </div>
@@ -703,7 +703,7 @@ pub fn shared_wishlists_page(props: &SharedUsernameProps) -> Html {
                                     >
                                         <div class="entity-card">
                                             if let Some(ref img) = wl.image {
-                                                <img src={format!("/{img}")} alt={wl.name.clone()} class="card-thumb" />
+                                                <img loading="lazy" src={format!("/{img}")} alt={wl.name.clone()} class="card-thumb" />
                                             }
                                             <div class="card-title">{ &wl.name }</div>
                                         </div>
@@ -870,7 +870,7 @@ pub fn shared_albums_page(props: &SharedUsernameProps) -> Html {
                                     >
                                         <div class="entity-card">
                                             if let Some(ref img) = a.image {
-                                                <img src={format!("/{img}")} alt={a.title.clone()} class="card-thumb" />
+                                                <img loading="lazy" src={format!("/{img}")} alt={a.title.clone()} class="card-thumb" />
                                             }
                                             <div class="card-title">{ &a.title }</div>
                                         </div>
@@ -962,7 +962,7 @@ pub fn shared_album_detail_page(props: &SharedResourceProps) -> Html {
                                 html! {
                                     <div class="entity-card">
                                         if let Some(img) = src {
-                                            <img src={format!("/{img}")} alt={p.title.clone()} class="card-thumb" />
+                                            <img loading="lazy" src={format!("/{img}")} alt={p.title.clone()} class="card-thumb" />
                                         }
                                         <div class="card-title">{ &p.title }</div>
                                     </div>
@@ -1031,7 +1031,7 @@ pub fn shared_signatures_page(props: &SharedUsernameProps) -> Html {
                                     >
                                         <div class="entity-card">
                                             if let Some(img) = src {
-                                                <img src={format!("/{img}")} alt={sig.item_name.clone()} class="card-thumb" />
+                                                <img loading="lazy" src={format!("/{img}")} alt={sig.item_name.clone()} class="card-thumb" />
                                             }
                                             <div class="card-title">{ &sig.item_name }</div>
                                         </div>

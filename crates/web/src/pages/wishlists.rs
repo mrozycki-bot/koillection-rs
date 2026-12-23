@@ -6,12 +6,14 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::components::page_task::spawn_page_task;
+use crate::components::paged_list::use_paged_list;
 use crate::logic::display_settings::{sorted_section_patch, SortedSectionSettings};
 use crate::router::Route;
 
 #[function_component(WishlistsPage)]
 pub fn wishlists_page() -> Html {
-    let wishlists = use_state(Vec::<WishlistDto>::new);
+    let wishlists = use_paged_list::<WishlistDto>();
     let display_config = use_state(|| None::<DisplayConfigurationSpaDto>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -35,7 +37,7 @@ pub fn wishlists_page() -> Html {
 
         use_effect_with(*reload_trigger, move |_| {
             loading.set(true);
-            spawn_local(async move {
+            spawn_page_task(async move {
                 let root_dc = match api::fetch_root_display_configs().await {
                     Ok(res) => res.wishlists,
                     Err(_) => None,
@@ -52,16 +54,14 @@ pub fn wishlists_page() -> Html {
                 }
                 display_config.set(root_dc);
 
-                match api::fetch_root_wishlists(sort_prop.as_deref(), sort_dir.as_deref()).await {
-                    Ok(list) => {
-                        wishlists.set(list);
-                        error.set(None);
-                    }
-                    Err(err) => error.set(Some(err)),
-                }
+                error.set(None);
                 loading.set(false);
-            });
-            || ()
+                wishlists
+                    .load(move |page| {
+                        api::fetch_root_wishlists(sort_prop.as_deref(), sort_dir.as_deref(), page)
+                    })
+                    .await;
+            })
         });
     }
 
@@ -217,57 +217,63 @@ pub fn wishlists_page() -> Html {
                 }
 
                 if *loading {
-                    <p>{"Loading wishlists..."}</p>
-                } else if wishlists.is_empty() {
-                    <div class="empty-state" data-testid="wishlists-empty">
-                        <p>{"No wishlists yet. Create your first wishlist!"}</p>
-                    </div>
-                } else if mode == "list" {
-                    <table class="data-table" data-testid="wishlists-list">
-                        <thead>
-                            <tr>
-                                <th>{"Name"}</th>
-                                <th>{"Visibility"}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            { for wishlists.iter().map(|wl| {
-                                let id = wl.id.clone();
-                                html! {
-                                    <tr key={id.clone()} data-testid="wishlist-row">
-                                        <td>
-                                            <Link<Route> to={Route::WishlistDetail { id }}>{ &wl.name }</Link<Route>>
-                                        </td>
-                                        <td><span class="badge">{ &wl.final_visibility }</span></td>
-                                    </tr>
-                                }
-                            }) }
-                        </tbody>
-                    </table>
+                    <div class="empty-state">{"Loading wishlists..."}</div>
                 } else {
-                    <div class="card-grid" data-testid="wishlists-grid">
-                        { for wishlists.iter().map(|wl| {
-                            let id = wl.id.clone();
-                            let bg = format!("background-color: #{};", wl.color);
-                            html! {
-                                <Link<Route> to={Route::WishlistDetail { id }} classes="entity-card">
-                                    <div data-testid="wishlist-card">
-                                        if let Some(ref img) = wl.image {
-                                            <img class="card-thumb" src={format!("/{img}")} alt={wl.name.clone()} />
-                                        } else {
-                                            <div class="card-color-banner" style={bg}>
-                                                { wl.name.chars().next().unwrap_or('W').to_uppercase().to_string() }
-                                            </div>
+                    { wishlists.view(
+                        "wishlists",
+                        html! {
+                            <div class="empty-state" data-testid="wishlists-empty">
+                                <p>{"No wishlists yet. Create your first wishlist!"}</p>
+                            </div>
+                        },
+                        |wishlists| if mode == "list" { html! {
+                            <table class="data-table" data-testid="wishlists-list">
+                                <thead>
+                                    <tr>
+                                        <th>{"Name"}</th>
+                                        <th>{"Visibility"}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    { for wishlists.iter().map(|wl| {
+                                        let id = wl.id.clone();
+                                        html! {
+                                            <tr key={id.clone()} data-testid="wishlist-row">
+                                                <td>
+                                                    <Link<Route> to={Route::WishlistDetail { id }}>{ &wl.name }</Link<Route>>
+                                                </td>
+                                                <td><span class="badge">{ &wl.final_visibility }</span></td>
+                                            </tr>
                                         }
-                                        <div class="card-body">
-                                            <div class="card-title">{ &wl.name }</div>
-                                            <span class="badge">{ &wl.final_visibility }</span>
-                                        </div>
+                                    }) }
+                                </tbody>
+                            </table>
+                                } } else { html! {
+                                    <div class="card-grid" data-testid="wishlists-grid">
+                                        { for wishlists.iter().map(|wl| {
+                                            let id = wl.id.clone();
+                                            let bg = format!("background-color: #{};", wl.color);
+                                            html! {
+                                                <Link<Route> to={Route::WishlistDetail { id }} classes="entity-card">
+                                                    <div data-testid="wishlist-card">
+                                                        if let Some(ref img) = wl.image {
+                                                            <img loading="lazy" class="card-thumb" src={format!("/{img}")} alt={wl.name.clone()} />
+                                                        } else {
+                                                            <div class="card-color-banner" style={bg}>
+                                                                { wl.name.chars().next().unwrap_or('W').to_uppercase().to_string() }
+                                                            </div>
+                                                        }
+                                                        <div class="card-body">
+                                                            <div class="card-title">{ &wl.name }</div>
+                                                            <span class="badge">{ &wl.final_visibility }</span>
+                                                        </div>
+                                                    </div>
+                                                </Link<Route>>
+                                            }
+                                        }) }
                                     </div>
-                                </Link<Route>>
-                            }
-                        }) }
-                    </div>
+                                } },
+                    ) }
                 }
             </div>
         </AppLayout>

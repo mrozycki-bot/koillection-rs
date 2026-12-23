@@ -1,7 +1,4 @@
-use std::collections::HashMap;
-
-use koillection_shared::{extract_id_from_iri, TagCategoryDto, TagDto};
-use wasm_bindgen_futures::spawn_local;
+use koillection_shared::TagUsageDto;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
@@ -9,53 +6,46 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::components::paged_list::{title_with_count, use_numbered_list};
 use crate::logic::delete_texts::unused_tags_text;
+use crate::logic::format::{format_percentage, truncate};
+use crate::logic::paging::Page;
 use crate::pages::tag_categories::css_hex_color;
 use crate::router::Route;
 
+/// As in PHP
+const TAGS_PER_PAGE: usize = 15;
+
+struct TagRow {
+    tag: TagUsageDto,
+    /// Share of all items that have the tag
+    percentage: String,
+}
+
 #[function_component(TagsPage)]
 pub fn tags_page() -> Html {
-    let tags = use_state(Vec::<TagDto>::new);
-    let categories = use_state(Vec::<TagCategoryDto>::new);
     let search = use_state(String::new);
-    let loading = use_state(|| true);
-    let error = use_state(|| None::<String>);
+    let tags = use_numbered_list(
+        (*search).clone(),
+        TAGS_PER_PAGE,
+        |label: String, page| async move {
+            let list = api::fetch_tag_usage(&label, page, TAGS_PER_PAGE).await?;
+            let total_items = list.total_items;
+            let rows = list.tags.into_iter().map(|tag| TagRow {
+                percentage: format_percentage(tag.item_count, total_items),
+                tag,
+            });
+            Ok(Page {
+                entries: rows.collect(),
+                total: usize::try_from(list.total).unwrap_or(usize::MAX),
+            })
+        },
+    );
     let notice = use_state(|| None::<String>);
-    let reload = use_state(|| 0u32);
     let confirm = use_state(|| None::<ConfirmRequest>);
 
-    {
-        let tags = tags.clone();
-        let categories = categories.clone();
-        let search_val = (*search).clone();
-        let loading = loading.clone();
-        let error = error.clone();
-
-        use_effect_with((*reload, search_val), move |(_, q)| {
-            let q = q.clone();
-            loading.set(true);
-            spawn_local(async move {
-                let cats_res = api::fetch_tag_categories().await;
-                let tags_res = api::fetch_tags(if q.is_empty() { None } else { Some(&q) }).await;
-
-                if let Ok(cats) = cats_res {
-                    categories.set(cats);
-                }
-                match tags_res {
-                    Ok(list) => {
-                        tags.set(list);
-                        error.set(None);
-                    }
-                    Err(err) => error.set(Some(err)),
-                }
-                loading.set(false);
-            });
-            || ()
-        });
-    }
-
     let on_delete_unused = {
-        let reload = reload.clone();
+        let reload = tags.on_reload();
         let notice = notice.clone();
         let confirm = confirm.clone();
         Callback::from(move |_: MouseEvent| {
@@ -71,7 +61,7 @@ pub fn tags_page() -> Html {
                     async move {
                         let res = api::delete_unused_tags().await?;
                         notice.set(Some(format!("Deleted {} unused tag(s).", res.deleted)));
-                        reload.set(*reload + 1);
+                        reload.emit(());
                         Ok(())
                     }
                 },
@@ -81,43 +71,11 @@ pub fn tags_page() -> Html {
         })
     };
 
-    let cat_map: HashMap<String, &TagCategoryDto> =
-        categories.iter().map(|c| (c.id.clone(), c)).collect();
-
-    // Group tags by category (categorized first in category order, then uncategorized)
-    let mut grouped: Vec<(Option<&TagCategoryDto>, Vec<&TagDto>)> = Vec::new();
-    for cat in categories.iter() {
-        let cat_tags: Vec<&TagDto> = tags
-            .iter()
-            .filter(|t| {
-                t.category
-                    .as_deref()
-                    .map(extract_id_from_iri)
-                    .is_some_and(|cid| cid == cat.id)
-            })
-            .collect();
-        if !cat_tags.is_empty() {
-            grouped.push((Some(cat), cat_tags));
-        }
-    }
-    let uncategorized: Vec<&TagDto> = tags
-        .iter()
-        .filter(|t| {
-            t.category
-                .as_deref()
-                .map(extract_id_from_iri)
-                .is_none_or(|cid| !cat_map.contains_key(cid))
-        })
-        .collect();
-    if !uncategorized.is_empty() {
-        grouped.push((None, uncategorized));
-    }
-
     html! {
         <AppLayout title="Tags">
             <div data-testid="tags-page">
                 <div class="page-header">
-                    <h2>{"Tags"}</h2>
+                    <h2>{ title_with_count("Tags", tags.total()) }</h2>
                     <div class="page-actions">
                         <Link<Route> to={Route::TagCategories} classes="btn btn-secondary">
                             {"Manage Categories"}
@@ -158,58 +116,55 @@ pub fn tags_page() -> Html {
                     </div>
                 }
 
-                if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
-                }
-
-                if *loading {
-                    <div class="empty-state">{"Loading tags..."}</div>
-                } else if tags.is_empty() {
-                    <div class="empty-state" data-testid="tags-empty">
-                        {"No tags yet."}
-                    </div>
-                } else {
-                    <div data-testid="tags-list">
-                        { for grouped.into_iter().map(|(cat_opt, group_tags)| {
-                            let (group_label, border_color) = match cat_opt {
-                                Some(c) => (c.label.clone(), css_hex_color(&c.color)),
-                                None => ("Uncategorized".to_string(), "#94a3b8".to_string()),
-                            };
-                            html! {
-                                <div class="card" style="margin-bottom:1rem;">
-                                    <h3 style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.75rem;">
-                                        <span style={format!(
-                                            "display:inline-block;width:12px;height:12px;border-radius:50%;background:{border_color};"
-                                        )} />
-                                        { group_label }
-                                    </h3>
-                                    <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
-                                        { for group_tags.into_iter().map(|tag| {
-                                            let tid = tag.id.clone();
-                                            html! {
-                                                <Link<Route>
-                                                    to={Route::TagDetail { id: tid }}
-                                                    classes="btn btn-secondary btn-sm"
-                                                >
-                                                    <span
-                                                        data-testid={format!("tag-chip-{}", tag.id)}
-                                                        style={format!(
-                                                            "border-left:4px solid {border_color};padding-left:0.4rem;"
-                                                        )}
-                                                    >
-                                                        { &tag.label }
-                                                    </span>
-                                                </Link<Route>>
-                                            }
-                                        }) }
-                                    </div>
-                                </div>
-                            }
-                        }) }
-                    </div>
-                }
+                { tags.view(
+                    "tags",
+                    html! {
+                        <div class="empty-state" data-testid="tags-empty">
+                            { if search.trim().is_empty() { "No tags yet." } else { "No tags match the filter." } }
+                        </div>
+                    },
+                    view_tags,
+                ) }
                 <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
+    }
+}
+
+fn view_tags(rows: &[TagRow]) -> Html {
+    html! {
+        <table class="entity-table" data-testid="tags-list">
+            <thead>
+                <tr>
+                    <th>{"Name"}</th>
+                    <th>{"Category"}</th>
+                    <th>{"Description"}</th>
+                    <th>{"Items"}</th>
+                </tr>
+            </thead>
+            <tbody>
+                { for rows.iter().map(|TagRow { tag, percentage }| html! {
+                    <tr key={tag.id.clone()} data-testid="tag-row">
+                        <td>
+                            <Link<Route> to={Route::TagDetail { id: tag.id.clone() }}>
+                                <span data-testid={format!("tag-chip-{}", tag.id)}>{ &tag.label }</span>
+                            </Link<Route>>
+                        </td>
+                        <td>
+                            if let Some(ref category) = tag.category {
+                                <span style={format!(
+                                    "border-left:4px solid {};padding-left:0.4rem;",
+                                    css_hex_color(&category.color)
+                                )}>
+                                    { &category.label }
+                                </span>
+                            }
+                        </td>
+                        <td>{ tag.description.as_deref().map(|text| truncate(text, 200)).unwrap_or_default() }</td>
+                        <td>{ format!("{} ({percentage})", tag.item_count) }</td>
+                    </tr>
+                }) }
+            </tbody>
+        </table>
     }
 }

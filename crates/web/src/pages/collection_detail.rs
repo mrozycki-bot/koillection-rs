@@ -11,7 +11,10 @@ use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::datum_display::DatumDisplayList;
 use crate::components::features::IfFeature;
+use crate::components::form_state::{list_or_warning, view_warnings};
 use crate::components::layout::AppLayout;
+use crate::components::page_task::spawn_page_task;
+use crate::components::paged_list::use_paged_list;
 use crate::logic::delete_texts::collection_impact_text;
 use crate::logic::display_settings::{section_patch, sorted_section_patch, SortedSectionSettings};
 use crate::pages::collections::{render_collections_grid, render_collections_list};
@@ -26,9 +29,10 @@ pub struct CollectionDetailProps {
 pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
     let collection = use_state(|| None::<CollectionDto>);
-    let children = use_state(Vec::<CollectionDto>::new);
-    let items = use_state(Vec::<ItemDto>::new);
+    let children = use_paged_list::<CollectionDto>();
+    let items = use_paged_list::<ItemDto>();
     let data = use_state(Vec::<DatumDto>::new);
+    let warnings = use_state(Vec::<String>::new);
     let breadcrumbs = use_state(Vec::<BreadcrumbItem>::new);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -50,6 +54,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
         let children = children.clone();
         let items = items.clone();
         let data = data.clone();
+        let warnings = warnings.clone();
         let breadcrumbs = breadcrumbs.clone();
         let loading = loading.clone();
         let error = error.clone();
@@ -63,7 +68,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
         use_effect_with((id, *reload_trigger), move |(col_id, _)| {
             let col_id = col_id.clone();
             loading.set(true);
-            spawn_local(async move {
+            spawn_page_task(async move {
                 match api::fetch_collection(&col_id).await {
                     Ok(col) => {
                         let c_sort = col.children_display_configuration.sorting_property.clone();
@@ -94,21 +99,32 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                         if let Ok(crumbs) = api::fetch_collection_breadcrumbs(&col_id).await {
                             breadcrumbs.set(crumbs);
                         }
-                        if let Ok(kids) =
-                            api::fetch_collection_children(&col_id, c_sort.as_deref(), Some(&c_dir))
-                                .await
-                        {
-                            children.set(kids);
-                        }
-                        if let Ok(item_list) =
-                            api::fetch_collection_items(&col_id, i_sort.as_deref(), Some(&i_dir))
-                                .await
-                        {
-                            items.set(item_list);
-                        }
-                        if let Ok(datum_list) = api::fetch_collection_data(&col_id).await {
-                            data.set(datum_list);
-                        }
+                        let id = col_id.clone();
+                        children
+                            .load(move |page| {
+                                api::fetch_collection_children(
+                                    &id,
+                                    c_sort.as_deref(),
+                                    Some(&c_dir),
+                                    page,
+                                )
+                            })
+                            .await;
+                        let id = col_id.clone();
+                        items
+                            .load(move |page| {
+                                api::fetch_collection_items(
+                                    &id,
+                                    i_sort.as_deref(),
+                                    Some(&i_dir),
+                                    page,
+                                )
+                            })
+                            .await;
+                        let mut failed = Vec::new();
+                        let fields = api::fetch_collection_data(&col_id).await;
+                        data.set(list_or_warning(fields, "custom fields", &mut failed));
+                        warnings.set(failed);
                     }
                     Err(err) => {
                         error.set(Some(err));
@@ -116,8 +132,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                     }
                 }
                 loading.set(false);
-            });
-            || ()
+            })
         });
     }
 
@@ -414,19 +429,22 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                             </form>
                         }
 
+                        { view_warnings(&warnings) }
                         <DatumDisplayList data={(*data).clone()} />
 
-                        if !children.is_empty() {
+                        if !children.list().is_known_empty() {
                             <div class="section-header">
                                 <h3>
                                     { col.children_display_configuration.label.as_deref().filter(|s| !s.is_empty()).unwrap_or("Subcollections") }
                                 </h3>
                             </div>
-                            if col.children_display_configuration.display_mode == "list" {
-                                { render_collections_list(&children) }
-                            } else {
-                                { render_collections_grid(&children) }
-                            }
+                            { children.view("subcollections", Html::default(), |children| {
+                                if col.children_display_configuration.display_mode == "list" {
+                                    render_collections_list(children)
+                                } else {
+                                    render_collections_grid(children)
+                                }
+                            }) }
                         }
 
                         <div class="section-header">
@@ -434,15 +452,21 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                 { col.items_display_configuration.label.as_deref().filter(|s| !s.is_empty()).unwrap_or("Items") }
                             </h3>
                         </div>
-                        if items.is_empty() {
-                            <div class="empty-state" data-testid="collection-items-empty">
-                                {"No items in this collection yet."}
-                            </div>
-                        } else if col.items_display_configuration.display_mode == "list" {
-                            { render_items_list(&items) }
-                        } else {
-                            { render_items_grid(&items) }
-                        }
+                        { items.view(
+                            "items",
+                            html! {
+                                <div class="empty-state" data-testid="collection-items-empty">
+                                    {"No items in this collection yet."}
+                                </div>
+                            },
+                            |items| {
+                                if col.items_display_configuration.display_mode == "list" {
+                                    render_items_list(items)
+                                } else {
+                                    render_items_grid(items)
+                                }
+                            },
+                        ) }
                     </>
                 }
                 <ConfirmDialog request={confirm} />
@@ -466,7 +490,7 @@ fn render_items_grid(items: &[ItemDto]) -> Html {
                     >
                         <div class="entity-card-cover" style="background-color: #eef2f6;">
                             if let Some(img) = thumb {
-                                <img src={format!("/{img}")} alt={item.name.clone()} />
+                                <img loading="lazy" src={format!("/{img}")} alt={item.name.clone()} />
                             } else {
                                 <span>{ initial }</span>
                             }

@@ -1034,7 +1034,9 @@ pub fn admin_errors_page() -> Html {
                     if *loading {
                         <p>{"Loading errors..."}</p>
                     } else if errors.is_empty() {
-                        <div class="card"><p>{"No server errors recorded."}</p></div>
+                        if error.is_none() {
+                            <div class="card"><p>{"No server errors recorded."}</p></div>
+                        }
                     } else {
                         <div class="card">
                             <table class="data-table" data-testid="admin-errors-table">

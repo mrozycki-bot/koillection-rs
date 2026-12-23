@@ -7,47 +7,45 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::components::paged_list::{title_with_count, use_paged_list};
 use crate::router::Route;
 
 #[function_component(LoansPage)]
 pub fn loans_page() -> Html {
-    let loans = use_state(Vec::<LoanDto>::new);
-    let loading = use_state(|| true);
+    let active = use_paged_list::<LoanDto>();
+    let returned = use_paged_list::<LoanDto>();
     let error = use_state(|| None::<String>);
-    let reload_tick = use_state(|| 0u32);
     let confirm = use_state(|| None::<ConfirmRequest>);
 
-    {
-        let loans = loans.clone();
-        let loading = loading.clone();
-        let error = error.clone();
-        let tick = *reload_tick;
+    // Not in an effect with a counter, so that two quick changes cannot count as one
+    let reload = {
+        let active = active.clone();
+        let returned = returned.clone();
+        Callback::from(move |()| {
+            let active = active.clone();
+            let returned = returned.clone();
+            spawn_local(async move { active.load(|page| api::fetch_loans(false, page)).await });
+            spawn_local(async move { returned.load(|page| api::fetch_loans(true, page)).await });
+        })
+    };
 
-        use_effect_with(tick, move |_| {
-            loading.set(true);
-            spawn_local(async move {
-                match api::fetch_loans().await {
-                    Ok(list) => {
-                        loans.set(list);
-                        error.set(None);
-                    }
-                    Err(err) => error.set(Some(err)),
-                }
-                loading.set(false);
-            });
-            || ()
-        });
+    {
+        let reload = reload.clone();
+        use_effect_with((), move |()| reload.emit(()));
     }
 
     let on_return = {
-        let reload_tick = reload_tick.clone();
+        let reload = reload.clone();
         let error = error.clone();
         Callback::from(move |loan_id: String| {
-            let reload_tick = reload_tick.clone();
+            let reload = reload.clone();
             let error = error.clone();
             spawn_local(async move {
                 match api::return_loan(&loan_id).await {
-                    Ok(_) => reload_tick.set(*reload_tick + 1),
+                    Ok(_) => {
+                        error.set(None);
+                        reload.emit(());
+                    }
                     Err(err) => error.set(Some(err)),
                 }
             });
@@ -55,29 +53,26 @@ pub fn loans_page() -> Html {
     };
 
     let on_delete = {
-        let reload_tick = reload_tick.clone();
+        let reload = reload.clone();
         let confirm = confirm.clone();
         Callback::from(move |(id, name): (String, String)| {
-            let reload_tick = reload_tick.clone();
+            let reload = reload.clone();
             confirm.set(Some(ConfirmRequest::delete(
                 "loan to",
                 &name,
                 "The loan disappears from the history of the item. The item is kept.",
                 move || {
                     let id = id.clone();
-                    let reload_tick = reload_tick.clone();
+                    let reload = reload.clone();
                     async move {
                         api::delete_loan(&id).await?;
-                        reload_tick.set(*reload_tick + 1);
+                        reload.emit(());
                         Ok(())
                     }
                 },
             )));
         })
     };
-
-    let active_loans: Vec<&LoanDto> = loans.iter().filter(|l| l.returned_at.is_none()).collect();
-    let returned_loans: Vec<&LoanDto> = loans.iter().filter(|l| l.returned_at.is_some()).collect();
 
     html! {
         <AppLayout title="Loans">
@@ -90,14 +85,16 @@ pub fn loans_page() -> Html {
                     <div class="alert-error">{ err }</div>
                 }
 
-                if *loading {
-                    <div class="empty-state">{"Loading loans..."}</div>
-                } else {
-                    <div class="card" style="margin-bottom: 1.25rem;" data-testid="active-loans-section">
-                        <h3 style="margin-bottom: 0.75rem;">{ format!("Active Loans ({})", active_loans.len()) }</h3>
-                        if active_loans.is_empty() {
+                <div class="card" style="margin-bottom: 1.25rem;" data-testid="active-loans-section">
+                    <h3 style="margin-bottom: 0.75rem;">
+                        { title_with_count("Active Loans", active.list().total()) }
+                    </h3>
+                    { active.view(
+                        "active loans",
+                        html! {
                             <div class="empty-state">{"No active loans."}</div>
-                        } else {
+                        },
+                        |loans| html! {
                             <table class="data-table">
                                 <thead>
                                     <tr>
@@ -108,7 +105,7 @@ pub fn loans_page() -> Html {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    { for active_loans.iter().map(|loan| {
+                                    { for loans.iter().map(|loan| {
                                         let id_for_return = loan.id.clone();
                                         let to_delete = (loan.id.clone(), loan.lent_to.clone());
                                         let on_return = on_return.clone();
@@ -155,14 +152,20 @@ pub fn loans_page() -> Html {
                                     }) }
                                 </tbody>
                             </table>
-                        }
-                    </div>
+                        },
+                    ) }
+                </div>
 
-                    <div class="card" data-testid="returned-loans-section">
-                        <h3 style="margin-bottom: 0.75rem;">{ format!("Returned Loans ({})", returned_loans.len()) }</h3>
-                        if returned_loans.is_empty() {
+                <div class="card" data-testid="returned-loans-section">
+                    <h3 style="margin-bottom: 0.75rem;">
+                        { title_with_count("Returned Loans", returned.list().total()) }
+                    </h3>
+                    { returned.view(
+                        "returned loans",
+                        html! {
                             <div class="empty-state">{"No returned loans."}</div>
-                        } else {
+                        },
+                        |loans| html! {
                             <table class="data-table">
                                 <thead>
                                     <tr>
@@ -173,7 +176,7 @@ pub fn loans_page() -> Html {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    { for returned_loans.iter().map(|loan| {
+                                    { for loans.iter().map(|loan| {
                                         let to_delete = (loan.id.clone(), loan.lent_to.clone());
                                         let on_delete = on_delete.clone();
                                         html! {
@@ -196,9 +199,9 @@ pub fn loans_page() -> Html {
                                     }) }
                                 </tbody>
                             </table>
-                        }
-                    </div>
-                }
+                        },
+                    ) }
+                </div>
                 <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>

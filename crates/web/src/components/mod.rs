@@ -4,4 +4,6 @@ pub mod datum_editor;
 pub mod features;
 pub mod form_state;
 pub mod layout;
+pub mod page_task;
+pub mod paged_list;
 pub mod scrape_panel;

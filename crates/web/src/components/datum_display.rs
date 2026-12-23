@@ -64,6 +64,7 @@ fn render_datum_row(d: &DatumDto, lightbox_img: &UseStateHandle<Option<String>>)
                     <div class="datum-value">
                         if let Some(t) = thumb {
                             <img
+                                loading="lazy"
                                 src={format!("/{t}")}
                                 alt={label.to_string()}
                                 class="datum-thumb"

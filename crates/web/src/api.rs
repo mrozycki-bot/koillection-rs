@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::future::Future;
 
 use gloo_net::http::{Request, RequestBuilder, Response};
 use gloo_storage::{LocalStorage, Storage};
@@ -14,28 +15,28 @@ use koillection_shared::{
     FieldCreateRequest, FieldDto, FieldUpdateRequest, FirstConnectionRequest,
     GenerateSshKeyResponse, GitHubPagesActionResponse, GitHubPagesConfigDto,
     GitHubPagesVisibilityCheckRequest, GitHubPagesVisibilityCheckResponse, GuessItemNameResponse,
-    ImportDraftDto, ImportExecuteRequest, ImportJobDto, ImportMappingRequest, ImportPreviewDto,
-    InventoryCheckRequest, InventoryCreateRequest, InventoryDto, ItemAutocompleteItem,
-    ItemCreateRequest, ItemDto, ItemUpdateRequest, LoanCreateRequest, LoanDto, LogDto,
-    LoginRequest, MeDto, MeUpdateRequest, PhotoCreateRequest, PhotoDto, PhotoUpdateRequest,
-    PrintableListDto, PublicConfigDto, RootDisplayConfigurationsResponse, ScrapeRequest,
-    ScrapeResultDto, ScraperCreateRequest, ScraperDto, ScraperUpdateRequest, SearchCreateRequest,
-    SearchDto, SearchExecuteRequest, SearchExecuteResponse, SearchResultsDto, SearchUpdateRequest,
-    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedFeaturesDto, SharedItemDetailDto,
-    SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest,
-    StatisticsDto, SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest,
-    TagCategoryDto, TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest,
-    TemplateCreateRequest, TemplateDto, TemplateUpdateRequest, TransferWishRequest,
-    TriggerGitHubPagesExportRequest, UnusedTagsDto, UpdateGitHubPagesConfigRequest,
-    WishCreateRequest, WishDto, WishUpdateRequest, WishlistCreateRequest, WishlistDeleteImpactDto,
-    WishlistDto, WishlistUpdateRequest,
+    HydraCollection, ImportDraftDto, ImportExecuteRequest, ImportJobDto, ImportMappingRequest,
+    ImportPreviewDto, InventoryCheckRequest, InventoryCreateRequest, InventoryDto,
+    ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemUpdateRequest, LoanCreateRequest,
+    LoanDto, LogDto, LoginRequest, MeDto, MeUpdateRequest, PhotoCreateRequest, PhotoDto,
+    PhotoUpdateRequest, PrintableListDto, PublicConfigDto, RootDisplayConfigurationsResponse,
+    ScrapeRequest, ScrapeResultDto, ScraperCreateRequest, ScraperDto, ScraperUpdateRequest,
+    SearchCreateRequest, SearchDto, SearchExecuteRequest, SearchExecuteResponse, SearchResultsDto,
+    SearchSection, SearchUpdateRequest, SharedAlbumDetailDto, SharedCollectionDetailDto,
+    SharedFeaturesDto, SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto,
+    SharedWishlistDetailDto, SignatureDto, SortWishesRequest, StatisticsDto, SuggestedFieldDto,
+    TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest,
+    TagCreateRequest, TagDto, TagUpdateRequest, TagUsagePageDto, TemplateCreateRequest,
+    TemplateDto, TemplateUpdateRequest, TransferWishRequest, TriggerGitHubPagesExportRequest,
+    UnusedTagsDto, UpdateGitHubPagesConfigRequest, WishCreateRequest, WishDto, WishUpdateRequest,
+    WishlistCreateRequest, WishlistDeleteImpactDto, WishlistDto, WishlistUpdateRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use web_sys::{File, FormData};
 use yew::Callback;
 
-use crate::logic::paging::fetch_all_pages;
+use crate::logic::paging::{fetch_all_pages, Page, PAGE_SIZE};
 
 /// Where earlier versions kept the token. The login now lives only in the `HttpOnly` cookie.
 const LEGACY_TOKEN_STORAGE_KEY: &str = "koillection_jwt_token";
@@ -53,9 +54,6 @@ pub fn remove_legacy_stored_token() {
 pub fn set_on_unauthorized(callback: Callback<()>) {
     ON_UNAUTHORIZED.with_borrow_mut(|slot| *slot = Some(callback));
 }
-
-/// Page size of lists that are loaded completely.
-const PAGE_SIZE: usize = 200;
 
 /// Sends a request and turns every unsuccessful response into an error message.
 async fn send(request: Result<Request, gloo_net::Error>) -> Result<Response, String> {
@@ -103,6 +101,34 @@ async fn get_all_pages<T: DeserializeOwned>(url: &str) -> Result<Vec<T>, String>
         async move { get_json(&url).await }
     })
     .await
+}
+
+/// Loads one page of a list. JSON-LD because only that contains the total.
+async fn get_page<T: DeserializeOwned>(
+    url: String,
+    page: usize,
+    page_size: usize,
+) -> Result<Page<T>, String> {
+    let separator = if url.contains('?') { '&' } else { '?' };
+    let url = format!("{url}{separator}itemsPerPage={page_size}&page={page}");
+    let request = Request::get(&url).header("Accept", "application/ld+json");
+    let list: HydraCollection<T> = send_for_json(request.build()).await?;
+    Ok(Page {
+        entries: list.member,
+        total: usize::try_from(list.total_items).unwrap_or(usize::MAX),
+    })
+}
+
+/// `path` with the parameters that have a value.
+fn url_with(path: &str, parameters: &[(&str, Option<&str>)]) -> String {
+    let mut url = path.to_string();
+    for (name, value) in parameters {
+        if let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) {
+            url.push(if url.contains('?') { '&' } else { '?' });
+            url.push_str(&format!("{name}={}", encode_query_component(value)));
+        }
+    }
+    url
 }
 
 async fn post_json<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
@@ -193,56 +219,59 @@ pub async fn update_display_config(
 
 // --- Collections ---
 
-pub async fn fetch_root_collections(
+pub fn fetch_root_collections(
     sort: Option<&str>,
     direction: Option<&str>,
-) -> Result<Vec<CollectionDto>, String> {
-    let mut url = "/api/collections?parent=null&itemsPerPage=200".to_string();
-    if let Some(s) = sort.filter(|s| !s.is_empty()) {
-        url.push_str(&format!("&sort={s}"));
-    }
-    if let Some(d) = direction.filter(|d| !d.is_empty()) {
-        url.push_str(&format!("&direction={d}"));
-    }
-    get_json(&url).await
+    page: usize,
+) -> impl Future<Output = Result<Page<CollectionDto>, String>> {
+    get_page(
+        url_with(
+            "/api/collections?parent=null",
+            &[("sort", sort), ("direction", direction)],
+        ),
+        page,
+        PAGE_SIZE,
+    )
 }
 
 pub async fn fetch_all_collections() -> Result<Vec<CollectionDto>, String> {
-    get_json("/api/collections?itemsPerPage=500").await
+    get_all_pages("/api/collections").await
 }
 
 pub async fn fetch_collection(id: &str) -> Result<CollectionDto, String> {
     get_json(&format!("/api/collections/{id}")).await
 }
 
-pub async fn fetch_collection_children(
+pub fn fetch_collection_children(
     id: &str,
     sort: Option<&str>,
     direction: Option<&str>,
-) -> Result<Vec<CollectionDto>, String> {
-    let mut url = format!("/api/collections/{id}/children?itemsPerPage=200");
-    if let Some(s) = sort.filter(|s| !s.is_empty()) {
-        url.push_str(&format!("&sort={s}"));
-    }
-    if let Some(d) = direction.filter(|d| !d.is_empty()) {
-        url.push_str(&format!("&direction={d}"));
-    }
-    get_json(&url).await
+    page: usize,
+) -> impl Future<Output = Result<Page<CollectionDto>, String>> {
+    get_page(
+        url_with(
+            &format!("/api/collections/{id}/children"),
+            &[("sort", sort), ("direction", direction)],
+        ),
+        page,
+        PAGE_SIZE,
+    )
 }
 
-pub async fn fetch_collection_items(
+pub fn fetch_collection_items(
     id: &str,
     sort: Option<&str>,
     direction: Option<&str>,
-) -> Result<Vec<ItemDto>, String> {
-    let mut url = format!("/api/collections/{id}/items?itemsPerPage=200");
-    if let Some(s) = sort.filter(|s| !s.is_empty()) {
-        url.push_str(&format!("&sort={s}"));
-    }
-    if let Some(d) = direction.filter(|d| !d.is_empty()) {
-        url.push_str(&format!("&direction={d}"));
-    }
-    get_json(&url).await
+    page: usize,
+) -> impl Future<Output = Result<Page<ItemDto>, String>> {
+    get_page(
+        url_with(
+            &format!("/api/collections/{id}/items"),
+            &[("sort", sort), ("direction", direction)],
+        ),
+        page,
+        PAGE_SIZE,
+    )
 }
 
 pub async fn fetch_collection_breadcrumbs(id: &str) -> Result<Vec<BreadcrumbItem>, String> {
@@ -354,7 +383,7 @@ pub async fn fetch_collection_fields(
 // --- Templates & Fields ---
 
 pub async fn fetch_templates() -> Result<Vec<TemplateDto>, String> {
-    get_json("/api/templates?itemsPerPage=200").await
+    get_all_pages("/api/templates").await
 }
 
 pub async fn fetch_template(id: &str) -> Result<TemplateDto, String> {
@@ -392,7 +421,7 @@ pub async fn delete_field(id: &str) -> Result<(), String> {
 // --- Choice Lists ---
 
 pub async fn fetch_choice_lists() -> Result<Vec<ChoiceListDto>, String> {
-    get_json("/api/choice_lists?itemsPerPage=200").await
+    get_all_pages("/api/choice_lists").await
 }
 
 pub async fn fetch_choice_list(id: &str) -> Result<ChoiceListDto, String> {
@@ -416,8 +445,15 @@ pub async fn delete_choice_list(id: &str) -> Result<(), String> {
 
 // --- Tag Categories ---
 
-pub async fn fetch_tag_categories() -> Result<Vec<TagCategoryDto>, String> {
-    get_json("/api/tag_categories?itemsPerPage=200").await
+pub async fn fetch_all_tag_categories() -> Result<Vec<TagCategoryDto>, String> {
+    get_all_pages("/api/tag_categories").await
+}
+
+pub fn fetch_tag_categories(
+    page: usize,
+    page_size: usize,
+) -> impl Future<Output = Result<Page<TagCategoryDto>, String>> {
+    get_page("/api/tag_categories".to_string(), page, page_size)
 }
 
 pub async fn fetch_tag_category(id: &str) -> Result<TagCategoryDto, String> {
@@ -441,11 +477,24 @@ pub async fn delete_tag_category(id: &str) -> Result<(), String> {
 
 // --- Tags & Batch Tagging ---
 
-pub async fn fetch_tags(label: Option<&str>) -> Result<Vec<TagDto>, String> {
-    let mut url = "/api/tags?itemsPerPage=200".to_string();
-    if let Some(q) = label.map(str::trim).filter(|s| !s.is_empty()) {
-        url.push_str(&format!("&label={q}"));
-    }
+pub async fn fetch_all_tags() -> Result<Vec<TagDto>, String> {
+    get_all_pages("/api/tags").await
+}
+
+/// Tags whose label contains `label`, the most used first.
+pub async fn fetch_tag_usage(
+    label: &str,
+    page: usize,
+    page_size: usize,
+) -> Result<TagUsagePageDto, String> {
+    let url = url_with(
+        "/api/tags/usage",
+        &[
+            ("label", Some(label)),
+            ("page", Some(&page.to_string())),
+            ("itemsPerPage", Some(&page_size.to_string())),
+        ],
+    );
     get_json(&url).await
 }
 
@@ -469,19 +518,20 @@ pub async fn upload_tag_image(id: &str, file: &File) -> Result<TagDto, String> {
     upload_file(&format!("/api/tags/{id}/image"), "file", file).await
 }
 
-pub async fn fetch_tag_items(
+pub fn fetch_tag_items(
     id: &str,
     sort: Option<&str>,
     direction: Option<&str>,
-) -> Result<Vec<ItemDto>, String> {
-    let mut url = format!("/api/tags/{id}/items?itemsPerPage=200");
-    if let Some(s) = sort.filter(|s| !s.is_empty()) {
-        url.push_str(&format!("&sort={s}"));
-    }
-    if let Some(d) = direction.filter(|d| !d.is_empty()) {
-        url.push_str(&format!("&direction={d}"));
-    }
-    get_json(&url).await
+    page: usize,
+) -> impl Future<Output = Result<Page<ItemDto>, String>> {
+    get_page(
+        url_with(
+            &format!("/api/tags/{id}/items"),
+            &[("sort", sort), ("direction", direction)],
+        ),
+        page,
+        PAGE_SIZE,
+    )
 }
 
 pub async fn fetch_tag_display_config(id: &str) -> Result<DisplayConfigurationSpaDto, String> {
@@ -509,10 +559,7 @@ pub async fn fetch_item_related_items(item_id: &str) -> Result<Vec<ItemDto>, Str
 }
 
 pub async fn fetch_item_all_related_items(item_id: &str) -> Result<Vec<ItemDto>, String> {
-    get_json(&format!(
-        "/api/items/{item_id}/all-related-items?itemsPerPage=200"
-    ))
-    .await
+    get_all_pages(&format!("/api/items/{item_id}/all-related-items")).await
 }
 
 pub async fn autocomplete_items(q: &str) -> Result<Vec<ItemAutocompleteItem>, String> {
@@ -532,34 +579,38 @@ pub async fn batch_tag_collection(
 
 // --- Wishlists & Wishes ---
 
-pub async fn fetch_root_wishlists(
+pub fn fetch_root_wishlists(
     sort: Option<&str>,
     direction: Option<&str>,
-) -> Result<Vec<WishlistDto>, String> {
-    let mut url = "/api/wishlists?parent=null&itemsPerPage=200".to_string();
-    if let Some(s) = sort.filter(|s| !s.is_empty()) {
-        url.push_str(&format!("&sort={s}"));
-    }
-    if let Some(d) = direction.filter(|d| !d.is_empty()) {
-        url.push_str(&format!("&direction={d}"));
-    }
-    get_json(&url).await
+    page: usize,
+) -> impl Future<Output = Result<Page<WishlistDto>, String>> {
+    get_page(
+        url_with(
+            "/api/wishlists?parent=null",
+            &[("sort", sort), ("direction", direction)],
+        ),
+        page,
+        PAGE_SIZE,
+    )
 }
 
 pub async fn fetch_all_wishlists() -> Result<Vec<WishlistDto>, String> {
-    get_json("/api/wishlists?itemsPerPage=500").await
+    get_all_pages("/api/wishlists").await
 }
 
 pub async fn fetch_wishlist(id: &str) -> Result<WishlistDto, String> {
     get_json(&format!("/api/wishlists/{id}")).await
 }
 
-pub async fn fetch_wishlist_children(id: &str) -> Result<Vec<WishlistDto>, String> {
-    get_json(&format!("/api/wishlists/{id}/children?itemsPerPage=200")).await
+pub fn fetch_wishlist_children(
+    id: &str,
+    page: usize,
+) -> impl Future<Output = Result<Page<WishlistDto>, String>> {
+    get_page(format!("/api/wishlists/{id}/children"), page, PAGE_SIZE)
 }
 
 pub async fn fetch_wishlist_wishes(id: &str) -> Result<Vec<WishDto>, String> {
-    get_json(&format!("/api/wishlists/{id}/wishes?itemsPerPage=200")).await
+    get_all_pages(&format!("/api/wishlists/{id}/wishes")).await
 }
 
 pub async fn fetch_wishlist_breadcrumbs(id: &str) -> Result<Vec<BreadcrumbItem>, String> {
@@ -619,34 +670,41 @@ pub async fn transfer_wish(id: &str, req: &TransferWishRequest) -> Result<ItemDt
 
 // --- Albums & Photos ---
 
-pub async fn fetch_root_albums(
+pub fn fetch_root_albums(
     sort: Option<&str>,
     direction: Option<&str>,
-) -> Result<Vec<AlbumDto>, String> {
-    let mut url = "/api/albums?parent=null&itemsPerPage=200".to_string();
-    if let Some(s) = sort.filter(|s| !s.is_empty()) {
-        url.push_str(&format!("&sort={s}"));
-    }
-    if let Some(d) = direction.filter(|d| !d.is_empty()) {
-        url.push_str(&format!("&direction={d}"));
-    }
-    get_json(&url).await
+    page: usize,
+) -> impl Future<Output = Result<Page<AlbumDto>, String>> {
+    get_page(
+        url_with(
+            "/api/albums?parent=null",
+            &[("sort", sort), ("direction", direction)],
+        ),
+        page,
+        PAGE_SIZE,
+    )
 }
 
 pub async fn fetch_all_albums() -> Result<Vec<AlbumDto>, String> {
-    get_json("/api/albums?itemsPerPage=500").await
+    get_all_pages("/api/albums").await
 }
 
 pub async fn fetch_album(id: &str) -> Result<AlbumDto, String> {
     get_json(&format!("/api/albums/{id}")).await
 }
 
-pub async fn fetch_album_children(id: &str) -> Result<Vec<AlbumDto>, String> {
-    get_json(&format!("/api/albums/{id}/children?itemsPerPage=200")).await
+pub fn fetch_album_children(
+    id: &str,
+    page: usize,
+) -> impl Future<Output = Result<Page<AlbumDto>, String>> {
+    get_page(format!("/api/albums/{id}/children"), page, PAGE_SIZE)
 }
 
-pub async fn fetch_album_photos(id: &str) -> Result<Vec<PhotoDto>, String> {
-    get_json(&format!("/api/albums/{id}/photos?itemsPerPage=200")).await
+pub fn fetch_album_photos(
+    id: &str,
+    page: usize,
+) -> impl Future<Output = Result<Page<PhotoDto>, String>> {
+    get_page(format!("/api/albums/{id}/photos"), page, PAGE_SIZE)
 }
 
 pub async fn fetch_album_breadcrumbs(id: &str) -> Result<Vec<BreadcrumbItem>, String> {
@@ -695,8 +753,12 @@ pub async fn upload_photo_image(id: &str, file: &File) -> Result<PhotoDto, Strin
 
 // --- Loans ---
 
-pub async fn fetch_loans() -> Result<Vec<LoanDto>, String> {
-    get_json("/api/loans?itemsPerPage=200").await
+/// Either the returned loans or the active ones.
+pub fn fetch_loans(
+    returned: bool,
+    page: usize,
+) -> impl Future<Output = Result<Page<LoanDto>, String>> {
+    get_page(format!("/api/loans?returned={returned}"), page, PAGE_SIZE)
 }
 
 pub async fn create_loan(req: &LoanCreateRequest) -> Result<LoanDto, String> {
@@ -714,7 +776,7 @@ pub async fn delete_loan(id: &str) -> Result<(), String> {
 // --- Inventories ---
 
 pub async fn fetch_inventories() -> Result<Vec<InventoryDto>, String> {
-    get_json("/api/inventories?itemsPerPage=200").await
+    get_all_pages("/api/inventories").await
 }
 
 pub async fn fetch_inventory(id: &str) -> Result<InventoryDto, String> {
@@ -738,19 +800,17 @@ pub async fn check_inventory_item(
 
 // --- History / Logs ---
 
-pub async fn fetch_logs(
-    log_type: Option<&str>,
-    object_class: Option<&str>,
-    page: u64,
-) -> Result<Vec<LogDto>, String> {
-    let mut url = format!("/api/logs?itemsPerPage=50&page={page}");
-    if let Some(t) = log_type.map(str::trim).filter(|s| !s.is_empty()) {
-        url.push_str(&format!("&type={t}"));
-    }
-    if let Some(c) = object_class.map(str::trim).filter(|s| !s.is_empty()) {
-        url.push_str(&format!("&objectClass={c}"));
-    }
-    get_json(&url).await
+pub fn fetch_logs(
+    log_type: &str,
+    object_class: &str,
+    page: usize,
+    page_size: usize,
+) -> impl Future<Output = Result<Page<LogDto>, String>> {
+    let filters = [
+        ("type", Some(log_type)),
+        ("objectClass", Some(object_class)),
+    ];
+    get_page(url_with("/api/logs", &filters), page, page_size)
 }
 
 // --- Public / Internal Shared Views ---
@@ -840,34 +900,35 @@ fn encode_query_component(input: &str) -> String {
     out
 }
 
+/// Searches the user's own entries, or the shared ones of `username`. With `section` it returns
+/// only that page of that section.
 pub async fn fetch_quick_search(
+    username: Option<&str>,
     term: &str,
     search_in_data: Option<bool>,
+    section: Option<(SearchSection, usize)>,
 ) -> Result<SearchResultsDto, String> {
-    let encoded = encode_query_component(term);
-    let url = match search_in_data {
-        Some(flag) => format!("/api/search?term={encoded}&searchInData={flag}"),
-        None => format!("/api/search?term={encoded}"),
+    let path = match username {
+        Some(username) => format!("/api/shared/{username}/search"),
+        None => "/api/search".to_string(),
     };
+    let search_in_data = search_in_data.map(|flag| flag.to_string());
+    let page = section.map(|(_, page)| page.to_string());
+    let url = url_with(
+        &path,
+        &[
+            ("term", Some(term)),
+            ("searchInData", search_in_data.as_deref()),
+            ("section", section.map(|(section, _)| section.as_str())),
+            ("page", page.as_deref()),
+        ],
+    );
     get_json(&url).await
 }
 
 pub async fn fetch_search_autocomplete(term: &str) -> Result<AutocompleteResultDto, String> {
     let encoded = encode_query_component(term);
     get_json(&format!("/api/search/autocomplete?term={encoded}")).await
-}
-
-pub async fn fetch_shared_quick_search(
-    username: &str,
-    term: &str,
-    search_in_data: Option<bool>,
-) -> Result<SearchResultsDto, String> {
-    let encoded = encode_query_component(term);
-    let url = match search_in_data {
-        Some(flag) => format!("/api/shared/{username}/search?term={encoded}&searchInData={flag}"),
-        None => format!("/api/shared/{username}/search?term={encoded}"),
-    };
-    get_json(&url).await
 }
 
 pub async fn fetch_advanced_searches() -> Result<Vec<SearchDto>, String> {

@@ -9,7 +9,10 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::form_state::{list_or_warning, view_warnings};
 use crate::components::layout::AppLayout;
+use crate::components::page_task::spawn_page_task;
+use crate::components::paged_list::use_paged_list;
 use crate::logic::delete_texts::wishlist_impact_text;
 use crate::router::Route;
 
@@ -22,8 +25,10 @@ pub struct WishlistDetailProps {
 pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
     let wishlist = use_state(|| None::<WishlistDto>);
-    let children = use_state(Vec::<WishlistDto>::new);
+    let children = use_paged_list::<WishlistDto>();
     let wishes = use_state(Vec::<WishDto>::new);
+    let wishes_error = use_state(|| None::<String>);
+    let warnings = use_state(Vec::<String>::new);
     let breadcrumbs = use_state(Vec::<BreadcrumbItem>::new);
     let collections = use_state(Vec::<CollectionDto>::new);
     let transfer_target_col = use_state(String::new);
@@ -38,6 +43,8 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
         let wishlist = wishlist.clone();
         let children = children.clone();
         let wishes = wishes.clone();
+        let wishes_error = wishes_error.clone();
+        let warnings = warnings.clone();
         let breadcrumbs = breadcrumbs.clone();
         let collections = collections.clone();
         let transfer_target_col = transfer_target_col.clone();
@@ -47,7 +54,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
         use_effect_with((id, *reload_trigger), move |(wid, _)| {
             let wid = wid.clone();
             loading.set(true);
-            spawn_local(async move {
+            spawn_page_task(async move {
                 match api::fetch_wishlist(&wid).await {
                     Ok(wl) => {
                         wishlist.set(Some(wl));
@@ -59,26 +66,32 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                         return;
                     }
                 }
-                if let Ok(kids) = api::fetch_wishlist_children(&wid).await {
-                    children.set(kids);
-                }
-                if let Ok(wlist) = api::fetch_wishlist_wishes(&wid).await {
-                    wishes.set(wlist);
+                let id = wid.clone();
+                children
+                    .load(move |page| api::fetch_wishlist_children(&id, page))
+                    .await;
+                match api::fetch_wishlist_wishes(&wid).await {
+                    Ok(wlist) => {
+                        wishes.set(wlist);
+                        wishes_error.set(None);
+                    }
+                    Err(err) => wishes_error.set(Some(err)),
                 }
                 if let Ok(bc) = api::fetch_wishlist_breadcrumbs(&wid).await {
                     breadcrumbs.set(bc);
                 }
-                if let Ok(cols) = api::fetch_all_collections().await {
-                    if transfer_target_col.is_empty() {
-                        if let Some(first) = cols.first() {
-                            transfer_target_col.set(first.id.clone());
-                        }
+                let mut failed = Vec::new();
+                let cols = api::fetch_all_collections().await;
+                let cols = list_or_warning(cols, "collections", &mut failed);
+                if transfer_target_col.is_empty() {
+                    if let Some(first) = cols.first() {
+                        transfer_target_col.set(first.id.clone());
                     }
-                    collections.set(cols);
                 }
+                collections.set(cols);
+                warnings.set(failed);
                 loading.set(false);
-            });
-            || ()
+            })
         });
     }
 
@@ -209,32 +222,34 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                         </div>
                     </div>
 
-                    if !children.is_empty() {
+                    if !children.list().is_known_empty() {
                         <section class="section">
                             <h3>{"Sub-wishlists"}</h3>
-                            <div class="card-grid" data-testid="wishlist-children-grid">
-                                { for children.iter().map(|child| {
-                                    let cid = child.id.clone();
-                                    let bg = format!("background-color: #{};", child.color);
-                                    html! {
-                                        <Link<Route> to={Route::WishlistDetail { id: cid }} classes="entity-card">
-                                            <div>
-                                                if let Some(ref img) = child.image {
-                                                    <img class="card-thumb" src={format!("/{img}")} alt={child.name.clone()} />
-                                                } else {
-                                                    <div class="card-color-banner" style={bg}>
-                                                        { child.name.chars().next().unwrap_or('W').to_uppercase().to_string() }
+                            { children.view("sub-wishlists", Html::default(), |children| html! {
+                                <div class="card-grid" data-testid="wishlist-children-grid">
+                                    { for children.iter().map(|child| {
+                                        let cid = child.id.clone();
+                                        let bg = format!("background-color: #{};", child.color);
+                                        html! {
+                                            <Link<Route> to={Route::WishlistDetail { id: cid }} classes="entity-card">
+                                                <div>
+                                                    if let Some(ref img) = child.image {
+                                                        <img loading="lazy" class="card-thumb" src={format!("/{img}")} alt={child.name.clone()} />
+                                                    } else {
+                                                        <div class="card-color-banner" style={bg}>
+                                                            { child.name.chars().next().unwrap_or('W').to_uppercase().to_string() }
+                                                        </div>
+                                                    }
+                                                    <div class="card-body">
+                                                        <div class="card-title">{ &child.name }</div>
+                                                        <span class="badge">{ &child.final_visibility }</span>
                                                     </div>
-                                                }
-                                                <div class="card-body">
-                                                    <div class="card-title">{ &child.name }</div>
-                                                    <span class="badge">{ &child.final_visibility }</span>
                                                 </div>
-                                            </div>
-                                        </Link<Route>>
-                                    }
-                                }) }
-                            </div>
+                                            </Link<Route>>
+                                        }
+                                    }) }
+                                </div>
+                            }) }
                         </section>
                     }
 
@@ -245,6 +260,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                             data-testid="transfer-wish-panel"
                         >
                             <h3>{"Transfer Wish to Collection"}</h3>
+                            { view_warnings(&warnings) }
                             <div class="form-group">
                                 <label for="transfer-col-select">{"Target Collection"}</label>
                                 <select
@@ -296,7 +312,11 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
 
                     <section class="section">
                         <h3>{"Wishes"}</h3>
-                        if wishes.is_empty() {
+                        if let Some(ref err) = *wishes_error {
+                            <div class="alert-error" role="alert" data-testid="wishes-load-error">
+                                { format!("The list of wishes could not be loaded: {err}") }
+                            </div>
+                        } else if wishes.is_empty() {
                             <div class="empty-state" data-testid="wishes-empty">
                                 <p>{"No wishes in this wishlist yet."}</p>
                             </div>
@@ -385,7 +405,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                                     html! {
                                         <div class="wish-card" key={wish_id.clone()} data-testid="wish-card">
                                             if let Some(ref thumb) = wish.image_small_thumbnail {
-                                                <img class="wish-thumb" src={format!("/{thumb}")} alt={wish.name.clone()} />
+                                                <img loading="lazy" class="wish-thumb" src={format!("/{thumb}")} alt={wish.name.clone()} />
                                             }
                                             <div class="wish-info">
                                                 <div class="wish-title" data-testid="wish-name">{ &wish.name }</div>

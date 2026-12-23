@@ -9,6 +9,8 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::components::page_task::spawn_page_task;
+use crate::components::paged_list::use_paged_list;
 use crate::logic::display_settings::{sorted_section_patch, SortedSectionSettings};
 use crate::pages::tag_categories::css_hex_color;
 use crate::router::Route;
@@ -23,7 +25,7 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
     let tag = use_state(|| None::<TagDto>);
     let category = use_state(|| None::<TagCategoryDto>);
-    let items = use_state(Vec::<ItemDto>::new);
+    let items = use_paged_list::<ItemDto>();
     let display_config = use_state(|| None::<DisplayConfigurationSpaDto>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -52,7 +54,7 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
         use_effect_with((id, *reload_trigger), move |(tag_id, _)| {
             let tag_id = tag_id.clone();
             loading.set(true);
-            spawn_local(async move {
+            spawn_page_task(async move {
                 match api::fetch_tag(&tag_id).await {
                     Ok(found) => {
                         if let Some(ref cat_iri) = found.category {
@@ -81,12 +83,16 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
                         tag.set(Some(found));
                         error.set(None);
 
-                        if let Ok(list) =
-                            api::fetch_tag_items(&tag_id, sort_prop.as_deref(), sort_dir.as_deref())
-                                .await
-                        {
-                            items.set(list);
-                        }
+                        items
+                            .load(move |page| {
+                                api::fetch_tag_items(
+                                    &tag_id,
+                                    sort_prop.as_deref(),
+                                    sort_dir.as_deref(),
+                                    page,
+                                )
+                            })
+                            .await;
                     }
                     Err(err) => {
                         error.set(Some(err));
@@ -94,8 +100,7 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
                     }
                 }
                 loading.set(false);
-            });
-            || ()
+            })
         });
     }
 
@@ -347,62 +352,66 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
                         }
 
                         <h3 style="margin:1rem 0 0.75rem;">{ section_heading }</h3>
-                        if items.is_empty() {
-                            <div class="empty-state" data-testid="tag-items-empty">
-                                {"No items have this tag yet."}
-                            </div>
-                        } else if mode == "list" {
-                            <table class="entity-table" data-testid="tag-items-list">
-                                <thead>
-                                    <tr>
-                                        <th>{"Name"}</th>
-                                        <th>{"Quantity"}</th>
-                                        <th>{"Visibility"}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    { for items.iter().map(|it| {
-                                        let iid = it.id.clone();
-                                        html! {
-                                            <tr>
-                                                <td>
-                                                    <Link<Route> to={Route::ItemDetail { id: iid }}>
-                                                        { &it.name }
-                                                    </Link<Route>>
-                                                </td>
-                                                <td>{ it.quantity }</td>
-                                                <td>
-                                                    <span class={format!("badge badge-{}", it.final_visibility)}>
-                                                        { &it.final_visibility }
-                                                    </span>
-                                                </td>
-                                            </tr>
-                                        }
-                                    }) }
-                                </tbody>
-                            </table>
-                        } else {
-                            <div class="entity-grid" data-testid="tag-items-grid">
-                                { for items.iter().map(|it| {
-                                    let iid = it.id.clone();
-                                    let thumb = it.image_small_thumbnail.as_deref().or(it.image.as_deref());
-                                    html! {
-                                        <Link<Route> to={Route::ItemDetail { id: iid }} classes="entity-card">
-                                            <div class="entity-card-cover">
-                                                if let Some(img) = thumb {
-                                                    <img src={format!("/{img}")} alt={it.name.clone()} />
-                                                } else {
-                                                    <span class="entity-card-placeholder">{"Item"}</span>
-                                                }
-                                            </div>
-                                            <div class="entity-card-body">
-                                                <div class="entity-card-title">{ &it.name }</div>
-                                            </div>
-                                        </Link<Route>>
-                                    }
-                                }) }
-                            </div>
-                        }
+                        { items.view(
+                            "items",
+                            html! {
+                                <div class="empty-state" data-testid="tag-items-empty">
+                                    {"No items have this tag yet."}
+                                </div>
+                            },
+                            |items| if mode == "list" { html! {
+                                <table class="entity-table" data-testid="tag-items-list">
+                                    <thead>
+                                        <tr>
+                                            <th>{"Name"}</th>
+                                            <th>{"Quantity"}</th>
+                                            <th>{"Visibility"}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        { for items.iter().map(|it| {
+                                            let iid = it.id.clone();
+                                            html! {
+                                                <tr>
+                                                    <td>
+                                                        <Link<Route> to={Route::ItemDetail { id: iid }}>
+                                                            { &it.name }
+                                                        </Link<Route>>
+                                                    </td>
+                                                    <td>{ it.quantity }</td>
+                                                    <td>
+                                                        <span class={format!("badge badge-{}", it.final_visibility)}>
+                                                            { &it.final_visibility }
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            }
+                                        }) }
+                                    </tbody>
+                                </table>
+                                } } else { html! {
+                                    <div class="entity-grid" data-testid="tag-items-grid">
+                                        { for items.iter().map(|it| {
+                                            let iid = it.id.clone();
+                                            let thumb = it.image_small_thumbnail.as_deref().or(it.image.as_deref());
+                                            html! {
+                                                <Link<Route> to={Route::ItemDetail { id: iid }} classes="entity-card">
+                                                    <div class="entity-card-cover">
+                                                        if let Some(img) = thumb {
+                                                            <img loading="lazy" src={format!("/{img}")} alt={it.name.clone()} />
+                                                        } else {
+                                                            <span class="entity-card-placeholder">{"Item"}</span>
+                                                        }
+                                                    </div>
+                                                    <div class="entity-card-body">
+                                                        <div class="entity-card-title">{ &it.name }</div>
+                                                    </div>
+                                                </Link<Route>>
+                                            }
+                                        }) }
+                                    </div>
+                                } },
+                        ) }
                     </>
                 }
                 <ConfirmDialog request={confirm} />

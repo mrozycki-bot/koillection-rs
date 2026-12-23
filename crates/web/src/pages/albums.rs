@@ -6,12 +6,14 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::components::page_task::spawn_page_task;
+use crate::components::paged_list::use_paged_list;
 use crate::logic::display_settings::{sorted_section_patch, SortedSectionSettings};
 use crate::router::Route;
 
 #[function_component(AlbumsPage)]
 pub fn albums_page() -> Html {
-    let albums = use_state(Vec::<AlbumDto>::new);
+    let albums = use_paged_list::<AlbumDto>();
     let display_config = use_state(|| None::<DisplayConfigurationSpaDto>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -35,7 +37,7 @@ pub fn albums_page() -> Html {
 
         use_effect_with(*reload_trigger, move |_| {
             loading.set(true);
-            spawn_local(async move {
+            spawn_page_task(async move {
                 let root_dc = match api::fetch_root_display_configs().await {
                     Ok(res) => res.albums,
                     Err(_) => None,
@@ -52,16 +54,14 @@ pub fn albums_page() -> Html {
                 }
                 display_config.set(root_dc);
 
-                match api::fetch_root_albums(sort_prop.as_deref(), sort_dir.as_deref()).await {
-                    Ok(list) => {
-                        albums.set(list);
-                        error.set(None);
-                    }
-                    Err(err) => error.set(Some(err)),
-                }
+                error.set(None);
                 loading.set(false);
-            });
-            || ()
+                albums
+                    .load(move |page| {
+                        api::fetch_root_albums(sort_prop.as_deref(), sort_dir.as_deref(), page)
+                    })
+                    .await;
+            })
         });
     }
 
@@ -217,57 +217,63 @@ pub fn albums_page() -> Html {
                 }
 
                 if *loading {
-                    <p>{"Loading albums..."}</p>
-                } else if albums.is_empty() {
-                    <div class="empty-state" data-testid="albums-empty">
-                        <p>{"No albums yet. Create your first photo album!"}</p>
-                    </div>
-                } else if mode == "list" {
-                    <table class="data-table" data-testid="albums-list">
-                        <thead>
-                            <tr>
-                                <th>{"Title"}</th>
-                                <th>{"Visibility"}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            { for albums.iter().map(|album| {
-                                let id = album.id.clone();
-                                html! {
-                                    <tr key={id.clone()} data-testid="album-row">
-                                        <td>
-                                            <Link<Route> to={Route::AlbumDetail { id }}>{ &album.title }</Link<Route>>
-                                        </td>
-                                        <td><span class="badge">{ &album.final_visibility }</span></td>
-                                    </tr>
-                                }
-                            }) }
-                        </tbody>
-                    </table>
+                    <div class="empty-state">{"Loading albums..."}</div>
                 } else {
-                    <div class="card-grid" data-testid="albums-grid">
-                        { for albums.iter().map(|album| {
-                            let id = album.id.clone();
-                            let bg = format!("background-color: #{};", album.color);
-                            html! {
-                                <Link<Route> to={Route::AlbumDetail { id }} classes="entity-card">
-                                    <div data-testid="album-card">
-                                        if let Some(ref img) = album.image {
-                                            <img class="card-thumb" src={format!("/{img}")} alt={album.title.clone()} />
-                                        } else {
-                                            <div class="card-color-banner" style={bg}>
-                                                { album.title.chars().next().unwrap_or('A').to_uppercase().to_string() }
-                                            </div>
+                    { albums.view(
+                        "albums",
+                        html! {
+                            <div class="empty-state" data-testid="albums-empty">
+                                <p>{"No albums yet. Create your first photo album!"}</p>
+                            </div>
+                        },
+                        |albums| if mode == "list" { html! {
+                            <table class="data-table" data-testid="albums-list">
+                                <thead>
+                                    <tr>
+                                        <th>{"Title"}</th>
+                                        <th>{"Visibility"}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    { for albums.iter().map(|album| {
+                                        let id = album.id.clone();
+                                        html! {
+                                            <tr key={id.clone()} data-testid="album-row">
+                                                <td>
+                                                    <Link<Route> to={Route::AlbumDetail { id }}>{ &album.title }</Link<Route>>
+                                                </td>
+                                                <td><span class="badge">{ &album.final_visibility }</span></td>
+                                            </tr>
                                         }
-                                        <div class="card-body">
-                                            <div class="card-title">{ &album.title }</div>
-                                            <span class="badge">{ &album.final_visibility }</span>
-                                        </div>
+                                    }) }
+                                </tbody>
+                            </table>
+                                } } else { html! {
+                                    <div class="card-grid" data-testid="albums-grid">
+                                        { for albums.iter().map(|album| {
+                                            let id = album.id.clone();
+                                            let bg = format!("background-color: #{};", album.color);
+                                            html! {
+                                                <Link<Route> to={Route::AlbumDetail { id }} classes="entity-card">
+                                                    <div data-testid="album-card">
+                                                        if let Some(ref img) = album.image {
+                                                            <img loading="lazy" class="card-thumb" src={format!("/{img}")} alt={album.title.clone()} />
+                                                        } else {
+                                                            <div class="card-color-banner" style={bg}>
+                                                                { album.title.chars().next().unwrap_or('A').to_uppercase().to_string() }
+                                                            </div>
+                                                        }
+                                                        <div class="card-body">
+                                                            <div class="card-title">{ &album.title }</div>
+                                                            <span class="badge">{ &album.final_visibility }</span>
+                                                        </div>
+                                                    </div>
+                                                </Link<Route>>
+                                            }
+                                        }) }
                                     </div>
-                                </Link<Route>>
-                            }
-                        }) }
-                    </div>
+                                } },
+                    ) }
                 }
             </div>
         </AppLayout>

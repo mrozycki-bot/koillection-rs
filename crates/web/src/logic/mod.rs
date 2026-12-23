@@ -2,6 +2,7 @@
 //! so that their unit tests run natively with `cargo test -p koillection-web`.
 
 pub mod account_changes;
+pub mod cancel;
 pub mod changes;
 pub mod datum_draft;
 pub mod datum_value;

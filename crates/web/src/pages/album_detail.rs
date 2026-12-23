@@ -1,11 +1,12 @@
 use koillection_shared::{AlbumDto, BreadcrumbItem, PhotoDto};
-use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::components::page_task::spawn_page_task;
+use crate::components::paged_list::use_paged_list;
 use crate::logic::delete_texts::album_impact_text;
 use crate::router::Route;
 
@@ -18,8 +19,8 @@ pub struct AlbumDetailProps {
 pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
     let album = use_state(|| None::<AlbumDto>);
-    let children = use_state(Vec::<AlbumDto>::new);
-    let photos = use_state(Vec::<PhotoDto>::new);
+    let children = use_paged_list::<AlbumDto>();
+    let photos = use_paged_list::<PhotoDto>();
     let breadcrumbs = use_state(Vec::<BreadcrumbItem>::new);
     let lightbox_photo = use_state(|| None::<PhotoDto>);
     let loading = use_state(|| true);
@@ -39,7 +40,7 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
         use_effect_with((id, *reload_trigger), move |(aid, _)| {
             let aid = aid.clone();
             loading.set(true);
-            spawn_local(async move {
+            spawn_page_task(async move {
                 match api::fetch_album(&aid).await {
                     Ok(a) => {
                         album.set(Some(a));
@@ -51,18 +52,19 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                         return;
                     }
                 }
-                if let Ok(kids) = api::fetch_album_children(&aid).await {
-                    children.set(kids);
-                }
-                if let Ok(plist) = api::fetch_album_photos(&aid).await {
-                    photos.set(plist);
-                }
+                let id = aid.clone();
+                children
+                    .load(move |page| api::fetch_album_children(&id, page))
+                    .await;
+                let id = aid.clone();
+                photos
+                    .load(move |page| api::fetch_album_photos(&id, page))
+                    .await;
                 if let Ok(bc) = api::fetch_album_breadcrumbs(&aid).await {
                     breadcrumbs.set(bc);
                 }
                 loading.set(false);
-            });
-            || ()
+            })
         });
     }
 
@@ -159,115 +161,122 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                         </div>
                     </div>
 
-                    if !children.is_empty() {
+                    if !children.list().is_known_empty() {
                         <section class="section">
                             <h3>{"Sub-albums"}</h3>
-                            <div class="card-grid" data-testid="album-children-grid">
-                                { for children.iter().map(|child| {
-                                    let cid = child.id.clone();
-                                    let bg = format!("background-color: #{};", child.color);
-                                    html! {
-                                        <Link<Route> to={Route::AlbumDetail { id: cid }} classes="entity-card">
-                                            <div>
-                                                if let Some(ref img) = child.image {
-                                                    <img class="card-thumb" src={format!("/{img}")} alt={child.title.clone()} />
-                                                } else {
-                                                    <div class="card-color-banner" style={bg}>
-                                                        { child.title.chars().next().unwrap_or('A').to_uppercase().to_string() }
+                            { children.view("sub-albums", Html::default(), |children| html! {
+                                <div class="card-grid" data-testid="album-children-grid">
+                                    { for children.iter().map(|child| {
+                                        let cid = child.id.clone();
+                                        let bg = format!("background-color: #{};", child.color);
+                                        html! {
+                                            <Link<Route> to={Route::AlbumDetail { id: cid }} classes="entity-card">
+                                                <div>
+                                                    if let Some(ref img) = child.image {
+                                                        <img loading="lazy" class="card-thumb" src={format!("/{img}")} alt={child.title.clone()} />
+                                                    } else {
+                                                        <div class="card-color-banner" style={bg}>
+                                                            { child.title.chars().next().unwrap_or('A').to_uppercase().to_string() }
+                                                        </div>
+                                                    }
+                                                    <div class="card-body">
+                                                        <div class="card-title">{ &child.title }</div>
+                                                        <span class="badge">{ &child.final_visibility }</span>
                                                     </div>
-                                                }
-                                                <div class="card-body">
-                                                    <div class="card-title">{ &child.title }</div>
-                                                    <span class="badge">{ &child.final_visibility }</span>
                                                 </div>
-                                            </div>
-                                        </Link<Route>>
-                                    }
-                                }) }
-                            </div>
+                                            </Link<Route>>
+                                        }
+                                    }) }
+                                </div>
+                            }) }
                         </section>
                     }
 
                     <section class="section">
                         <h3>{"Photos"}</h3>
-                        if photos.is_empty() {
-                            <div class="empty-state" data-testid="photos-empty">
-                                <p>{"No photos in this album yet."}</p>
-                            </div>
-                        } else {
-                            <div class="card-grid" data-testid="photos-grid">
-                                { for photos.iter().map(|photo| {
-                                    let photo_id = photo.id.clone();
-                                    let photo_for_lb = photo.clone();
-                                    let on_open_lb = {
-                                        let lightbox_photo = lightbox_photo.clone();
-                                        Callback::from(move |_| lightbox_photo.set(Some(photo_for_lb.clone())))
-                                    };
-                                    let on_delete_photo = {
-                                        let id = photo_id.clone();
-                                        let name = photo.title.clone();
-                                        let reload_trigger = reload_trigger.clone();
-                                        let confirm = confirm.clone();
-                                        Callback::from(move |_: MouseEvent| {
-                                            let id = id.clone();
+                        { photos.view(
+                            "photos",
+                            html! {
+                                <div class="empty-state" data-testid="photos-empty">
+                                    <p>{"No photos in this album yet."}</p>
+                                </div>
+                            },
+                            |photos| html! {
+                                <div class="card-grid" data-testid="photos-grid">
+                                    { for photos.iter().map(|photo| {
+                                        let photo_id = photo.id.clone();
+                                        let photo_for_lb = photo.clone();
+                                        let on_open_lb = {
+                                            let lightbox_photo = lightbox_photo.clone();
+                                            Callback::from(move |_| lightbox_photo.set(Some(photo_for_lb.clone())))
+                                        };
+                                        let on_delete_photo = {
+                                            let id = photo_id.clone();
+                                            let name = photo.title.clone();
                                             let reload_trigger = reload_trigger.clone();
-                                            confirm.set(Some(ConfirmRequest::delete(
-                                                "photo",
-                                                &name,
-                                                "The image file is deleted too.",
-                                                move || {
-                                                    let id = id.clone();
-                                                    let reload_trigger = reload_trigger.clone();
-                                                    async move {
-                                                        api::delete_photo(&id).await?;
-                                                        reload_trigger.set(*reload_trigger + 1);
-                                                        Ok(())
-                                                    }
-                                                },
-                                            )));
-                                        })
-                                    };
+                                            let confirm = confirm.clone();
+                                            Callback::from(move |_: MouseEvent| {
+                                                let id = id.clone();
+                                                let reload_trigger = reload_trigger.clone();
+                                                confirm.set(Some(ConfirmRequest::delete(
+                                                    "photo",
+                                                    &name,
+                                                    "The image file is deleted too.",
+                                                    move || {
+                                                        let id = id.clone();
+                                                        let reload_trigger = reload_trigger.clone();
+                                                        async move {
+                                                            api::delete_photo(&id).await?;
+                                                            reload_trigger.set(*reload_trigger + 1);
+                                                            Ok(())
+                                                        }
+                                                    },
+                                                )));
+                                            })
+                                        };
 
-                                    html! {
-                                        <div class="entity-card" key={photo_id.clone()} data-testid="photo-card">
-                                            if let Some(ref thumb) = photo.image_small_thumbnail {
-                                                <img
-                                                    class="card-thumb clickable"
-                                                    src={format!("/{thumb}")}
-                                                    alt={photo.title.clone()}
-                                                    onclick={on_open_lb}
-                                                />
-                                            }
-                                            <div class="card-body">
-                                                <div class="card-title" data-testid="photo-title">{ &photo.title }</div>
-                                                if let Some(ref place) = photo.place {
-                                                    <div class="card-meta">{ place }</div>
+                                        html! {
+                                            <div class="entity-card" key={photo_id.clone()} data-testid="photo-card">
+                                                if let Some(ref thumb) = photo.image_small_thumbnail {
+                                                    <img
+                                                        loading="lazy"
+                                                        class="card-thumb clickable"
+                                                        src={format!("/{thumb}")}
+                                                        alt={photo.title.clone()}
+                                                        onclick={on_open_lb}
+                                                    />
                                                 }
-                                                if let Some(ref taken) = photo.taken_at {
-                                                    <div class="card-meta">{ taken }</div>
-                                                }
-                                                if let Some(ref comment) = photo.comment {
-                                                    <p class="card-meta">{ comment }</p>
-                                                }
-                                                <div class="card-actions">
-                                                    <Link<Route> to={Route::PhotoEdit { id: photo_id.clone() }} classes="btn btn-secondary">
-                                                        {"Edit"}
-                                                    </Link<Route>>
-                                                    <button
-                                                        type="button"
-                                                        class="btn btn-danger"
-                                                        data-testid="delete-photo-btn"
-                                                        onclick={on_delete_photo}
-                                                    >
-                                                        {"Delete"}
-                                                    </button>
+                                                <div class="card-body">
+                                                    <div class="card-title" data-testid="photo-title">{ &photo.title }</div>
+                                                    if let Some(ref place) = photo.place {
+                                                        <div class="card-meta">{ place }</div>
+                                                    }
+                                                    if let Some(ref taken) = photo.taken_at {
+                                                        <div class="card-meta">{ taken }</div>
+                                                    }
+                                                    if let Some(ref comment) = photo.comment {
+                                                        <p class="card-meta">{ comment }</p>
+                                                    }
+                                                    <div class="card-actions">
+                                                        <Link<Route> to={Route::PhotoEdit { id: photo_id.clone() }} classes="btn btn-secondary">
+                                                            {"Edit"}
+                                                        </Link<Route>>
+                                                        <button
+                                                            type="button"
+                                                            class="btn btn-danger"
+                                                            data-testid="delete-photo-btn"
+                                                            onclick={on_delete_photo}
+                                                        >
+                                                            {"Delete"}
+                                                        </button>
+                                                    </div>
                                                 </div>
                                             </div>
-                                        </div>
-                                    }
-                                }) }
-                            </div>
-                        }
+                                        }
+                                    }) }
+                                </div>
+                            },
+                        ) }
                     </section>
 
                     if let Some(ref lb) = *lightbox_photo {

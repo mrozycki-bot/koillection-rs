@@ -83,7 +83,9 @@ pub fn inventories_page() -> Html {
                 if *loading {
                     <div class="empty-state">{"Loading inventories..."}</div>
                 } else if inventories.is_empty() {
-                    <div class="empty-state">{"No inventories yet."}</div>
+                    if error.is_none() {
+                        <div class="empty-state">{"No inventories yet."}</div>
+                    }
                 } else {
                     <div class="card">
                         <table class="data-table">
@@ -146,10 +148,14 @@ pub fn inventory_form_page() -> Html {
 
     {
         let collections = collections.clone();
+        let error = error.clone();
         use_effect_with((), move |_| {
             spawn_local(async move {
-                if let Ok(list) = api::fetch_all_collections().await {
-                    collections.set(list);
+                match api::fetch_all_collections().await {
+                    Ok(list) => collections.set(list),
+                    Err(err) => error.set(Some(format!(
+                        "The list of collections could not be loaded: {err}"
+                    ))),
                 }
             });
             || ()

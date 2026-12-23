@@ -35,7 +35,7 @@ async fn load_form(id: Option<String>) -> Result<TagFormData, String> {
         data.saved = Some(api::fetch_tag(&id).await?);
     }
     data.categories = list_or_warning(
-        api::fetch_tag_categories().await,
+        api::fetch_all_tag_categories().await,
         "tag categories",
         &mut data.warnings,
     );

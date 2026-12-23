@@ -81,7 +81,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                     let searches = list_or_warning(searches, "saved searches", &mut warnings);
                     let cols = api::fetch_all_collections().await;
                     let cols = list_or_warning(cols, "collections", &mut warnings);
-                    let all_tags = api::fetch_tags(None).await;
+                    let all_tags = api::fetch_all_tags().await;
                     let all_tags = list_or_warning(all_tags, "tags", &mut warnings);
                     let labels = api::fetch_datum_label_options().await;
                     let labels = list_or_warning(labels, "fields", &mut warnings);

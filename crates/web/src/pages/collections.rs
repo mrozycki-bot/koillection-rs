@@ -6,12 +6,14 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::components::page_task::spawn_page_task;
+use crate::components::paged_list::use_paged_list;
 use crate::logic::display_settings::{sorted_section_patch, SortedSectionSettings};
 use crate::router::Route;
 
 #[function_component(CollectionsPage)]
 pub fn collections_page() -> Html {
-    let collections = use_state(Vec::<CollectionDto>::new);
+    let collections = use_paged_list::<CollectionDto>();
     let display_config = use_state(|| None::<DisplayConfigurationSpaDto>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -36,7 +38,7 @@ pub fn collections_page() -> Html {
 
         use_effect_with(*reload_trigger, move |_| {
             loading.set(true);
-            spawn_local(async move {
+            spawn_page_task(async move {
                 let root_dc = match api::fetch_root_display_configs().await {
                     Ok(res) => res.collections,
                     Err(_) => None,
@@ -53,16 +55,14 @@ pub fn collections_page() -> Html {
                 }
                 display_config.set(root_dc);
 
-                match api::fetch_root_collections(sort_prop.as_deref(), sort_dir.as_deref()).await {
-                    Ok(list) => {
-                        collections.set(list);
-                        error.set(None);
-                    }
-                    Err(err) => error.set(Some(err)),
-                }
+                error.set(None);
                 loading.set(false);
-            });
-            || ()
+                collections
+                    .load(move |page| {
+                        api::fetch_root_collections(sort_prop.as_deref(), sort_dir.as_deref(), page)
+                    })
+                    .await;
+            })
         });
     }
 
@@ -223,14 +223,20 @@ pub fn collections_page() -> Html {
 
                 if *loading {
                     <div class="empty-state">{"Loading collections..."}</div>
-                } else if collections.is_empty() {
-                    <div class="empty-state" data-testid="collections-empty">
-                        {"No collections yet. Click \"Add Collection\" to create your first one."}
-                    </div>
-                } else if mode == "list" {
-                    { render_collections_list(&collections) }
                 } else {
-                    { render_collections_grid(&collections) }
+                    { collections.view(
+                        "collections",
+                        html! {
+                            <div class="empty-state" data-testid="collections-empty">
+                                {"No collections yet. Click \"Add Collection\" to create your first one."}
+                            </div>
+                        },
+                        |collections| if mode == "list" {
+                    render_collections_list(collections)
+                        } else {
+                    render_collections_grid(collections)
+                        },
+                    ) }
                 }
             </div>
         </AppLayout>
@@ -252,7 +258,7 @@ pub fn render_collections_grid(collections: &[CollectionDto]) -> Html {
                     >
                         <div class="entity-card-cover" style={bg_style}>
                             if let Some(ref img) = col.image {
-                                <img src={format!("/{img}")} alt={col.title.clone()} />
+                                <img loading="lazy" src={format!("/{img}")} alt={col.title.clone()} />
                             } else {
                                 <span>{ initial }</span>
                             }

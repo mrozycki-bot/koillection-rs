@@ -47,9 +47,11 @@ pub fn signatures_page() -> Html {
                 if *loading {
                     <div class="empty-state">{"Loading signatures..."}</div>
                 } else if signatures.is_empty() {
-                    <div class="empty-state" data-testid="signatures-empty">
-                        {"No signatures yet. Add a Signature datum to an item to see it here."}
-                    </div>
+                    if error.is_none() {
+                        <div class="empty-state" data-testid="signatures-empty">
+                            {"No signatures yet. Add a Signature datum to an item to see it here."}
+                        </div>
+                    }
                 } else {
                     <div class="entity-grid" data-testid="signatures-grid">
                         { for signatures.iter().map(|sig| {
@@ -62,7 +64,7 @@ pub fn signatures_page() -> Html {
                                 >
                                     <div class="entity-card-cover" style="background-color: #eef2f6;">
                                         if let Some(img) = thumb {
-                                            <img src={format!("/{img}")} alt={sig.item_name.clone()} />
+                                            <img loading="lazy" src={format!("/{img}")} alt={sig.item_name.clone()} />
                                         } else {
                                             <span>{"✍"}</span>
                                         }

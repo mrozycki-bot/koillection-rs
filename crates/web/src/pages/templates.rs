@@ -55,9 +55,11 @@ pub fn templates_page() -> Html {
                 if *loading {
                     <div class="empty-state">{"Loading templates..."}</div>
                 } else if templates.is_empty() {
-                    <div class="empty-state" data-testid="templates-empty">
-                        {"No templates yet. Create one to reuse metadata fields across items."}
-                    </div>
+                    if error.is_none() {
+                        <div class="empty-state" data-testid="templates-empty">
+                            {"No templates yet. Create one to reuse metadata fields across items."}
+                        </div>
+                    }
                 } else {
                     <table class="entity-table" data-testid="templates-list">
                         <thead>

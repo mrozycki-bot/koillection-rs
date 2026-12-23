@@ -55,9 +55,11 @@ pub fn choice_lists_page() -> Html {
                 if *loading {
                     <div class="empty-state">{"Loading choice lists..."}</div>
                 } else if lists.is_empty() {
-                    <div class="empty-state" data-testid="choice-lists-empty">
-                        {"No choice lists yet."}
-                    </div>
+                    if error.is_none() {
+                        <div class="empty-state" data-testid="choice-lists-empty">
+                            {"No choice lists yet."}
+                        </div>
+                    }
                 } else {
                     <table class="entity-table" data-testid="choice-lists-list">
                         <thead>
