@@ -93,6 +93,10 @@ services:
     profiles: ["rust-yew"]
     build:
       context: ./git-server
+    # Also poses as GitHub, with the wrong key
+    networks:
+      default:
+        aliases: [ssh.github.com]
     volumes:
       - e2e_git:/srv/git
     healthcheck:

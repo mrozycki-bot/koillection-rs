@@ -1,4 +1,5 @@
 import { execFileSync } from 'child_process';
+import { createHash, generateKeyPairSync } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -24,6 +25,38 @@ interface TriggerResult {
   requiresConfirmation: boolean;
   warnings: { kind: string; name: string }[];
   confirmationToken: string | null;
+}
+
+interface HostKey {
+  server: string;
+  algorithm: string;
+  fingerprint: string;
+  key: string;
+}
+
+interface ConnectionResult {
+  ok: boolean;
+  message: string;
+  hostKey: HostKey | null;
+  previousFingerprint: string | null;
+}
+
+/** The key of a server that does not exist, as a line of a known_hosts file. */
+function otherHostKey(server: string): { key: string; fingerprint: string } {
+  const { x } = generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' });
+  const fields = [Buffer.from('ssh-ed25519'), Buffer.from(x!, 'base64url')];
+  const blob = Buffer.concat(
+    fields.flatMap((field) => {
+      const length = Buffer.alloc(4);
+      length.writeUInt32BE(field.length);
+      return [length, field];
+    })
+  );
+  const hash = createHash('sha256').update(blob).digest('base64').replace(/=+$/, '');
+  return {
+    key: `${server} ssh-ed25519 ${blob.toString('base64')}`,
+    fingerprint: `SHA256:${hash}`,
+  };
 }
 
 test.afterAll(async () => {
@@ -92,6 +125,8 @@ if (process.env.TARGET === 'rust-yew') {
     let admin: ApiClient;
     let collectionId: string;
     let itemId: string;
+    // Belongs to the image of the Git server, so it is the same in all tests
+    let serverKey: HostKey | undefined;
 
     test.beforeEach(async ({ request }) => {
       // An automatic export waits for its delay, and some tests need several
@@ -109,6 +144,7 @@ if (process.env.TARGET === 'rust-yew') {
       admin = new ApiClient(request);
       await admin.authenticate(root.username, root.password);
       await allowServers({ local: 'listed', localList: ['git-server'] });
+      serverKey ??= await readServerKey();
 
       const alice = await seedUser({ username: 'alice', visibility: 'public' });
       client = new ApiClient(request);
@@ -134,7 +170,33 @@ if (process.env.TARGET === 'rust-yew') {
       expect((await res.json()).gitExportServers).toEqual(gitExportServers);
     }
 
-    async function connectionResult(): Promise<{ ok: boolean; message: string }> {
+    /** The key of the Git server, asked for with the configuration of the admin. */
+    async function readServerKey(): Promise<HostKey> {
+      expect((await admin.post(`${API}/ssh-key`, {})).status()).toBe(200);
+      const res = await admin.put(`${API}/config`, {
+        enabled: false,
+        repoUrl: `${GIT_SERVER_URL}/site.git`,
+        branch: BRANCH,
+        authMethod: 'ssh',
+        imageMode: 'full',
+        interactiveJs: true,
+      });
+      expect(res.status(), await res.text()).toBe(200);
+      const result = await (await admin.post(`${API}/test-connection`, {})).json();
+      expect(result.hostKey, result.message).not.toBeNull();
+      return result.hostKey;
+    }
+
+    /** Stores a key as confirmed by alice, or none. */
+    async function storeHostKey(key: string | null): Promise<void> {
+      await getPool().query(
+        `UPDATE koi_github_pages_config SET ssh_host_key = $1
+         WHERE owner_id = (SELECT id FROM koi_user WHERE username = 'alice')`,
+        [key]
+      );
+    }
+
+    async function connectionResult(): Promise<ConnectionResult> {
       return (await client.post(`${API}/test-connection`, {})).json();
     }
 
@@ -158,6 +220,7 @@ if (process.env.TARGET === 'rust-yew') {
         automatic?: boolean;
         wishlists?: string[];
         albums?: string[];
+        hostKey?: string | null;
       } = {}
     ): Promise<void> {
       const res = await client.put(`${API}/config`, {
@@ -176,6 +239,7 @@ if (process.env.TARGET === 'rust-yew') {
         debounceSeconds: 5,
       });
       expect(res.status(), await res.text()).toBe(200);
+      await storeHostKey(options.hostKey === undefined ? serverKey!.key : options.hostKey);
     }
 
     /** Runs `start` and returns the result of the export that it causes. */
@@ -305,6 +369,133 @@ if (process.env.TARGET === 'rust-yew') {
       await allowServers({ local: 'listed', localList: ['git-server:22'] });
       expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
       expect(repo.head()).not.toBe(before);
+    });
+
+    test('an unknown server gets nothing until its key is confirmed @api-github-export', async () => {
+      const repo = new RemoteRepo('site');
+      allowKey(await generateKey());
+      await configure(repo, { automatic: true, hostKey: null });
+      const before = repo.head();
+
+      // As after an update: the export was set up before keys were checked
+      expect(await (await client.get(`${API}/config`)).json()).toMatchObject({
+        needsHostKey: true,
+        sshHostKey: null,
+      });
+      for (const result of [await runExport(), await renameItem('Dune 2')]) {
+        expect(result).toMatchObject({
+          lastExportStatus: 'needs_host_key',
+          lastExportError: expect.stringContaining('Test Saved Connection'),
+        });
+      }
+      expect(repo.head()).toBe(before);
+
+      const { ok, hostKey, previousFingerprint } = await connectionResult();
+      expect(ok).toBe(false);
+      expect(hostKey).toEqual({
+        server: 'git-server',
+        algorithm: 'ssh-ed25519',
+        fingerprint: expect.stringMatching(/^SHA256:[A-Za-z0-9+/]{43}$/),
+        key: expect.stringMatching(/^git-server ssh-ed25519 [A-Za-z0-9+/=]+$/),
+      });
+      expect(previousFingerprint).toBeNull();
+      // Looking at the key does not confirm it
+      expect((await connectionResult()).hostKey).toEqual(hostKey);
+
+      // The waiting automatic export goes on by itself
+      const resumed = await exportAfterConfirming(hostKey!);
+      expect(resumed).toMatchObject({ lastExportStatus: 'success' });
+      expect(repo.content()).toContain('Dune 2');
+      expect(await connectionResult()).toMatchObject({ ok: true, hostKey: null });
+    });
+
+    /** Confirms the key, and returns the result of the export that waited for it. */
+    async function exportAfterConfirming(hostKey: HostKey): Promise<ExportResult> {
+      const res = await client.put(`${API}/host-key`, { key: hostKey.key });
+      expect(res.status(), await res.text()).toBe(200);
+      const config = await res.json();
+      expect(config).toMatchObject({
+        needsHostKey: false,
+        sshHostKey: hostKey,
+        lastExportStatus: 'error',
+        lastExportError: expect.stringContaining('confirmed now'),
+      });
+      return exportAfter(async () => {});
+    }
+
+    test('a changed key stops exports until it is confirmed again @api-github-export', async () => {
+      const repo = new RemoteRepo('site');
+      allowKey(await generateKey());
+      const old = otherHostKey('git-server');
+      await configure(repo, { automatic: true, hostKey: old.key });
+      const before = repo.head();
+      expect((await (await client.get(`${API}/config`)).json()).needsHostKey).toBe(false);
+
+      for (const result of [await runExport(), await renameItem('Dune 2')]) {
+        expect(result).toMatchObject({
+          lastExportStatus: 'needs_host_key',
+          lastExportError: expect.stringContaining('another key than the one you confirmed'),
+        });
+      }
+      expect(repo.head()).toBe(before);
+      expect((await (await client.get(`${API}/config`)).json()).needsHostKey).toBe(true);
+
+      const result = await connectionResult();
+      expect(result).toMatchObject({
+        ok: false,
+        hostKey: serverKey,
+        previousFingerprint: old.fingerprint,
+      });
+      expect(await exportAfterConfirming(result.hostKey!)).toMatchObject({
+        lastExportStatus: 'success',
+      });
+      expect(repo.content()).toContain('Dune 2');
+    });
+
+    test('a key counts only for the server it was confirmed for @api-github-export', async () => {
+      const repo = new RemoteRepo('site');
+      allowKey(await generateKey());
+      const [, algorithm, key] = serverKey!.key.split(' ');
+      const forOtherPort = `[git-server]:2222 ${algorithm} ${key}`;
+      await configure(repo, { hostKey: forOtherPort });
+      expect(await connectionResult()).toMatchObject({
+        ok: false,
+        hostKey: serverKey,
+        previousFingerprint: null,
+      });
+
+      const confirm = async (line: string) =>
+        (await client.put(`${API}/host-key`, { key: line })).status();
+      expect(await confirm(forOtherPort)).toBe(409);
+      expect(await confirm('git-server ssh-ed25519 AAAA')).toBe(400);
+      expect(await confirm(`${serverKey!.key}\n${forOtherPort}`)).toBe(400);
+      expect((await connectionResult()).ok).toBe(false);
+      expect(await confirm(serverKey!.key)).toBe(200);
+      expect((await connectionResult()).ok).toBe(true);
+
+      // The key of a server that may not be used is not shown
+      await storeHostKey(null);
+      await allowServers({});
+      expect(await connectionResult()).toMatchObject({ ok: false, hostKey: null });
+    });
+
+    test('a server that poses as GitHub gets nothing @api-github-export', async () => {
+      const repo = new RemoteRepo('site');
+      allowKey(await generateKey());
+      await allowServers({ local: 'listed', localList: ['ssh.github.com'] });
+      const [, algorithm, key] = serverKey!.key.split(' ');
+      const line = `ssh.github.com ${algorithm} ${key}`;
+      await configure({ url: 'ssh://git@ssh.github.com/srv/git/site.git' }, { hostKey: line });
+      const before = repo.head();
+
+      const message = expect.stringContaining("GitHub's published keys");
+      expect(await connectionResult()).toMatchObject({ ok: false, message, hostKey: null });
+      expect(await runExport()).toMatchObject({
+        lastExportStatus: 'error',
+        lastExportError: message,
+      });
+      expect(repo.head()).toBe(before);
+      expect((await client.put(`${API}/host-key`, { key: line })).status()).toBe(409);
     });
 
     test('refuses public servers that are not listed @api-github-export', async () => {
