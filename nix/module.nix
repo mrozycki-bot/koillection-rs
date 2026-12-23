@@ -143,6 +143,8 @@ in
         Path to an environment file (e.g. managed by sops-nix or agenix) containing secrets such as
         `APP_SECRET`, `JWT_PASSPHRASE`, and `DB_PASSWORD` (or `DATABASE_URL`).
         Can be used standalone or combined with the individual `*File` secret options.
+        Must contain `APP_SECRET` unless `appSecretFile` is set. To change the secret, also set
+        `APP_SECRET_PREVIOUS` to the old value here.
       '';
     };
 
@@ -150,7 +152,7 @@ in
       type = lib.types.nullOr lib.types.path;
       default = null;
       example = "/run/secrets/koillection-app-secret";
-      description = "Path to a file containing `APP_SECRET` (loaded securely via systemd LoadCredential).";
+      description = "Path to a file containing `APP_SECRET` (loaded securely via systemd LoadCredential). Required unless `environmentFile` provides it.";
     };
 
     jwtPassphraseFile = lib.mkOption {
@@ -256,6 +258,11 @@ in
 
   config = lib.mkIf cfg.enable {
     assertions = [
+      {
+        # Nix cannot look into environmentFile; the server itself refuses to start without APP_SECRET.
+        assertion = cfg.appSecretFile != null || cfg.environmentFile != null;
+        message = "services.koillection-rs needs an APP_SECRET: set services.koillection-rs.appSecretFile, or set services.koillection-rs.environmentFile to a file that contains APP_SECRET.";
+      }
       {
         assertion = !cfg.nginx.enable || cfg.nginx.hostName != "";
         message = "services.koillection-rs.nginx.hostName must be set when services.koillection-rs.nginx.enable is true.";

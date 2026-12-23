@@ -176,39 +176,54 @@
         let
           pkgs = mkPkgs system;
           pkgSet = self.packages.${system};
+          evalNixos =
+            settings:
+            nixpkgs.lib.nixosSystem {
+              inherit system;
+              modules = [
+                self.nixosModules.default
+                {
+                  system.stateVersion = "25.05";
+                  fileSystems."/" = {
+                    device = "nodev";
+                    fsType = "ext4";
+                  };
+                  boot.loader.grub.enable = false;
+                  services.koillection-rs = {
+                    enable = true;
+                    port = 1899;
+                    listenAddress = "127.0.0.1";
+                    database.createLocally = true;
+                  };
+                }
+                { services.koillection-rs = settings; }
+              ];
+            };
+          failedAssertions =
+            eval: map (a: a.message) (builtins.filter (a: !a.assertion) eval.config.assertions);
           nixosModuleCheck =
             let
-              eval = nixpkgs.lib.nixosSystem {
-                inherit system;
-                modules = [
-                  self.nixosModules.default
-                  (
-                    { ... }:
-                    {
-                      system.stateVersion = "25.05";
-                      fileSystems."/" = {
-                        device = "nodev";
-                        fsType = "ext4";
-                      };
-                      boot.loader.grub.enable = false;
-                      services.koillection-rs = {
-                        enable = true;
-                        port = 1899;
-                        listenAddress = "127.0.0.1";
-                        environmentFile = "/run/secrets/koillection.env";
-                        database.createLocally = true;
-                      };
-                    }
-                  )
-                ];
-              };
-              failed = builtins.filter (a: !a.assertion) eval.config.assertions;
+              eval = evalNixos { environmentFile = "/run/secrets/koillection.env"; };
               dbUrl = eval.config.systemd.services.koillection-rs.environment.DATABASE_URL or "";
             in
-            assert failed == [ ];
+            assert failedAssertions eval == [ ];
             assert eval.config.services.koillection-rs.database.useSocket == true;
             assert dbUrl == "postgresql:///koillection?host=/run/postgresql";
             pkgs.runCommand "koillection-rs-nixos-module-eval" { } "touch $out";
+          # The system build must fail when no APP_SECRET is configured, and only then
+          nixosAppSecretCheck =
+            let
+              withoutSecret = evalNixos { };
+              withSecretFile = evalNixos { appSecretFile = "/run/secrets/koillection-app-secret"; };
+              messages = failedAssertions withoutSecret;
+              build = eval: builtins.tryEval eval.config.system.build.toplevel.drvPath;
+            in
+            assert builtins.length messages == 1;
+            assert pkgs.lib.hasInfix "needs an APP_SECRET" (builtins.head messages);
+            assert !(build withoutSecret).success;
+            assert failedAssertions withSecretFile == [ ];
+            assert (build withSecretFile).success;
+            pkgs.runCommand "koillection-rs-nixos-app-secret" { } "touch $out";
         in
         {
           koillection-server = pkgSet.koillection-server;
@@ -217,6 +232,7 @@
         }
         // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           nixos-module-eval = nixosModuleCheck;
+          nixos-app-secret = nixosAppSecretCheck;
         }
       );
 
@@ -252,6 +268,10 @@
               pkgs.pkg-config
               pkgs.postgresql
             ];
+            # The server refuses to start without APP_SECRET. This value is for development only.
+            shellHook = ''
+              export APP_SECRET="''${APP_SECRET:-koillection-local-development}"
+            '';
           };
         }
       );
