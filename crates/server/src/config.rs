@@ -1,6 +1,8 @@
 use std::env;
 use std::path::PathBuf;
 
+use crate::services::ssrf::AllowedLocalServers;
+
 /// Default maximum upload body size (100 MiB) when `UPLOAD_MAX_FILESIZE` is not set.
 pub const DEFAULT_UPLOAD_MAX_FILESIZE: usize = 100 * 1024 * 1024;
 
@@ -20,6 +22,7 @@ pub struct AppConfig {
     pub app_secret: String,
     pub cors_allow_origin: Option<String>,
     pub upload_max_filesize: usize,
+    pub allowed_local_servers: AllowedLocalServers,
     pub listen_addr: std::net::IpAddr,
     pub port: u16,
     pub uploads_dir: PathBuf,
@@ -51,6 +54,9 @@ impl AppConfig {
         let cors_allow_origin = env::var("CORS_ALLOW_ORIGIN").ok().filter(|v| !v.is_empty());
         let upload_max_filesize =
             parse_upload_max_filesize(env::var("UPLOAD_MAX_FILESIZE").ok().as_deref());
+
+        let allowed_local_servers =
+            AllowedLocalServers::parse(&env::var("ALLOWED_LOCAL_SERVERS").unwrap_or_default());
 
         let listen_addr = env::var("LISTEN_ADDR")
             .ok()
@@ -84,6 +90,7 @@ impl AppConfig {
             app_secret,
             cors_allow_origin,
             upload_max_filesize,
+            allowed_local_servers,
             listen_addr,
             port,
             uploads_dir,

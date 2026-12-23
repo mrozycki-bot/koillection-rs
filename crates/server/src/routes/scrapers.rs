@@ -717,7 +717,9 @@ pub async fn execute_scraper(
             .collect(),
     };
 
-    let transport = LiveScrapeTransport;
+    let transport = LiveScrapeTransport {
+        allowed_local_servers: state.config.allowed_local_servers.clone(),
+    };
     let result = execute_scrape(&def, &opts, &transport)
         .await
         .map_err(ApiError::bad_request)?;

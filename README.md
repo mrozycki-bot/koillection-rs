@@ -30,7 +30,10 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 | `FRANKENPHP_SERVER_NAME` | `:80` | Parsed for `:PORT` (defaults to `:80`). **HTTP-only in Rust**: TLS/HTTPS termination is handled by an external reverse proxy (Caddy, Nginx, Traefik, etc.). |
 | `CORS_ALLOW_ORIGIN` | *(allow any)* | Regex pattern for allowed CORS origins (matches Legacy PHP). |
 | `UPLOAD_MAX_FILESIZE` | `100M` | Max HTTP upload body size (e.g. `20M`, `100M`, `1G`). |
+| `ALLOWED_LOCAL_SERVERS` | *(empty)* | Servers on the local network that scraping may connect to, as comma-separated `host:port` entries (e.g. `nas.lan:8080,192.168.1.5:80`). By default only public addresses are allowed. An entry matches only that exact host and port. Cloud metadata and link-local addresses are always blocked. |
 | `PUID` / `PGID` | *(unset)* | Optional UID/GID user-switching in Docker when starting as `root`. |
+
+Outgoing requests for scraping do not use a proxy: `HTTP_PROXY` and similar variables are ignored, because the address checks cannot hold when a proxy makes the connection.
 
 > **Optional Chromium layer:** Pass `--build-arg INSTALL_CHROMIUM=true` to `docker build` if you want Chromium bundled in the runtime image.
 

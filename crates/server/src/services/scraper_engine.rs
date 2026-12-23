@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use base64::Engine as _;
 use ego_tree::NodeRef;
@@ -13,7 +14,12 @@ use sxd_document::Package;
 use sxd_xpath::{Context, Factory, Value as XPathValue};
 use url::Url;
 
-use crate::services::ssrf::{ssrf_safe_get, FetchedResource};
+use crate::services::ssrf::{ssrf_safe_get, AllowedLocalServers, DownloadLimits, FetchedResource};
+
+const DOWNLOAD_LIMITS: DownloadLimits = DownloadLimits {
+    max_bytes: 10 * 1024 * 1024,
+    timeout: Duration::from_secs(10),
+};
 
 static TEMPLATE_PLACEHOLDER_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"#(.*?)#").expect("valid template placeholder regex"));
@@ -49,7 +55,9 @@ pub trait ScrapeTransport: Send + Sync {
 
 /// Production HTTP transport using the SSRF-guarded `reqwest` client.
 #[derive(Debug, Default, Clone)]
-pub struct LiveScrapeTransport;
+pub struct LiveScrapeTransport {
+    pub allowed_local_servers: AllowedLocalServers,
+}
 
 impl LiveScrapeTransport {
     /// Detects whether a local headless Chromium binary is available in `PATH`
@@ -75,7 +83,11 @@ impl ScrapeTransport for LiveScrapeTransport {
         url: &'a str,
         headers: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = Result<FetchedResource, String>> + Send + 'a>> {
-        Box::pin(async move { ssrf_safe_get(url, headers).await })
+        Box::pin(async move {
+            ssrf_safe_get(url, headers, DOWNLOAD_LIMITS, &self.allowed_local_servers)
+                .await
+                .map_err(|err| format!("Scraping error: {err}"))
+        })
     }
 }
 
