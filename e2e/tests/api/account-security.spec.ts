@@ -128,28 +128,50 @@ if (process.env.TARGET === 'rust-yew') {
       expect((await session.get('/api/me')).status()).toBe(200);
     });
 
-    test('a concurrent profile edit does not restore the old password @api-account-security', async ({
+    test('an edit running during a password change does not restore the old password @api-account-security', async ({
       playwright,
     }) => {
-      await seedUser({ username: 'alice' });
+      await seedUser({ username: 'admin', roles: ['ROLE_ADMIN'] });
+      const alice = await seedUser({ username: 'alice' });
       const session = await newContext(playwright);
-      const token = await signIn(session, 'alice');
-      const editor = await newContext(playwright, token);
+      const adminSession = await newContext(playwright);
+      await signIn(adminSession, 'admin');
 
-      let changed = false;
-      const edits = Array.from({ length: 4 }, async () => {
-        while (!changed) {
-          await editor.patch('/api/me', { data: { theme: 'dark' } });
+      const edits = [
+        () => session.patch('/api/me', { data: { theme: 'dark' } }),
+        () => adminSession.patch(`/api/admin/users/${alice.id}`, { data: { diskSpaceAllowed: 1 } }),
+      ];
+      for (const [i, edit] of edits.entries()) {
+        await getPool().query('UPDATE koi_user SET password = $1 WHERE id = $2', [
+          await getUserPasswordHash('admin'),
+          alice.id,
+        ]);
+        await signIn(session, 'alice');
+
+        // Hold the row, so that the edit has read the user but cannot write until the new
+        // password is stored
+        const newHash = `$2y$10$new-hash-${i}`;
+        const client = await getPool().connect();
+        let running: Promise<APIResponse>;
+        try {
+          await client.query('BEGIN');
+          await client.query('UPDATE koi_user SET password = $1 WHERE id = $2', [newHash, alice.id]);
+          running = edit();
+          await expect
+            .poll(async () => {
+              const res = await getPool().query(
+                `SELECT COUNT(*)::int AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock'`
+              );
+              return res.rows[0].waiting;
+            })
+            .toBe(1);
+          await client.query('COMMIT');
+        } finally {
+          client.release();
         }
-      });
-      const change = await session.patch('/api/me', {
-        data: { password: NEW_PASSWORD, currentPassword: DEFAULT_PASSWORD },
-      });
-      changed = true;
-      await Promise.all(edits);
-
-      expect(change.status()).toBe(200);
-      expect((await login(session, 'alice', NEW_PASSWORD)).status()).toBe(200);
+        expect((await running).status()).toBe(200);
+        expect(await getUserPasswordHash('alice')).toBe(newHash);
+      }
     });
 
     test('a disabled user is refused with a token, with a cookie and at token issue @api-account-security', async ({
