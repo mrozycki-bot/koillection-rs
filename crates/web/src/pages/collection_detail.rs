@@ -1,6 +1,5 @@
 use koillection_shared::{
-    BreadcrumbItem, CollectionDto, CollectionUpdateRequest, DatumDto, DisplayConfigurationPatch,
-    ItemDto, ReservedLabel,
+    BreadcrumbItem, CollectionDto, CollectionUpdateRequest, DatumDto, ItemDto, ReservedLabel,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
@@ -10,6 +9,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::datum_display::DatumDisplayList;
 use crate::components::layout::AppLayout;
+use crate::logic::display_settings::{section_patch, sorted_section_patch, SortedSectionSettings};
 use crate::pages::collections::{render_collections_grid, render_collections_list};
 use crate::router::Route;
 
@@ -135,6 +135,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
 
     let on_save_config = {
         let id = props.id.clone();
+        let collection = collection.clone();
         let children_mode = children_mode.clone();
         let children_label = children_label.clone();
         let items_mode = items_mode.clone();
@@ -147,32 +148,27 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
 
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
+            let Some(ref saved) = *collection else {
+                return;
+            };
             let id = id.clone();
             let req = CollectionUpdateRequest {
-                children_display_configuration: Some(DisplayConfigurationPatch {
-                    display_mode: Some((*children_mode).clone()),
-                    label: Some(if children_label.trim().is_empty() {
-                        None
-                    } else {
-                        Some(children_label.trim().to_string())
-                    }),
-                    ..Default::default()
-                }),
-                items_display_configuration: Some(DisplayConfigurationPatch {
-                    display_mode: Some((*items_mode).clone()),
-                    sorting_property: Some(if items_sort.is_empty() {
-                        None
-                    } else {
-                        Some((*items_sort).clone())
-                    }),
-                    sorting_direction: Some((*items_dir).clone()),
-                    label: Some(if items_label.trim().is_empty() {
-                        None
-                    } else {
-                        Some(items_label.trim().to_string())
-                    }),
-                    ..Default::default()
-                }),
+                children_display_configuration: Some(section_patch(
+                    &children_mode,
+                    &children_label,
+                )),
+                items_display_configuration: Some(sorted_section_patch(
+                    saved
+                        .items_display_configuration
+                        .sorting_property
+                        .as_deref(),
+                    &SortedSectionSettings {
+                        display_mode: &items_mode,
+                        sorting_property: &items_sort,
+                        sorting_direction: &items_dir,
+                        label: &items_label,
+                    },
+                )),
                 ..Default::default()
             };
             let show_config = show_config.clone();

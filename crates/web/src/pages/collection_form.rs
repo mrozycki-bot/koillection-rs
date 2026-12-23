@@ -1,6 +1,6 @@
 use koillection_shared::{
     collection_iri, extract_id_from_iri, template_iri, CollectionCreateRequest, CollectionDto,
-    CollectionUpdateRequest, DisplayConfigurationPatch, ScrapeResultDto, TemplateDto,
+    CollectionUpdateRequest, ScrapeResultDto, TemplateDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement};
@@ -11,6 +11,7 @@ use crate::api;
 use crate::components::datum_editor::{sync_entity_data, DatumEditor, DraftDatum};
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
+use crate::logic::display_settings::{changed_mode_patch, DEFAULT_DISPLAY_MODE};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -27,7 +28,8 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
     let title = use_state(String::new);
     let parent_id = use_state(String::new);
     let visibility = use_state(|| "public".to_string());
-    let display_mode = use_state(|| "grid".to_string());
+    let display_mode = use_state(|| DEFAULT_DISPLAY_MODE.to_string());
+    let saved_display_mode = use_state(|| DEFAULT_DISPLAY_MODE.to_string());
     let color = use_state(String::new);
     let default_template_id = use_state(String::new);
     let existing_image = use_state(|| None::<String>);
@@ -46,6 +48,7 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
         let parent_id = parent_id.clone();
         let visibility = visibility.clone();
         let display_mode = display_mode.clone();
+        let saved_display_mode = saved_display_mode.clone();
         let color = color.clone();
         let default_template_id = default_template_id.clone();
         let existing_image = existing_image.clone();
@@ -76,6 +79,8 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                                     .to_string(),
                             );
                             visibility.set(col.visibility);
+                            saved_display_mode
+                                .set(col.items_display_configuration.display_mode.clone());
                             display_mode.set(col.items_display_configuration.display_mode);
                             color.set(col.color);
                             default_template_id.set(
@@ -107,6 +112,7 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
         let parent_id = parent_id.clone();
         let visibility = visibility.clone();
         let display_mode = display_mode.clone();
+        let saved_display_mode = saved_display_mode.clone();
         let color = color.clone();
         let default_template_id = default_template_id.clone();
         let delete_image = delete_image.clone();
@@ -126,7 +132,7 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
             let title_val = (*title).clone();
             let parent_val = (*parent_id).clone();
             let vis_val = (*visibility).clone();
-            let mode_val = (*display_mode).clone();
+            let items_config = changed_mode_patch(&saved_display_mode, &display_mode);
             let color_val = (*color).clone();
             let tpl_val = (*default_template_id).clone();
             let del_img = *delete_image;
@@ -138,11 +144,6 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
             let navigator = navigator.clone();
 
             spawn_local(async move {
-                let dc_patch = DisplayConfigurationPatch {
-                    display_mode: Some(mode_val),
-                    ..Default::default()
-                };
-
                 let result = if let Some(cid) = edit_id {
                     let req = CollectionUpdateRequest {
                         title: Some(title_val),
@@ -163,8 +164,8 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                         },
                         visibility: Some(vis_val),
                         delete_image: if del_img { Some(true) } else { None },
-                        children_display_configuration: Some(dc_patch.clone()),
-                        items_display_configuration: Some(dc_patch),
+                        children_display_configuration: None,
+                        items_display_configuration: items_config,
                     };
                     api::update_collection(&cid, &req).await
                 } else {
@@ -186,8 +187,8 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
                             Some(color_val)
                         },
                         visibility: Some(vis_val),
-                        children_display_configuration: Some(dc_patch.clone()),
-                        items_display_configuration: Some(dc_patch),
+                        children_display_configuration: None,
+                        items_display_configuration: items_config,
                     };
                     api::create_collection(&req).await
                 };

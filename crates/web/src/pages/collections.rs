@@ -1,6 +1,4 @@
-use koillection_shared::{
-    CollectionDto, DisplayConfigurationPatch, DisplayConfigurationSpaDto, ReservedLabel,
-};
+use koillection_shared::{CollectionDto, DisplayConfigurationSpaDto, ReservedLabel};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
@@ -8,6 +6,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::logic::display_settings::{sorted_section_patch, SortedSectionSettings};
 use crate::router::Route;
 
 #[function_component(CollectionsPage)]
@@ -88,21 +87,15 @@ pub fn collections_page() -> Html {
                 return;
             };
             let dc_id = dc.id.clone();
-            let patch = DisplayConfigurationPatch {
-                display_mode: Some((*cfg_mode).clone()),
-                sorting_property: Some(if cfg_sort.is_empty() {
-                    None
-                } else {
-                    Some((*cfg_sort).clone())
-                }),
-                sorting_direction: Some((*cfg_dir).clone()),
-                label: Some(if cfg_label.trim().is_empty() {
-                    None
-                } else {
-                    Some(cfg_label.trim().to_string())
-                }),
-                ..Default::default()
-            };
+            let patch = sorted_section_patch(
+                dc.sorting_property.as_deref(),
+                &SortedSectionSettings {
+                    display_mode: &cfg_mode,
+                    sorting_property: &cfg_sort,
+                    sorting_direction: &cfg_dir,
+                    label: &cfg_label,
+                },
+            );
             let show_config = show_config.clone();
             let reload_trigger = reload_trigger.clone();
             let error = error.clone();

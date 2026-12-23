@@ -1,6 +1,5 @@
 use koillection_shared::{
-    extract_id_from_iri, DisplayConfigurationPatch, DisplayConfigurationSpaDto, ItemDto,
-    ReservedLabel, TagCategoryDto, TagDto,
+    extract_id_from_iri, DisplayConfigurationSpaDto, ItemDto, ReservedLabel, TagCategoryDto, TagDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
@@ -9,6 +8,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::logic::display_settings::{sorted_section_patch, SortedSectionSettings};
 use crate::pages::tag_categories::css_hex_color;
 use crate::router::Route;
 
@@ -130,21 +130,15 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
                 return;
             };
             let dc_id = dc.id.clone();
-            let patch = DisplayConfigurationPatch {
-                display_mode: Some((*items_mode).clone()),
-                sorting_property: Some(if items_sort.is_empty() {
-                    None
-                } else {
-                    Some((*items_sort).clone())
-                }),
-                sorting_direction: Some((*items_dir).clone()),
-                label: Some(if items_label.trim().is_empty() {
-                    None
-                } else {
-                    Some(items_label.trim().to_string())
-                }),
-                ..Default::default()
-            };
+            let patch = sorted_section_patch(
+                dc.sorting_property.as_deref(),
+                &SortedSectionSettings {
+                    display_mode: &items_mode,
+                    sorting_property: &items_sort,
+                    sorting_direction: &items_dir,
+                    label: &items_label,
+                },
+            );
             let show_config = show_config.clone();
             let reload_trigger = reload_trigger.clone();
             let error = error.clone();
