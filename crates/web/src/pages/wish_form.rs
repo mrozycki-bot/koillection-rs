@@ -7,12 +7,11 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
-use crate::components::datum_editor::apply_scraped_image;
 use crate::components::features::IfFeature;
 use crate::components::form_state::{image_error, use_edited, use_load, use_page_open};
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
-use crate::components::scraped_image::{view_scraped_image, UploadChoice};
+use crate::components::scraped_image::{apply_scraped_image, view_scraped_image, UploadChoice};
 use crate::logic::changes::{changed, changed_source, changed_text, linked_id, non_blank};
 use crate::router::Route;
 

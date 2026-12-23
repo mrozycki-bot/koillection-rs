@@ -4,6 +4,7 @@ use js_sys::{Array, Uint8Array};
 use web_sys::{File, FilePropertyBag};
 use yew::prelude::*;
 
+use crate::components::form_state::Edited;
 use crate::logic::upload_choice::{self, read_data_url};
 
 pub type ScrapedImage = upload_choice::ScrapedImage<File>;
@@ -20,6 +21,13 @@ pub fn scraped_image(data_url: &str) -> Option<ScrapedImage> {
         file,
         preview: data_url.into(),
     })
+}
+
+/// Offers the scraped main image to a form. Without one, the form keeps what it has.
+pub fn apply_scraped_image(data_url: Option<&str>, image: &Edited<UploadChoice>) {
+    if let Some(scraped) = data_url.and_then(scraped_image) {
+        image.edit(move |image| image.set_scraped(Some(scraped)));
+    }
 }
 
 /// Shows the scraped image that saving will upload.

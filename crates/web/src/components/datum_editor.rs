@@ -12,7 +12,7 @@ use crate::components::form_state::{
     list_or_warning, unlisted_option, use_edited, use_load, view_warnings, Edited, UNLISTED_ENTRY,
 };
 use crate::components::scraped_image::{
-    scraped_image, view_scraped_image, ScrapedImage, UploadChoice,
+    apply_scraped_image, scraped_image, view_scraped_image, ScrapedImage, UploadChoice,
 };
 use crate::logic::changes::{linked_id, non_blank};
 use crate::logic::datum_draft::{self, NewField};
@@ -50,13 +50,6 @@ pub fn apply_scraped(
             list.set_scraped_image(&label, image);
         }
     });
-}
-
-/// Offers the scraped main image to a form. Without one, the form keeps what it has.
-pub fn apply_scraped_image(data_url: Option<&str>, image: &Edited<UploadChoice>) {
-    if let Some(scraped) = data_url.and_then(scraped_image) {
-        image.edit(move |image| image.set_scraped(Some(scraped)));
-    }
 }
 
 /// Lists to choose from in the editor.
