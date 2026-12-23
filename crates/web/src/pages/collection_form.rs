@@ -245,6 +245,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
             <IfFeature feature={Feature::Scraping}>
                 <ScrapePanel
                     scraper_type="collection"
+                    editing={data.saved.is_some()}
                     {on_scraped}
                     scraped_from_url={source_address}
                 />

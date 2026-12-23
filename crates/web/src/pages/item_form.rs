@@ -372,6 +372,7 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
             <IfFeature feature={Feature::Scraping}>
                 <ScrapePanel
                     scraper_type="item"
+                    editing={data.saved.is_some()}
                     {on_scraped}
                     scraped_from_url={source_address}
                 />

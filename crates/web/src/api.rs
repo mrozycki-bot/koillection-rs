@@ -1103,24 +1103,29 @@ pub async fn scrape_url(
     post_json(&format!("/api/scrapers/{scraper_id}/scrape"), payload).await
 }
 
+/// Scrapes a file. The address in `options` is not used.
 pub async fn scrape_file(
     scraper_id: &str,
     file: &File,
-    scrap_name: bool,
-    scrap_image: bool,
-    scrap_price: bool,
+    options: &ScrapeRequest,
 ) -> Result<ScrapeResultDto, String> {
     let form = FormData::new().map_err(|_| "Failed to create FormData".to_string())?;
     form.append_with_blob_and_filename("file", file, &file.name())
         .map_err(|_| "Failed to append file".to_string())?;
-    form.append_with_str("scrapName", if scrap_name { "true" } else { "false" })
-        .map_err(|_| "Failed to append scrapName".to_string())?;
-    form.append_with_str("scrapImage", if scrap_image { "true" } else { "false" })
-        .map_err(|_| "Failed to append scrapImage".to_string())?;
-    form.append_with_str("scrapPrice", if scrap_price { "true" } else { "false" })
-        .map_err(|_| "Failed to append scrapPrice".to_string())?;
-    form.append_with_str("downloadImage", "true")
-        .map_err(|_| "Failed to append downloadImage".to_string())?;
+    // Always sent: without the ids the server scrapes all fields
+    let path_ids = serde_json::to_string(options.data_path_ids.as_deref().unwrap_or_default())
+        .map_err(|err| format!("Serialization error: {err}"))?;
+    let flag = |value: Option<bool>| value.unwrap_or(false).to_string();
+    for (name, value) in [
+        ("scrapName", flag(options.scrap_name)),
+        ("scrapImage", flag(options.scrap_image)),
+        ("scrapPrice", flag(options.scrap_price)),
+        ("downloadImage", flag(options.download_image)),
+        ("dataPathIds", path_ids),
+    ] {
+        form.append_with_str(name, &value)
+            .map_err(|_| format!("Failed to append {name}"))?;
+    }
 
     post_form(&format!("/api/scrapers/{scraper_id}/scrape"), form).await
 }

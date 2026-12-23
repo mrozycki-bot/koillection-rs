@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use koillection_shared::{is_web_address, ScrapeRequest, ScrapeResultDto, ScraperDto};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement};
@@ -9,6 +11,9 @@ use crate::logic::url_pattern::url_matches_pattern;
 #[derive(Properties, PartialEq)]
 pub struct ScrapePanelProps {
     pub scraper_type: AttrValue,
+    /// Whether the form edits an existing entry. Its name, image and price are then scraped only if
+    /// the user asks for it.
+    pub editing: bool,
     pub on_scraped: Callback<ScrapeResultDto>,
     /// Address that the entry was scraped from.
     pub scraped_from_url: Option<String>,
@@ -22,9 +27,11 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
     let mode_file = use_state(|| false);
     let url = use_state(String::new);
     let selected_file = use_state(|| None::<File>);
-    let scrap_name = use_state(|| true);
-    let scrap_image = use_state(|| true);
-    let scrap_price = use_state(|| true);
+    let scrap_name = use_state(|| !props.editing);
+    let scrap_image = use_state(|| !props.editing);
+    let scrap_price = use_state(|| !props.editing);
+    // Ids of the custom fields of any scraper that the user unticked
+    let unticked_paths = use_state(HashSet::<String>::new);
     let loading = use_state(|| false);
     let error = use_state(|| None::<String>);
     let success = use_state(|| false);
@@ -95,7 +102,17 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
         })
     };
 
+    let data_paths = scrapers
+        .iter()
+        .find(|scraper| scraper.id == *selected_scraper_id)
+        .map_or(&[][..], |scraper| &scraper.data_paths);
+
     let on_scrape = {
+        let data_path_ids: Vec<String> = data_paths
+            .iter()
+            .map(|path| path.id.clone())
+            .filter(|id| !unticked_paths.contains(id))
+            .collect();
         let selected_scraper_id = selected_scraper_id.clone();
         let mode_file = mode_file.clone();
         let url = url.clone();
@@ -118,9 +135,14 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
             let is_file = *mode_file;
             let url_val = (*url).clone();
             let file_opt = (*selected_file).clone();
-            let do_name = *scrap_name;
-            let do_image = *scrap_image;
-            let do_price = *scrap_price;
+            let mut request = ScrapeRequest {
+                url: None,
+                scrap_name: Some(*scrap_name),
+                scrap_image: Some(*scrap_image),
+                scrap_price: Some(*scrap_price),
+                data_path_ids: Some(data_path_ids.clone()),
+                download_image: Some(true),
+            };
             let loading = loading.clone();
             let error = error.clone();
             let success = success.clone();
@@ -135,21 +157,14 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
             spawn_local(async move {
                 let res = if is_file {
                     match file_opt {
-                        Some(ref f) => api::scrape_file(&sid, f, do_name, do_image, do_price).await,
+                        Some(ref f) => api::scrape_file(&sid, f, &request).await,
                         None => Err("Please choose an HTML or JSON file to scrape.".to_string()),
                     }
                 } else if url_val.trim().is_empty() {
                     Err("Please enter a URL to scrape.".to_string())
                 } else {
-                    let req = ScrapeRequest {
-                        url: Some(url_val),
-                        scrap_name: Some(do_name),
-                        scrap_image: Some(do_image),
-                        scrap_price: Some(do_price),
-                        data_path_ids: None,
-                        download_image: Some(true),
-                    };
-                    api::scrape_url(&sid, &req).await
+                    request.url = Some(url_val);
+                    api::scrape_url(&sid, &request).await
                 };
 
                 match res {
@@ -276,48 +291,44 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
                         </div>
                     }
 
-                    <div class="scrape-options-row">
-                        <label class="checkbox-label">
-                            <input
-                                type="checkbox"
-                                checked={*scrap_name}
-                                onchange={{
-                                    let scrap_name = scrap_name.clone();
-                                    Callback::from(move |e: Event| {
-                                        scrap_name.set(e.target_unchecked_into::<HtmlInputElement>().checked());
-                                    })
-                                }}
-                            />
-                            {" Scrape Name"}
-                        </label>
-                        <label class="checkbox-label">
-                            <input
-                                type="checkbox"
-                                checked={*scrap_image}
-                                onchange={{
-                                    let scrap_image = scrap_image.clone();
-                                    Callback::from(move |e: Event| {
-                                        scrap_image.set(e.target_unchecked_into::<HtmlInputElement>().checked());
-                                    })
-                                }}
-                            />
-                            {" Scrape Image"}
-                        </label>
+                    <div
+                        class="scrape-options-row"
+                        role="group"
+                        aria-label="Fields to scrape"
+                        data-testid="scrape-fields"
+                    >
+                        { view_choice("Name", "scrape-field-name", *scrap_name, {
+                            let scrap_name = scrap_name.clone();
+                            Callback::from(move |ticked| scrap_name.set(ticked))
+                        }) }
+                        { view_choice("Image", "scrape-field-image", *scrap_image, {
+                            let scrap_image = scrap_image.clone();
+                            Callback::from(move |ticked| scrap_image.set(ticked))
+                        }) }
                         if is_wish {
-                            <label class="checkbox-label">
-                                <input
-                                    type="checkbox"
-                                    checked={*scrap_price}
-                                    onchange={{
-                                        let scrap_price = scrap_price.clone();
-                                        Callback::from(move |e: Event| {
-                                            scrap_price.set(e.target_unchecked_into::<HtmlInputElement>().checked());
-                                        })
-                                    }}
-                                />
-                                {" Scrape Price"}
-                            </label>
+                            { view_choice("Price", "scrape-field-price", *scrap_price, {
+                                let scrap_price = scrap_price.clone();
+                                Callback::from(move |ticked| scrap_price.set(ticked))
+                            }) }
                         }
+                        { for data_paths.iter().enumerate().map(|(idx, path)| {
+                            let id = path.id.clone();
+                            let unticked_paths = unticked_paths.clone();
+                            view_choice(
+                                &path.name,
+                                &format!("scrape-field-{idx}"),
+                                !unticked_paths.contains(&id),
+                                Callback::from(move |ticked| {
+                                    let mut next = (*unticked_paths).clone();
+                                    if ticked {
+                                        next.remove(&id);
+                                    } else {
+                                        next.insert(id.clone());
+                                    }
+                                    unticked_paths.set(next);
+                                }),
+                            )
+                        }) }
                     </div>
 
                     <div class="form-actions">
@@ -334,5 +345,22 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
                 </div>
             }
         </div>
+    }
+}
+
+/// Checkbox for one field to scrape.
+fn view_choice(label: &str, test_id: &str, ticked: bool, on_change: Callback<bool>) -> Html {
+    let onchange = on_change
+        .reform(|event: Event| event.target_unchecked_into::<HtmlInputElement>().checked());
+    html! {
+        <label class="checkbox-label">
+            <input
+                type="checkbox"
+                data-testid={test_id.to_string()}
+                checked={ticked}
+                {onchange}
+            />
+            { format!(" {label}") }
+        </label>
     }
 }
