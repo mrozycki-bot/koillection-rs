@@ -16,7 +16,7 @@ use crate::pages::batch_tagging::BatchTaggingPage;
 use crate::pages::choice_list_form::ChoiceListFormPage;
 use crate::pages::choice_lists::ChoiceListsPage;
 use crate::pages::collection_detail::CollectionDetailPage;
-use crate::pages::collection_form::CollectionFormPage;
+use crate::pages::collection_form::{CollectionAddPage, CollectionFormPage};
 use crate::pages::collections::CollectionsPage;
 use crate::pages::first_connection::FirstConnectionPage;
 use crate::pages::github_pages::GitHubPagesExportPage;
@@ -85,7 +85,7 @@ fn view_page(route: Route) -> Html {
         Route::FirstConnection => html! { <FirstConnectionPage /> },
         Route::Login => html! { <LoginPage /> },
         Route::Collections => html! { <CollectionsPage /> },
-        Route::CollectionAdd => html! { <CollectionFormPage /> },
+        Route::CollectionAdd => html! { <CollectionAddPage /> },
         Route::CollectionDetail { id } => {
             html! { <CollectionDetailPage key={id} id={id.clone()} /> }
         }

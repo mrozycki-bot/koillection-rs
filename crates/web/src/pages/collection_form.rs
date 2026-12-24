@@ -1,13 +1,15 @@
 use koillection_shared::{
-    collection_iri, template_iri, CollectionCreateRequest, CollectionDto, CollectionUpdateRequest,
-    Feature, ScrapeResultDto, TemplateDto,
+    collection_iri, extract_id_from_iri, template_iri, CollectionCreateRequest, CollectionDto,
+    CollectionUpdateRequest, Feature, ScrapeResultDto, TemplateDto,
 };
+use serde::{Deserialize, Serialize};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::auth::AuthContext;
 use crate::components::datum_editor::{
     apply_scraped, save_drafts, DataOwner, DatumEditor, DraftList,
 };
@@ -23,29 +25,47 @@ use crate::logic::changes::{
     changed, changed_color, changed_link, changed_source, link, linked_id, non_blank,
 };
 use crate::logic::display_settings::{changed_mode_patch, DEFAULT_DISPLAY_MODE};
+use crate::logic::new_visibility::NewVisibility;
 use crate::router::Route;
+
+/// The query of [`Route::CollectionAdd`], as in Legacy PHP.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewCollectionQuery {
+    pub parent: Option<String>,
+}
 
 #[derive(Properties, PartialEq)]
 pub struct CollectionFormProps {
     #[prop_or_default]
     pub id: Option<String>,
+    /// Only for a new collection.
+    #[prop_or_default]
+    pub default_parent_id: Option<String>,
 }
 
 /// Everything that the form shows when it opens.
 #[derive(Clone, PartialEq, Default)]
 struct CollectionFormData {
     saved: Option<CollectionDto>,
+    /// From the address of the page. It may belong to someone else.
+    parent: Option<CollectionDto>,
     drafts: DraftList,
     collections: Vec<CollectionDto>,
     templates: Vec<TemplateDto>,
     warnings: Vec<String>,
 }
 
-async fn load_form(id: Option<String>) -> Result<CollectionFormData, String> {
+async fn load_form(
+    id: Option<String>,
+    parent_id: Option<String>,
+) -> Result<CollectionFormData, String> {
     let mut data = CollectionFormData::default();
     if let Some(id) = id {
         data.saved = Some(api::fetch_collection(&id).await?);
         data.drafts = DraftList::from_dtos(&api::fetch_collection_data(&id).await?);
+    } else if let Some(id) = parent_id {
+        // A failed request must not open the form without the parent and its visibility
+        data.parent = api::fetch_collection_if_found(&id).await?;
     }
     let warnings = &mut data.warnings;
     data.collections = list_or_warning(api::fetch_all_collections().await, "collections", warnings);
@@ -53,11 +73,24 @@ async fn load_form(id: Option<String>) -> Result<CollectionFormData, String> {
     Ok(data)
 }
 
+/// The form for a new collection, with the parent from the address.
+#[function_component(CollectionAddPage)]
+pub fn collection_add_page() -> Html {
+    let parent_id = use_location()
+        .and_then(|location| location.query::<NewCollectionQuery>().ok())
+        .and_then(|query| query.parent)
+        // Anything else is not an id and could change the address of the request
+        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+    let key = parent_id.clone().unwrap_or_default();
+    html! { <CollectionFormPage {key} default_parent_id={parent_id} /> }
+}
+
 #[function_component(CollectionFormPage)]
 pub fn collection_form_page(props: &CollectionFormProps) -> Html {
     let loader = {
         let id = props.id.clone();
-        use_load(move || load_form(id.clone()))
+        let parent_id = props.default_parent_id.clone();
+        use_load(move || load_form(id.clone(), parent_id.clone()))
     };
     let title = if props.id.is_some() {
         "Edit Collection"
@@ -81,7 +114,12 @@ struct CollectionFormInnerProps {
 fn collection_form(props: &CollectionFormInnerProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
     let page_open = use_page_open();
+    let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
     let data = &props.data;
+    let default_parent = data.parent.as_ref().filter(|parent| {
+        let user = auth.user.as_ref();
+        user.is_some_and(|user| user.id == extract_id_from_iri(&parent.owner))
+    });
     let initial = |get: fn(&CollectionDto) -> &str, default: &str| {
         data.saved.as_ref().map_or(default, get).to_string()
     };
@@ -89,13 +127,18 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
     // What the server has. A new collection gets it with the first successful request.
     let saved = use_state(|| data.saved.clone());
     let title = use_state(|| initial(|c| &c.title, ""));
-    let parent_id = use_state(|| initial(|c| linked_id(c.parent.as_deref()), ""));
-    let visibility = use_state(|| initial(|c| &c.visibility, "public"));
+    let parent_id = use_state(|| {
+        let default = default_parent.map_or("", |parent| &parent.id);
+        initial(|c| linked_id(c.parent.as_deref()), default)
+    });
+    let visibility = use_edited(|| match data.saved {
+        Some(ref saved) => NewVisibility::from_saved(&saved.visibility),
+        None => NewVisibility::from_parent(default_parent.map_or("public", |p| &p.visibility)),
+    });
     let display_mode = use_state(|| {
-        initial(
-            |c| &c.items_display_configuration.display_mode,
-            DEFAULT_DISPLAY_MODE,
-        )
+        let mode = |c: &CollectionDto| c.items_display_configuration.display_mode.clone();
+        let source = data.saved.as_ref().or(default_parent);
+        source.map_or_else(|| DEFAULT_DISPLAY_MODE.to_string(), mode)
     });
     let color = use_state(|| initial(|c| &c.color, ""));
     let default_template_id =
@@ -157,7 +200,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                                 template_iri,
                             ),
                             color: changed_color(&old.color, &color),
-                            visibility: changed(&old.visibility, &*visibility),
+                            visibility: changed(old.visibility.as_str(), visibility.get()),
                             // A new image replaces the old one, which stays if the upload fails
                             delete_image: (*delete_image && image.file().is_none()).then_some(true),
                             children_display_configuration: None,
@@ -177,7 +220,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                             parent: link(&parent_id, collection_iri),
                             items_default_template: link(&default_template_id, template_iri),
                             color: non_blank(&color),
-                            visibility: Some((*visibility).clone()),
+                            visibility: Some(visibility.get().to_string()),
                             children_display_configuration: None,
                             items_display_configuration: changed_mode_patch(
                                 DEFAULT_DISPLAY_MODE,
@@ -284,9 +327,20 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                                 value={(*parent_id).clone()}
                                 onchange={{
                                     let parent_id = parent_id.clone();
+                                    let collections = data.collections.clone();
+                                    let visibility = visibility.clone();
+                                    let is_new = saved.is_none();
                                     Callback::from(move |e: Event| {
                                         let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        parent_id.set(sel.value());
+                                        let id = sel.value();
+                                        if is_new {
+                                            let parent = collections.iter().find(|c| c.id == id);
+                                            let parent = parent
+                                                .map_or("public", |c| &c.visibility)
+                                                .to_string();
+                                            visibility.edit(move |v| v.follow(&parent));
+                                        }
+                                        parent_id.set(id);
                                     })
                                 }}
                             >
@@ -311,18 +365,19 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                             <select
                                 id="collection-visibility"
                                 data-testid="collection-visibility-select"
-                                value={(*visibility).clone()}
+                                value={visibility.get().to_string()}
                                 onchange={{
                                     let visibility = visibility.clone();
                                     Callback::from(move |e: Event| {
                                         let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        visibility.set(sel.value());
+                                        let chosen = sel.value();
+                                        visibility.edit(move |v| v.choose(chosen));
                                     })
                                 }}
                             >
-                                <option value="public" selected={*visibility == "public"}>{"Public"}</option>
-                                <option value="internal" selected={*visibility == "internal"}>{"Internal"}</option>
-                                <option value="private" selected={*visibility == "private"}>{"Private"}</option>
+                                <option value="public" selected={visibility.get() == "public"}>{"Public"}</option>
+                                <option value="internal" selected={visibility.get() == "internal"}>{"Internal"}</option>
+                                <option value="private" selected={visibility.get() == "private"}>{"Private"}</option>
                             </select>
                         </div>
 

@@ -17,6 +17,7 @@ use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
 use crate::logic::delete_texts::collection_impact_text;
 use crate::logic::display_settings::{section_patch, sorted_section_patch, SortedSectionSettings};
+use crate::pages::collection_form::NewCollectionQuery;
 use crate::pages::collections::{render_collections_grid, render_collections_list};
 use crate::router::Route;
 
@@ -283,12 +284,13 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                 >
                                     {"Display Settings"}
                                 </button>
-                                <Link<Route>
+                                <Link<Route, NewCollectionQuery>
                                     to={Route::CollectionAdd}
+                                    query={Some(NewCollectionQuery { parent: Some(col_id.clone()) })}
                                     classes="btn btn-secondary"
                                 >
                                     <span data-testid="add-subcollection-btn">{"Add Subcollection"}</span>
-                                </Link<Route>>
+                                </Link<Route, NewCollectionQuery>>
                                 <IfFeature feature={Feature::Import}>
                                     <Link<Route>
                                         to={Route::CollectionImport { id: col_id.clone() }}

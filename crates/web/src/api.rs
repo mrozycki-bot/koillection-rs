@@ -96,6 +96,21 @@ async fn get_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
     send_for_json(accept_json(Request::get(url)).build()).await
 }
 
+/// `None` if the entry does not exist or belongs to someone else.
+async fn get_json_if_found<T: DeserializeOwned>(url: &str) -> Result<Option<T>, String> {
+    let resp = send_any(accept_json(Request::get(url)).build()).await?;
+    if matches!(resp.status(), 403 | 404) {
+        return Ok(None);
+    }
+    if !resp.ok() {
+        return Err(extract_error_message(resp).await);
+    }
+    resp.json::<T>()
+        .await
+        .map(Some)
+        .map_err(|err| format!("Failed to decode response: {err}"))
+}
+
 /// Loads all pages of a list, and fails if any of them fails. `url` must not contain the page.
 async fn get_all_pages<T: DeserializeOwned>(url: &str) -> Result<Vec<T>, String> {
     let separator = if url.contains('?') { '&' } else { '?' };
@@ -243,6 +258,10 @@ pub async fn fetch_all_collections() -> Result<Vec<CollectionDto>, String> {
 
 pub async fn fetch_collection(id: &str) -> Result<CollectionDto, String> {
     get_json(&format!("/api/collections/{id}")).await
+}
+
+pub async fn fetch_collection_if_found(id: &str) -> Result<Option<CollectionDto>, String> {
+    get_json_if_found(&format!("/api/collections/{id}")).await
 }
 
 pub fn fetch_collection_children(
