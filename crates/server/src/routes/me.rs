@@ -382,7 +382,7 @@ pub async fn update_me(
         (features.tags, features.wishlists, features.albums)
     };
     if exported(&updated) != exported(&auth.user) {
-        notify_content_changed(&state.github_pages_tx, &user_id);
+        notify_content_changed(&state.pool, &state.github_pages_tx, &user_id).await;
     }
 
     // The new password ended every login of this user; keep the one that made the change

@@ -697,7 +697,7 @@ async fn github_pages_change_middleware(
     if let Some(slot) = slot {
         if resp.status().is_success() {
             if let Some(owner_id) = slot.0.get() {
-                notify_content_changed(&state.github_pages_tx, owner_id);
+                notify_content_changed(&state.pool, &state.github_pages_tx, owner_id).await;
             }
         }
     }

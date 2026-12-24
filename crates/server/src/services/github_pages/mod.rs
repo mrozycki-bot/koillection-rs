@@ -54,7 +54,7 @@ use crate::services::github_pages::waiting_exports::WaitingExports;
 
 #[derive(Debug, Clone)]
 pub enum GitHubPagesJobMessage {
-    ContentChanged { owner_id: String },
+    ContentChanged { owner_id: String, delay: Duration },
     ManualExport { owner_id: String },
 }
 
@@ -88,6 +88,9 @@ pub struct GitHubPagesConfigRow {
     pub confirmed_non_public: Value,
     /// The confirmed key of an SSH server, which may be another one than `repo_url` names.
     pub ssh_host_key: Option<String>,
+    /// Set while a change of the content or a manual request is not exported yet.
+    pub pending_change: Option<String>,
+    pub pending_manual_export: Option<String>,
 }
 
 impl GitHubPagesConfigRow {
@@ -234,7 +237,7 @@ pub async fn get_config_row(
          selected_collection_ids, selected_wishlist_ids, selected_album_ids, \
          respect_public_visibility_only, image_mode, interactive_js, debounce_seconds, \
          last_export_status, last_export_at, last_export_commit, last_export_error, last_export_stats, \
-         confirmed_non_public, ssh_host_key \
+         confirmed_non_public, ssh_host_key, pending_change, pending_manual_export \
          FROM koi_github_pages_config WHERE owner_id = $1",
     )
     .bind(owner_id)
@@ -719,12 +722,16 @@ async fn fail_on_panic<T>(
 }
 
 /// Cleans up after a server that stopped during an export. Only call this before the first export.
+/// The interrupted exports stay pending, but not a second time: they may be what stops the server.
 async fn recover_interrupted_exports(pool: &PgPool, temp_root: &Path) {
     remove_stale_work_dirs(temp_root);
 
     let result = sqlx::query(
         "UPDATE koi_github_pages_config SET \
-         last_export_status = 'error', last_export_at = $1, last_export_error = $2 \
+         last_export_status = 'error', last_export_at = $1, last_export_error = $2, \
+         pending_change = CASE WHEN pending_retried THEN NULL ELSE pending_change END, \
+         pending_manual_export = CASE WHEN pending_retried THEN NULL ELSE pending_manual_export END, \
+         pending_retried = TRUE \
          WHERE last_export_status = 'running'",
     )
     .bind(Utc::now().naive_utc())
@@ -837,6 +844,8 @@ pub async fn execute_export_for_user(
         return Err("The account is disabled".to_string());
     }
 
+    // What is pending here is done when this export ends, even if it fails. It must not be read
+    // later than the data, or a change made in between would count as exported.
     let Some(row) = get_config_row(pool, owner_id)
         .await
         .map_err(|e| format!("{e:?}"))?
@@ -930,13 +939,17 @@ pub async fn execute_export_for_user(
             let _ = sqlx::query(
                 "UPDATE koi_github_pages_config SET \
                  last_export_status = 'success', last_export_at = $1, \
-                 last_export_commit = $2, last_export_error = NULL, last_export_stats = $3 \
+                 last_export_commit = $2, last_export_error = NULL, last_export_stats = $3, \
+                 pending_change = NULLIF(pending_change, $5), \
+                 pending_manual_export = NULLIF(pending_manual_export, $6) \
                  WHERE id = $4",
             )
             .bind(now)
             .bind(&published.commit_sha)
             .bind(&stats_json)
             .bind(&row.id)
+            .bind(&row.pending_change)
+            .bind(&row.pending_manual_export)
             .execute(pool)
             .await;
 
@@ -960,13 +973,17 @@ pub async fn execute_export_for_user(
             };
             let _ = sqlx::query(
                 "UPDATE koi_github_pages_config SET \
-                 last_export_status = $1, last_export_at = $2, last_export_error = $3 \
+                 last_export_status = $1, last_export_at = $2, last_export_error = $3, \
+                 pending_change = NULLIF(pending_change, $5), \
+                 pending_manual_export = NULLIF(pending_manual_export, $6) \
                  WHERE id = $4",
             )
             .bind(status)
             .bind(now)
             .bind(&err)
             .bind(&row.id)
+            .bind(&row.pending_change)
+            .bind(&row.pending_manual_export)
             .execute(pool)
             .await;
 
@@ -976,11 +993,103 @@ pub async fn execute_export_for_user(
     }
 }
 
-/// Non-blocking helper to notify the GitHub Pages worker that a user's content changed.
-pub fn notify_content_changed(tx: &mpsc::Sender<GitHubPagesJobMessage>, owner_id: &str) {
-    let _ = tx.try_send(GitHubPagesJobMessage::ContentChanged {
-        owner_id: owner_id.trim().to_string(),
+/// Queues an automatic export because the content of a user changed, if they have switched that on.
+/// The change is also stored, so that a restart does not lose the export. Call this after the
+/// change is committed and before the user gets an answer.
+pub async fn notify_content_changed(
+    pool: &PgPool,
+    tx: &mpsc::Sender<GitHubPagesJobMessage>,
+    owner_id: &str,
+) {
+    let (pool, tx) = (pool.clone(), tx.clone());
+    let owner_id = owner_id.trim().to_string();
+    // A task of its own also finishes when the client disconnects
+    let task = tokio::spawn(async move {
+        let stored = sqlx::query_scalar::<_, i32>(
+            "UPDATE koi_github_pages_config SET pending_change = $1, pending_retried = FALSE \
+             WHERE owner_id = $2 AND enabled AND repo_url <> '' RETURNING debounce_seconds",
+        )
+        .bind(Uuid::now_v7().to_string())
+        .bind(&owner_id)
+        .fetch_optional(&pool)
+        .await;
+        match stored {
+            Ok(Some(seconds)) => {
+                let delay = export_delay(seconds);
+                let _ = tx
+                    .send(GitHubPagesJobMessage::ContentChanged { owner_id, delay })
+                    .await;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!(owner_id = %owner_id, error = %e, "Failed to queue a GitHub Pages export");
+            }
+        }
     });
+    let _ = task.await;
+}
+
+/// Queues an export that the user requested. It is also stored, so that a restart does not lose it.
+pub async fn queue_manual_export(
+    pool: &PgPool,
+    tx: &mpsc::Sender<GitHubPagesJobMessage>,
+    owner_id: &str,
+) -> Result<(), ApiError> {
+    // First, so that a refused request is not stored
+    let slot = tx
+        .try_reserve()
+        .map_err(|_| ApiError::internal("Export queue is full; please try again shortly"))?;
+    sqlx::query(
+        "UPDATE koi_github_pages_config SET pending_manual_export = $1, pending_retried = FALSE \
+         WHERE owner_id = $2",
+    )
+    .bind(Uuid::now_v7().to_string())
+    .bind(owner_id)
+    .execute(pool)
+    .await
+    .map_err(|e| ApiError::internal(format!("Failed to queue the export: {e}")))?;
+    slot.send(GitHubPagesJobMessage::ManualExport {
+        owner_id: owner_id.to_string(),
+    });
+    Ok(())
+}
+
+fn export_delay(debounce_seconds: i32) -> Duration {
+    Duration::from_secs(debounce_seconds.clamp(5, 3600) as u64)
+}
+
+/// Queues the exports that an earlier run of the server did not start or finish. The delay of
+/// automatic exports begins again.
+async fn queue_stored_exports(pool: &PgPool, waiting: &mut WaitingExports) {
+    let stored = sqlx::query_as::<_, (String, i32, bool)>(
+        "SELECT owner_id, debounce_seconds, pending_manual_export IS NOT NULL \
+         FROM koi_github_pages_config \
+         WHERE repo_url <> '' \
+         AND (pending_manual_export IS NOT NULL OR (enabled AND pending_change IS NOT NULL))",
+    )
+    .fetch_all(pool)
+    .await;
+    let stored = match stored {
+        Ok(stored) => stored,
+        Err(e) => {
+            tracing::error!(error = %e, "Failed to load waiting GitHub Pages exports");
+            return;
+        }
+    };
+    if !stored.is_empty() {
+        tracing::info!(
+            exports = stored.len(),
+            "Queued GitHub Pages exports from before the restart"
+        );
+    }
+    let now = Instant::now();
+    for (owner_id, debounce_seconds, manual) in stored {
+        if manual {
+            waiting.manual_requested(owner_id, now);
+        } else {
+            waiting.content_changed(owner_id, export_delay(debounce_seconds), now);
+        }
+    }
 }
 
 /// Background worker that debounces per-user content changes and executes GitHub Pages exports.
@@ -992,6 +1101,7 @@ pub async fn run_github_pages_worker(
     recover_interrupted_exports(&pool, &std::env::temp_dir()).await;
 
     let mut waiting = WaitingExports::default();
+    queue_stored_exports(&pool, &mut waiting).await;
     let running = RunningExports::default();
     let mut tick = tokio::time::interval(Duration::from_secs(2));
 
@@ -1002,19 +1112,8 @@ pub async fn run_github_pages_worker(
                     break;
                 };
                 match msg {
-                    GitHubPagesJobMessage::ContentChanged { owner_id } => {
-                        if let Ok(Some((enabled, repo_url, debounce_secs))) = sqlx::query_as::<_, (bool, String, i32)>(
-                            "SELECT enabled, repo_url, debounce_seconds FROM koi_github_pages_config WHERE owner_id = $1",
-                        )
-                        .bind(&owner_id)
-                        .fetch_optional(&pool)
-                        .await
-                        {
-                            if enabled && !repo_url.trim().is_empty() {
-                                let delay = Duration::from_secs(debounce_secs.clamp(5, 3600) as u64);
-                                waiting.content_changed(owner_id, delay, Instant::now());
-                            }
-                        }
+                    GitHubPagesJobMessage::ContentChanged { owner_id, delay } => {
+                        waiting.content_changed(owner_id, delay, Instant::now());
                     }
                     GitHubPagesJobMessage::ManualExport { owner_id } => {
                         waiting.manual_requested(owner_id, Instant::now());

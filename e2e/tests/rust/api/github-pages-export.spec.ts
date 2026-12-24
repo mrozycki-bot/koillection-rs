@@ -134,6 +134,20 @@ class RemoteRepo {
     });
   }
 
+  /** Lets the next push wait until the returned function is called. */
+  holdPush(): () => void {
+    const hook = path.join(this.dir, 'hooks', 'pre-receive');
+    const script = '#!/bin/sh\ntouch held\nwhile [ ! -e released ]; do sleep 0.1; done\n';
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, script);
+    fs.chmodSync(hook, 0o755);
+    return () => fs.writeFileSync(path.join(this.dir, 'released'), '');
+  }
+
+  isPushHeld(): boolean {
+    return fs.existsSync(path.join(this.dir, 'held'));
+  }
+
   /** The files that the last commit changed. */
   changedFiles(): string[] {
     return git(this.dir, 'diff', '--name-only', `${BRANCH}~`, BRANCH).trim().split('\n').sort();
@@ -324,6 +338,16 @@ test.describe('@api-github-export GitHub Pages export', () => {
     });
   }
 
+  /** What a restart of the server would export again. */
+  async function pendingExports(): Promise<{ change: boolean; manual: boolean }> {
+    const { rows } = await getPool().query(
+      `SELECT pending_change IS NOT NULL AS change, pending_manual_export IS NOT NULL AS manual
+       FROM koi_github_pages_config
+       WHERE owner_id = (SELECT id FROM koi_user WHERE username = 'alice')`
+    );
+    return rows[0];
+  }
+
   function addPrivateField(value: string): Promise<{ id: string }> {
     return created(
       client.post('/api/data', {
@@ -432,6 +456,8 @@ test.describe('@api-github-export GitHub Pages export', () => {
         lastExportError: expect.stringContaining('Test Saved Connection'),
       });
     }
+    // It waits for the user, not for a restart
+    expect(await pendingExports()).toEqual({ change: false, manual: false });
     expect(repo.head()).toBe(before);
 
     const { ok, hostKey, previousFingerprint } = await connectionResult();
@@ -696,6 +722,35 @@ test.describe('@api-github-export GitHub Pages export', () => {
     expect(repo.content()).toContain('Dune 2');
   });
 
+  test('an edit during an export stays pending until it is exported @api-github-export', async () => {
+    const repo = new RemoteRepo('site');
+    allowKey(await generateKey());
+    await configure(repo);
+    const rename = async (name: string) => {
+      expect((await client.patch(`/api/items/${itemId}`, { name })).status()).toBe(200);
+    };
+    // Edits count only while automatic exports are switched on
+    await rename('Dune 1');
+    expect(await pendingExports()).toEqual({ change: false, manual: false });
+    await configure(repo, { automatic: true });
+
+    const release = repo.holdPush();
+    const first = runExport();
+    await expect.poll(() => repo.isPushHeld(), { timeout: 20_000 }).toBe(true);
+    expect(await pendingExports()).toEqual({ change: false, manual: true });
+    await rename('Dune 2');
+    expect(await pendingExports()).toEqual({ change: true, manual: true });
+    release();
+
+    expect(await first).toMatchObject({ lastExportStatus: 'success' });
+    expect(await pendingExports()).toEqual({ change: true, manual: false });
+    expect(repo.content()).not.toContain('Dune 2');
+
+    expect(await exportAfter(async () => {})).toMatchObject({ lastExportStatus: 'success' });
+    expect(await pendingExports()).toEqual({ change: false, manual: false });
+    expect(repo.content()).toContain('Dune 2');
+  });
+
   test('commits only pages that changed apart from their time @api-github-export', async () => {
     const shelf = `/api/collections/${collectionId}`;
     const twins: string[] = [];
@@ -804,6 +859,8 @@ test.describe('@api-github-export GitHub Pages export', () => {
     const before = repo.head();
 
     expect(await renameItem('Dune 2')).toMatchObject({ lastExportStatus: 'needs_confirmation' });
+    // It waits for the user, not for a restart
+    expect(await pendingExports()).toEqual({ change: false, manual: false });
     expect(repo.head()).toBe(before);
 
     const { confirmationToken } = await trigger();

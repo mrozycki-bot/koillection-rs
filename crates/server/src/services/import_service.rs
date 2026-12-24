@@ -661,7 +661,7 @@ impl ImportWorker {
         while let Some(job) = rx.recv().await {
             let job = Arc::new(job);
             process_import_job(&self, &job).await;
-            notify_content_changed(&self.github_pages_tx, &job.draft.owner_id);
+            notify_content_changed(&self.pool, &self.github_pages_tx, &job.draft.owner_id).await;
             job.draft.remove_temp_files();
             self.drafts.finish_import(&job.draft.id).await;
         }

@@ -14,8 +14,8 @@ use crate::services::github_pages::dataset::ExportSelection;
 use crate::services::github_pages::git_publisher::generate_ssh_deploy_keypair;
 use crate::services::github_pages::{
     authorize_manual_export, check_visibility_warnings, confirm_host_key, default_config_dto,
-    get_config_row, notify_content_changed, save_generated_ssh_keypair, test_user_connection,
-    upsert_config, ConnectionTest, GitHubPagesJobMessage, ManualExportAuthorization,
+    get_config_row, notify_content_changed, queue_manual_export, save_generated_ssh_keypair,
+    test_user_connection, upsert_config, ConnectionTest, ManualExportAuthorization,
 };
 use crate::state::AppState;
 
@@ -130,7 +130,7 @@ pub async fn update_host_key(
     let owner_id = auth.user.id.trim();
     if confirm_host_key(&state.pool, owner_id, &req.key).await? {
         // Automatic exports waited for this
-        notify_content_changed(&state.github_pages_tx, owner_id);
+        notify_content_changed(&state.pool, &state.github_pages_tx, owner_id).await;
     }
     get_config(State(state), auth).await
 }
@@ -168,10 +168,7 @@ pub async fn trigger_export(
         ));
     }
 
-    state
-        .github_pages_tx
-        .try_send(GitHubPagesJobMessage::ManualExport { owner_id })
-        .map_err(|_| ApiError::internal("Export queue is full; please try again shortly"))?;
+    queue_manual_export(&state.pool, &state.github_pages_tx, &owner_id).await?;
 
     Ok((
         StatusCode::ACCEPTED,

@@ -13,7 +13,7 @@ set -euo pipefail
 #    and Legacy PHP JWT keypair, serves all existing collections/items/images/data/logs, and
 #    passes `koillection-rs clean-up --dry-run` with 0 orphaned files.
 # 7. Restart koillection-rs and verify that interrupted imports and GitHub Pages exports, and only
-#    those, are marked as failed.
+#    those, are marked as failed, and that waiting and interrupted exports are started again.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 COMPOSE_FILE="${ROOT_DIR}/e2e/docker-compose.e2e.yml"
@@ -347,6 +347,19 @@ echo "${CLEANUP_OUT}"
 printf '%s\n' "${CLEANUP_OUT}" | sed 's/\x1b\[[0-9;]*m//g' | grep -q "orphaned=0"
 echo "PASS: CLI maintenance subcommands succeeded with 0 orphaned files."
 
+# Arguments are options of `docker restart`
+restart_rust() {
+    docker restart "$@" "${RUST_CID}" >/dev/null
+    for _ in $(seq 1 30); do
+        if curl -sf http://localhost:8082/api/config/public >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "ERROR: koillection-rs did not start again"
+    return 1
+}
+
 echo "=== [Drop-In Test] 7/7: Restarting koillection-rs with interrupted imports and GitHub Pages exports ==="
 # 1. Imports that were waiting or running when the server stopped
 docker exec -i "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection <<SQL
@@ -370,12 +383,28 @@ SELECT (jsonb_populate_record(u, jsonb_build_object(
     'id', '01950000-0000-7000-8000-0000000001' || n, 'username', 'export' || n, 'email', 'export' || n,
     'collections_display_configuration_id', NULL, 'wishlists_display_configuration_id', NULL,
     'albums_display_configuration_id', NULL))).*
-FROM koi_user u, generate_series(10, 13) n WHERE u.id = '${USER_ID}';
+FROM koi_user u, generate_series(10, 18) n WHERE u.id = '${USER_ID}';
 INSERT INTO koi_github_pages_config (id, owner_id, last_export_status, last_export_error, created_at)
 SELECT u.id, u.id, s.status, s.error, NOW()
 FROM (VALUES ('export10', 'running', NULL), ('export11', 'needs_confirmation', 'kept'),
              ('export12', 'success', NULL), ('export13', NULL, NULL)) s (username, status, error)
 JOIN koi_user u ON u.username = s.username;
+
+-- Exports with a stored request. Without an access token they fail as soon as they run.
+INSERT INTO koi_github_pages_config (
+    id, owner_id, repo_url, debounce_seconds, enabled, last_export_status, pending_change,
+    pending_manual_export, pending_retried, created_at)
+SELECT u.id, u.id, 'https://git.invalid/site.git', 5, s.enabled, s.status, s.change, s.manual,
+       s.retried, NOW()
+FROM (VALUES
+    ('export14', true, 'running', '${USER_ID}', NULL, false), -- interrupted
+    ('export15', true, 'running', '${USER_ID}', '${USER_ID}', true), -- interrupted for the second time
+    ('export16', false, 'success', NULL, '${USER_ID}', false), -- manual, automatic exports are off
+    ('export17', false, 'success', '${USER_ID}', NULL, false), -- automatic, switched off since
+    ('export18', true, 'success', '${USER_ID}', '${USER_ID}', false) -- the user is disabled
+) s (username, enabled, status, change, manual, retried)
+JOIN koi_user u ON u.username = s.username;
+UPDATE koi_user SET enabled = false WHERE username = 'export18';
 SQL
 # A killed server can leave a private key behind
 docker exec "${RUST_CID}" sh -c 'mkdir /tmp/koillection-git-1-old && touch /tmp/koillection-git-1-old/deploy_key'
@@ -396,20 +425,65 @@ assert jobs["finished.csv"]["errors"] == [], jobs
 '
 echo "PASS: Interrupted imports are shown as failed after a restart."
 
-EXPORTS="$(docker exec "${PG_CID}" psql -At -U postgres -d koillection -c "
-    SELECT string_agg(concat_ws(':', COALESCE(last_export_status, 'none'), last_export_error,
-                                last_export_at IS NOT NULL), '|' ORDER BY owner_id)
-    FROM koi_github_pages_config")"
-EXPECTED="error:The server stopped before the export finished:t|needs_confirmation:kept:f|success:f|none:f"
-if [ "${EXPORTS}" != "${EXPECTED}" ]; then
-    echo "ERROR: Export states after the restart are ${EXPORTS}, expected ${EXPECTED}"
-    exit 1
-fi
+# Waits until the exports are in the expected states
+expect_exports() {
+    local exports
+    for _ in $(seq 1 30); do
+        exports="$(docker exec "${PG_CID}" psql -At -U postgres -d koillection -c "
+            SELECT string_agg(concat_ws(':', COALESCE(last_export_status, 'none'), last_export_error,
+                                        last_export_at IS NOT NULL,
+                                        CASE WHEN pending_change IS NOT NULL THEN 'change' END,
+                                        CASE WHEN pending_manual_export IS NOT NULL THEN 'manual' END),
+                              '|' ORDER BY owner_id)
+            FROM koi_github_pages_config WHERE $1")"
+        if [ "${exports}" = "$2" ]; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "ERROR: Export states after the restart are ${exports}, expected $2"
+    return 1
+}
+STOPPED="error:The server stopped before the export finished:t"
+RAN="error:GitHub Personal Access Token (PAT) is not configured:t"
+expect_exports "repo_url = ''" "${STOPPED}|needs_confirmation:kept:f|success:f|none:f"
+expect_exports "repo_url <> ''" "${RAN}|${STOPPED}|${RAN}|success:f:change|success:f:change:manual"
 if docker exec "${RUST_CID}" test -e /tmp/koillection-git-1-old; then
     echo "ERROR: The temporary directory of the earlier server is still there"
     exit 1
 fi
-echo "PASS: Only the interrupted export was marked as failed, and its files were removed."
+echo "PASS: Only interrupted exports were marked as failed, and their files were removed."
+
+# 3. An edit and a manual request right before the server is killed
+docker exec -i "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection <<SQL
+UPDATE koi_github_pages_config SET last_export_status = 'success', last_export_error = NULL,
+    last_export_at = NULL WHERE repo_url <> '';
+INSERT INTO koi_github_pages_config (id, owner_id, repo_url, debounce_seconds, enabled, created_at)
+VALUES ('${USER_ID}', '${USER_ID}', 'https://git.invalid/site.git', 10, true, NOW());
+SQL
+curl -sf -X PATCH "http://localhost:8082/api/collections/${COL_ID}" \
+    -H "Authorization: Bearer ${RUST_TOKEN}" \
+    -H 'Content-Type: application/json' \
+    -d '{"title":"Legacy Vinyls"}' >/dev/null
+restart_rust -t 0
+expect_exports "owner_id = '${USER_ID}'" "none:f:change"
+expect_exports "owner_id = '${USER_ID}'" "${RAN}"
+
+docker exec "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection -c "
+    UPDATE koi_github_pages_config SET enabled = false, last_export_status = NULL,
+        last_export_error = NULL, last_export_at = NULL WHERE owner_id = '${USER_ID}'"
+curl -sf -X POST http://localhost:8082/api/exports/github-pages/trigger \
+    -H "Authorization: Bearer ${RUST_TOKEN}" \
+    -H 'Content-Type: application/json' -d '{}' >/dev/null
+restart_rust -t 0
+expect_exports "owner_id = '${USER_ID}'" "${RAN}"
+
+# The exports of the first restart did not run again
+expect_exports "repo_url <> '' AND owner_id <> '${USER_ID}'" \
+    "success:f|success:f|success:f|success:f:change|success:f:change:manual"
+docker exec "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection -c "
+    DELETE FROM koi_github_pages_config WHERE owner_id = '${USER_ID}'"
+echo "PASS: Waiting and interrupted exports ran once after a restart."
 
 echo "=== [Drop-In Test] Extra: Verifying APP_SECRET handling at startup ==="
 RUST_IMAGE="$(docker inspect -f '{{.Image}}' "${RUST_CID}")"
@@ -431,17 +505,6 @@ SQL
 stored_credential() {
     docker exec "${PG_CID}" psql -U postgres -d koillection -tAc \
         "SELECT $1 FROM koi_github_pages_config WHERE owner_id = '${USER_ID}'"
-}
-restart_rust() {
-    docker restart "${RUST_CID}" >/dev/null
-    for _ in $(seq 1 30); do
-        if curl -sf http://localhost:8082/api/config/public >/dev/null 2>&1; then
-            return 0
-        fi
-        sleep 1
-    done
-    echo "ERROR: koillection-rs did not start again"
-    return 1
 }
 restart_rust
 REENCRYPTED="$(stored_credential pat_token)"
