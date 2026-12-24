@@ -192,7 +192,7 @@
                   services.koillection-rs = {
                     enable = true;
                     port = 1899;
-                    listenAddress = "127.0.0.1";
+                    listenAddress = nixpkgs.lib.mkDefault "127.0.0.1";
                     database.createLocally = true;
                   };
                 }
@@ -231,6 +231,38 @@
             assert eval.config.services.koillection-rs.database.useSocket == true;
             assert dbUrl == "postgresql:///koillection?host=/run/postgresql";
             pkgs.runCommand "koillection-rs-nixos-module-eval" { } "touch $out";
+          nixosTrustedProxiesCheck =
+            let
+              trusted =
+                settings:
+                let
+                  eval = evalNixos ({ environmentFile = "/run/secrets/koillection.env"; } // settings);
+                in
+                eval.config.systemd.services.koillection-rs.environment.TRUSTED_PROXIES or null;
+              nginx = {
+                enable = true;
+                hostName = "collections.example.com";
+              };
+            in
+            assert trusted { } == null;
+            assert trusted { trustedProxies = [ "10.0.5.2" ]; } == "10.0.5.2";
+            assert trusted { inherit nginx; } == "127.0.0.1,::1";
+            assert
+              trusted {
+                inherit nginx;
+                listenAddress = "0.0.0.0";
+              } == "127.0.0.1,::1";
+            assert
+              trusted {
+                inherit nginx;
+                listenAddress = "10.0.5.1";
+              } == "127.0.0.1,::1,10.0.5.1";
+            assert
+              trusted {
+                inherit nginx;
+                trustedProxies = [ "10.0.5.2" ];
+              } == "127.0.0.1,::1,10.0.5.2";
+            pkgs.runCommand "koillection-rs-nixos-trusted-proxies" { } "touch $out";
           # The system build must fail when no APP_SECRET is configured, and only then
           nixosAppSecretCheck =
             let
@@ -255,6 +287,7 @@
           nixos-removed-chromium = nixosRemovedChromiumCheck;
           nixos-module-eval = nixosModuleCheck;
           nixos-app-secret = nixosAppSecretCheck;
+          nixos-trusted-proxies = nixosTrustedProxiesCheck;
         }
       );
 

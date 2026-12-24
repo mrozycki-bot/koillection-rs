@@ -42,6 +42,24 @@ let
   '';
 
   useLocalSocket = cfg.database.useSocket;
+
+  # nginx connects from a loopback address, or from the listen address when that is another one
+  trustedProxies = lib.unique (
+    lib.optionals cfg.nginx.enable (
+      [
+        "127.0.0.1"
+        "::1"
+      ]
+      ++ lib.optional (
+        builtins.match "[0-9.]+|[0-9a-fA-F.]*:[0-9a-fA-F:.]+" cfg.listenAddress != null
+        && !builtins.elem cfg.listenAddress [
+          "0.0.0.0"
+          "::"
+        ]
+      ) cfg.listenAddress
+    )
+    ++ cfg.trustedProxies
+  );
 in
 {
   imports = [
@@ -143,6 +161,20 @@ in
       description = ''
         Whether the login cookie is sent only over HTTPS (`COOKIE_SECURE`). With `auto`, the server
         uses the `Origin` header of the browser, or else `X-Forwarded-Proto` of the reverse proxy.
+      '';
+    };
+
+    trustedProxies = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [
+        "10.0.5.2"
+        "fd00:5::/64"
+      ];
+      description = ''
+        IP addresses or networks of the reverse proxies whose `X-Forwarded-For` header the server
+        believes (`TRUSTED_PROXIES`), to limit failed logins for each client. The nginx of
+        `nginx.enable` is always included. List only proxies, not networks that clients are in.
       '';
     };
 
@@ -351,6 +383,9 @@ in
         }
         // lib.optionalAttrs (cfg.corsAllowOrigin != null) {
           CORS_ALLOW_ORIGIN = cfg.corsAllowOrigin;
+        }
+        // lib.optionalAttrs (trustedProxies != [ ]) {
+          TRUSTED_PROXIES = lib.concatStringsSep "," trustedProxies;
         }
         // lib.optionalAttrs useLocalSocket {
           DATABASE_URL = "postgresql:///${cfg.database.name}?host=/run/postgresql";
