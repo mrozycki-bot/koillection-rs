@@ -32,7 +32,7 @@ pub fn build_advanced_search_query(
 ) -> Result<BuiltSearchQuery, ApiError> {
     let mut params: Vec<String> = vec![owner_id.trim().to_string()];
     let mut joins: Vec<String> = Vec::new();
-    let mut block_exprs: Vec<(Option<SearchCondition>, String)> = Vec::new();
+    let mut combined_blocks: Option<String> = None;
     let mut datum_alias_counter: usize = 0;
 
     for (block_idx, block) in blocks.iter().enumerate() {
@@ -70,7 +70,17 @@ pub fn build_advanced_search_query(
             combined_filters.push(')');
         }
 
-        block_exprs.push((block_cond, combined_filters));
+        // Blocks are combined from left to right, like in PHP: (A or B) and C
+        combined_blocks = Some(match combined_blocks {
+            None => format!("({combined_filters})"),
+            Some(previous) => {
+                let op = match block_cond.unwrap_or(SearchCondition::And) {
+                    SearchCondition::And => "AND",
+                    SearchCondition::Or => "OR",
+                };
+                format!("({previous} {op} ({combined_filters}))")
+            }
+        });
     }
 
     let mut sql = format!("SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i");
@@ -80,21 +90,9 @@ pub fn build_advanced_search_query(
     }
     sql.push_str(" WHERE i.owner_id = $1");
 
-    if !block_exprs.is_empty() {
-        sql.push_str(" AND (");
-        for (i, (cond, expr)) in block_exprs.into_iter().enumerate() {
-            if i > 0 {
-                let op = match cond.unwrap_or(SearchCondition::And) {
-                    SearchCondition::And => " AND ",
-                    SearchCondition::Or => " OR ",
-                };
-                sql.push_str(op);
-            }
-            sql.push('(');
-            sql.push_str(&expr);
-            sql.push(')');
-        }
-        sql.push(')');
+    if let Some(expr) = combined_blocks {
+        sql.push_str(" AND ");
+        sql.push_str(&expr);
     }
 
     sql.push_str(" GROUP BY i.id ORDER BY LOWER(i.name) ASC, i.id ASC");
@@ -553,6 +551,66 @@ mod tests {
             "WHERE i.owner_id = $1 AND (((i.normalized_name = $2)) OR ((i.normalized_name = $3)))"
         ));
         assert_eq!(built.params, vec!["owner-1", "alpha", "beta"]);
+    }
+
+    fn block(condition: Option<&str>, filters: Vec<SearchFilterDto>) -> SearchBlockDto {
+        SearchBlockDto {
+            id: None,
+            condition: condition.map(ToString::to_string),
+            filters,
+        }
+    }
+
+    fn named(condition: Option<&str>, name: &str) -> SearchFilterDto {
+        filter(condition, "name", "equal", Some(name))
+    }
+
+    /// The conditions after the owner check, with `$n` instead of each name filter.
+    fn conditions(built: &BuiltSearchQuery) -> String {
+        let (_, rest) = built.sql.split_once("WHERE i.owner_id = $1 AND ").unwrap();
+        let (conditions, _) = rest.split_once(" GROUP BY").unwrap();
+        conditions.replace("i.normalized_name = ", "")
+    }
+
+    #[test]
+    fn blocks_are_combined_from_left_to_right() {
+        let blocks = [
+            block(None, vec![named(None, "a")]),
+            block(Some("or"), vec![named(None, "b"), named(Some("or"), "c")]),
+            block(Some("and"), vec![named(None, "d")]),
+            block(Some("or"), vec![named(None, "e")]),
+        ];
+        let built = build_advanced_search_query("owner-1", &blocks).unwrap();
+        assert_eq!(
+            conditions(&built),
+            "((((($2)) OR (($3) OR ($4))) AND (($5))) OR (($6)))"
+        );
+        assert_eq!(built.params, ["owner-1", "a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn a_block_without_filters_is_skipped() {
+        let blocks = [
+            block(None, vec![]),
+            block(Some("or"), vec![named(None, "a")]),
+            block(Some("and"), vec![]),
+            block(Some("or"), vec![named(None, "b")]),
+        ];
+        let built = build_advanced_search_query("owner-1", &blocks).unwrap();
+        assert_eq!(conditions(&built), "((($2)) OR (($3)))");
+        assert_eq!(built.params, ["owner-1", "a", "b"]);
+    }
+
+    #[test]
+    fn filters_inside_a_block_are_not_grouped() {
+        let filters = vec![
+            named(None, "a"),
+            named(Some("or"), "b"),
+            named(Some("and"), "c"),
+        ];
+        let built = build_advanced_search_query("owner-1", &[block(None, filters)]).unwrap();
+        assert_eq!(conditions(&built), "(($2) OR ($3) AND ($4))");
+        assert_eq!(built.params, ["owner-1", "a", "b", "c"]);
     }
 
     #[test]
