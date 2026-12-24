@@ -1,0 +1,54 @@
+import { test, expect } from '@playwright/test';
+import { resetDatabase, seedUser, getPool, closePool } from '../../../fixtures/shared/db';
+import { ApiClient } from '../../../fixtures/shared/api-client';
+import { createAdapter } from '../../../adapters';
+
+test.afterAll(async () => {
+  await closePool();
+});
+
+// Legacy PHP has no GitHub Pages export, so these run against koillection-rs only.
+test('the export page explains metadata and lists skipped files @ui-git-export-status', async ({
+  page,
+  request,
+}) => {
+  await resetDatabase();
+  const user = await seedUser({ username: 'alice' });
+  const client = new ApiClient(request);
+  await client.authenticate(user.username, user.password);
+  expect((await client.post('/api/exports/github-pages/ssh-key', {})).status()).toBe(200);
+  const storeStats = (stats: Record<string, unknown>) =>
+    getPool().query(
+      "UPDATE koi_github_pages_config SET last_export_status = 'success', last_export_stats = $1",
+      [JSON.stringify(stats)]
+    );
+  // Stored by a version that did not skip files
+  const stats = {
+    collections: 1,
+    items: 2,
+    wishlists: 0,
+    wishes: 0,
+    albums: 0,
+    photos: 0,
+    assets: 3,
+    filesWritten: 9,
+    skippedNonPublic: 0,
+  };
+  await storeStats(stats);
+
+  const app = createAdapter(page);
+  await app.login(user.username, user.password);
+  await app.expectLoggedIn();
+  await page.goto('/tools/github-pages');
+  await expect(page.getByTestId('gh-metadata-note')).toContainText('GPS position');
+  const status = page.getByTestId('gh-status-card');
+  await expect(status).toContainText('9 files written');
+  await expect(page.getByTestId('gh-skipped-files')).toHaveCount(0);
+
+  const skipped = { name: 'Beach (a.jpg)', reason: 'The image is damaged' };
+  await storeStats({ ...stats, skippedFiles: [skipped] });
+  await status.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.getByTestId('gh-skipped-files').getByRole('listitem')).toHaveText([
+    'Beach (a.jpg): The image is damaged',
+  ]);
+});

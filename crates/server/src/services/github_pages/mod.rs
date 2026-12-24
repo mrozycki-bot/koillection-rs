@@ -6,6 +6,7 @@ mod git_runner;
 pub mod git_server_rules;
 mod git_target;
 pub mod host_key;
+mod image_metadata;
 pub mod site_builder;
 
 use std::collections::{HashMap, HashSet};

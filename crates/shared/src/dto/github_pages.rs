@@ -8,6 +8,14 @@ pub const GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION: &str = "needs_confirmation";
 /// the SSH server, or because the server has another key now.
 pub const GITHUB_PAGES_STATUS_NEEDS_HOST_KEY: &str = "needs_host_key";
 
+/// A file that an export left out, and why.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubPagesSkippedFileDto {
+    pub name: String,
+    pub reason: String,
+}
+
 /// Summary of the most recent GitHub Pages static export run.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +29,9 @@ pub struct GitHubPagesExportStatsDto {
     pub assets: usize,
     pub files_written: usize,
     pub skipped_non_public: usize,
+    /// Missing in the stored summaries of older versions.
+    #[serde(default)]
+    pub skipped_files: Vec<GitHubPagesSkippedFileDto>,
 }
 
 /// Public representation of a user's GitHub Pages export configuration.

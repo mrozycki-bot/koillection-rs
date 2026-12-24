@@ -1,10 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use chrono::{NaiveDateTime, Utc};
-use koillection_shared::GitHubPagesExportStatsDto;
+use koillection_shared::{GitHubPagesExportStatsDto, GitHubPagesSkippedFileDto};
 use serde::Serialize;
+
+use crate::services::github_pages::image_metadata::{detect, remove_metadata, DETECT_BYTES};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageMode {
@@ -153,7 +156,9 @@ struct SearchEntry {
 struct AssetCopier<'a> {
     uploads_dir: &'a Path,
     out_dir: &'a Path,
-    copied: HashMap<String, String>,
+    /// The published path of each file, or `None` if the file was skipped.
+    handled: HashMap<String, Option<String>>,
+    skipped: Vec<GitHubPagesSkippedFileDto>,
     image_mode: ImageMode,
 }
 
@@ -162,19 +167,22 @@ impl<'a> AssetCopier<'a> {
         Self {
             uploads_dir,
             out_dir,
-            copied: HashMap::new(),
+            handled: HashMap::new(),
+            skipped: Vec::new(),
             image_mode,
         }
     }
 
     /// Copies a single upload file into `assets/media/<safe_name>` and returns its site-root-relative path.
-    fn copy_path(&mut self, db_path: &str) -> Option<String> {
+    /// Images are published without their metadata. A file for which that fails is skipped, and
+    /// reported to the user as part of `owner`, the name of what it belongs to.
+    fn copy_path(&mut self, db_path: &str, owner: &str) -> Option<String> {
         let trimmed = db_path.trim();
         if trimmed.is_empty() {
             return None;
         }
-        if let Some(existing) = self.copied.get(trimmed) {
-            return Some(existing.clone());
+        if let Some(handled) = self.handled.get(trimmed) {
+            return handled.clone();
         }
 
         let stripped = trimmed
@@ -197,12 +205,25 @@ impl<'a> AssetCopier<'a> {
         if let Some(parent) = dst_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if fs::copy(&src_path, &dst_path).is_ok() {
-            self.copied.insert(trimmed.to_string(), rel_out.clone());
-            Some(rel_out)
-        } else {
-            None
-        }
+        let published = match publish_file(&src_path, &dst_path) {
+            Ok(()) => Some(rel_out),
+            Err(reason) => {
+                // Do not publish a part of the file
+                let _ = fs::remove_file(&dst_path);
+                let file_name = stripped.rsplit('/').next().unwrap_or(stripped);
+                self.skipped.push(GitHubPagesSkippedFileDto {
+                    name: format!("{owner} ({file_name})"),
+                    reason: reason.to_string(),
+                });
+                None
+            }
+        };
+        self.handled.insert(trimmed.to_string(), published.clone());
+        published
+    }
+
+    fn copied_count(&self) -> usize {
+        self.handled.values().flatten().count()
     }
 
     /// Picks `(thumb_path, full_path)` respecting `image_mode`.
@@ -211,28 +232,57 @@ impl<'a> AssetCopier<'a> {
         full: Option<&str>,
         large_thumb: Option<&str>,
         small_thumb: Option<&str>,
+        owner: &str,
     ) -> (Option<String>, Option<String>) {
         match self.image_mode {
             ImageMode::ThumbnailsOnly => {
                 let chosen = small_thumb
-                    .and_then(|p| self.copy_path(p))
-                    .or_else(|| large_thumb.and_then(|p| self.copy_path(p)))
-                    .or_else(|| full.and_then(|p| self.copy_path(p)));
+                    .and_then(|p| self.copy_path(p, owner))
+                    .or_else(|| large_thumb.and_then(|p| self.copy_path(p, owner)))
+                    .or_else(|| full.and_then(|p| self.copy_path(p, owner)));
                 (chosen.clone(), chosen)
             }
             ImageMode::Full => {
                 let thumb = small_thumb
-                    .and_then(|p| self.copy_path(p))
-                    .or_else(|| large_thumb.and_then(|p| self.copy_path(p)))
-                    .or_else(|| full.and_then(|p| self.copy_path(p)));
+                    .and_then(|p| self.copy_path(p, owner))
+                    .or_else(|| large_thumb.and_then(|p| self.copy_path(p, owner)))
+                    .or_else(|| full.and_then(|p| self.copy_path(p, owner)));
                 let detail = full
-                    .and_then(|p| self.copy_path(p))
-                    .or_else(|| large_thumb.and_then(|p| self.copy_path(p)))
+                    .and_then(|p| self.copy_path(p, owner))
+                    .or_else(|| large_thumb.and_then(|p| self.copy_path(p, owner)))
                     .or_else(|| thumb.clone());
                 (thumb, detail)
             }
         }
     }
+}
+
+/// Copies an upload, without the metadata if it is an image. Returns why that is not possible.
+fn publish_file(src: &Path, dst: &Path) -> Result<(), &'static str> {
+    let copy_error = |error: io::Error| {
+        tracing::warn!(path = %src.display(), %error, "Failed to copy a file for the export");
+        "The file could not be copied"
+    };
+
+    let mut head = Vec::new();
+    fs::File::open(src)
+        .and_then(|file| file.take(DETECT_BYTES as u64).read_to_end(&mut head))
+        .map_err(copy_error)?;
+    if let Some(kind) = detect(&head) {
+        let bytes = fs::read(src).map_err(copy_error)?;
+        return fs::write(dst, remove_metadata(kind, &bytes)?).map_err(copy_error);
+    }
+    if has_image_extension(src) {
+        return Err("The file is not a valid image, so it may contain metadata");
+    }
+    fs::copy(src, dst).map(drop).map_err(copy_error)
+}
+
+fn has_image_extension(path: &Path) -> bool {
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    ["jpg", "jpeg", "png", "webp", "gif", "avif"]
+        .iter()
+        .any(|image| extension.eq_ignore_ascii_case(image))
 }
 
 /// Builds the complete static HTML site inside `out_dir`.
@@ -359,7 +409,10 @@ pub fn build_static_site(
     // Pre-resolve collection covers
     let mut col_covers: HashMap<String, Option<String>> = HashMap::new();
     for c in &dataset.collections {
-        let cover = c.image.as_deref().and_then(|p| assets.copy_path(p));
+        let cover = c
+            .image
+            .as_deref()
+            .and_then(|p| assets.copy_path(p, &c.title));
         col_covers.insert(c.id.clone(), cover);
     }
 
@@ -370,6 +423,7 @@ pub fn build_static_site(
             item.image.as_deref(),
             item.image_large_thumbnail.as_deref(),
             item.image_small_thumbnail.as_deref(),
+            &item.name,
         );
         item_images.insert(item.id.clone(), pair);
     }
@@ -377,7 +431,10 @@ pub fn build_static_site(
     // Pre-resolve wishlist covers & wish images
     let mut wl_covers: HashMap<String, Option<String>> = HashMap::new();
     for w in &dataset.wishlists {
-        let cover = w.image.as_deref().and_then(|p| assets.copy_path(p));
+        let cover = w
+            .image
+            .as_deref()
+            .and_then(|p| assets.copy_path(p, &w.name));
         wl_covers.insert(w.id.clone(), cover);
     }
     let mut wish_images: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
@@ -386,6 +443,7 @@ pub fn build_static_site(
             wish.image.as_deref(),
             None,
             wish.image_small_thumbnail.as_deref(),
+            &wish.name,
         );
         wish_images.insert(wish.id.clone(), pair);
     }
@@ -393,7 +451,10 @@ pub fn build_static_site(
     // Pre-resolve album covers & photo images
     let mut album_covers: HashMap<String, Option<String>> = HashMap::new();
     for a in &dataset.albums {
-        let cover = a.image.as_deref().and_then(|p| assets.copy_path(p));
+        let cover = a
+            .image
+            .as_deref()
+            .and_then(|p| assets.copy_path(p, &a.title));
         album_covers.insert(a.id.clone(), cover);
     }
     let mut photo_images: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
@@ -402,6 +463,7 @@ pub fn build_static_site(
             photo.image.as_deref(),
             None,
             photo.image_small_thumbnail.as_deref(),
+            &photo.title,
         );
         photo_images.insert(photo.id.clone(), pair);
     }
@@ -1119,9 +1181,10 @@ pub fn build_static_site(
         wishes: dataset.wishes.len(),
         albums: dataset.albums.len(),
         photos: dataset.photos.len(),
-        assets: assets.copied.len(),
-        files_written: files_written + assets.copied.len(),
+        assets: assets.copied_count(),
+        files_written: files_written + assets.copied_count(),
         skipped_non_public: options.skipped_non_public,
+        skipped_files: assets.skipped,
     })
 }
 
@@ -1283,6 +1346,7 @@ fn render_data_table(
                     d.image.as_deref(),
                     d.image_large_thumbnail.as_deref(),
                     d.image_small_thumbnail.as_deref(),
+                    label,
                 );
                 if let Some(img) = thumb.as_deref().or(full.as_deref()) {
                     let target = full.as_deref().unwrap_or(img);
@@ -1296,7 +1360,8 @@ fn render_data_table(
             }
             "file" => {
                 if let Some(ref f) = d.file {
-                    if let Some(rel) = assets.copy_path(f) {
+                    let owner = d.original_filename.as_deref().unwrap_or(label);
+                    if let Some(rel) = assets.copy_path(f, owner) {
                         let name = d.original_filename.as_deref().unwrap_or("Download file");
                         s.push_str(&format!(
                             "<a href=\"{root_prefix}{}\" download>{}</a>",
@@ -1777,6 +1842,10 @@ const STATIC_JS: &str = r#"(function () {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::github_pages::image_metadata::test_images;
+    use crate::services::upload::{
+        read_exif_orientation, save_image_with_small_thumbnail, save_raw_file,
+    };
 
     fn sample_dataset() -> ExportDataset {
         ExportDataset {
@@ -1831,8 +1900,8 @@ mod tests {
         let uploads = tmp.path().join("uploads");
         let out = tmp.path().join("out");
         fs::create_dir_all(uploads.join("u1")).unwrap();
-        fs::write(uploads.join("u1/full.jpg"), b"full-img-bytes").unwrap();
-        fs::write(uploads.join("u1/small.jpg"), b"small-img-bytes").unwrap();
+        fs::write(uploads.join("u1/full.jpg"), test_images::jpeg(1)).unwrap();
+        fs::write(uploads.join("u1/small.jpg"), test_images::png(1)).unwrap();
 
         let opts = SiteBuildOptions {
             site_title: "My Vault".to_string(),
@@ -1866,8 +1935,8 @@ mod tests {
         let uploads = tmp.path().join("uploads");
         let out = tmp.path().join("out");
         fs::create_dir_all(uploads.join("u1")).unwrap();
-        fs::write(uploads.join("u1/full.jpg"), b"full-img-bytes").unwrap();
-        fs::write(uploads.join("u1/small.jpg"), b"small-img-bytes").unwrap();
+        fs::write(uploads.join("u1/full.jpg"), test_images::jpeg(1)).unwrap();
+        fs::write(uploads.join("u1/small.jpg"), test_images::png(1)).unwrap();
 
         let opts = SiteBuildOptions {
             site_title: String::new(),
@@ -1888,5 +1957,163 @@ mod tests {
         assert!(!item_html.contains("<script"));
         assert!(item_html.contains("Chrono Trigger"));
         assert!(item_html.contains("SNES"));
+    }
+
+    /// Builds a site with a photo and with an item that has a "file" field for each file.
+    fn export(
+        image_mode: ImageMode,
+        uploads: &Path,
+        out: &Path,
+        photo: (Option<String>, Option<String>),
+        files: &[(&str, &str)],
+    ) -> GitHubPagesExportStatsDto {
+        let mut dataset = sample_dataset();
+        dataset.items[0].image = None;
+        dataset.items[0].image_small_thumbnail = None;
+        let datum = dataset.items[0].data[0].clone();
+        for (path, name) in files {
+            dataset.items[0].data.push(ExportDatum {
+                datum_type: "file".to_string(),
+                file: Some(path.to_string()),
+                original_filename: Some(name.to_string()),
+                ..datum.clone()
+            });
+        }
+        dataset.photos.push(ExportPhoto {
+            id: "photo-1".to_string(),
+            album_id: "album-1".to_string(),
+            title: "Garden".to_string(),
+            comment: None,
+            place: None,
+            image: photo.0,
+            image_small_thumbnail: photo.1,
+            taken_at: None,
+            visibility: "public".to_string(),
+        });
+        let options = SiteBuildOptions {
+            site_title: String::new(),
+            username: "alice".to_string(),
+            custom_domain: None,
+            image_mode,
+            interactive_js: true,
+            skipped_non_public: 0,
+        };
+        build_static_site(&dataset, uploads, out, &options).unwrap()
+    }
+
+    #[test]
+    fn publishes_images_without_metadata_and_leaves_the_uploads_alone() {
+        for image_mode in [ImageMode::Full, ImageMode::ThumbnailsOnly] {
+            for (image, extension) in [
+                (test_images::jpeg(6), "jpg"),
+                (test_images::png(6), "png"),
+                (test_images::webp(6), "webp"),
+            ] {
+                let tmp = tempfile::tempdir().unwrap();
+                let uploads = tmp.path().join("uploads");
+                let out = tmp.path().join("out");
+                let name = format!("photo.{extension}");
+                // The image is too small to get a thumbnail
+                let photo = save_image_with_small_thumbnail(
+                    &uploads,
+                    "u1",
+                    1_000_000,
+                    &image,
+                    Some(&name),
+                    None,
+                    None,
+                )
+                .unwrap();
+                assert_eq!(photo.small_thumbnail, None);
+                // Without a known extension, only the content shows that this is an image
+                let file =
+                    save_raw_file(&uploads, "u1", 1_000_000, &image, Some("photo.xyz"), None)
+                        .unwrap();
+                assert!(file.ends_with(".bin"));
+
+                let stats = export(
+                    image_mode.clone(),
+                    &uploads,
+                    &out,
+                    (Some(photo.image.clone()), None),
+                    &[(&file, "photo.xyz")],
+                );
+                assert_eq!(stats.assets, 2);
+                assert_eq!(stats.skipped_files, []);
+                for path in [photo.image, file] {
+                    let upload = uploads.join(path.strip_prefix("uploads/").unwrap());
+                    assert_eq!(fs::read(upload).unwrap(), image);
+                    let flat_name = path.replacen("uploads/", "", 1).replace('/', "_");
+                    let published = fs::read(out.join("assets/media").join(flat_name)).unwrap();
+                    let secret = test_images::SECRET.as_bytes();
+                    assert!(!test_images::contains(&published, secret));
+                    assert!(test_images::contains(&published, test_images::ICC_PROFILE));
+                    assert_eq!(read_exif_orientation(&published), 6);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skips_and_reports_images_that_cannot_be_cleaned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let uploads = tmp.path().join("uploads");
+        let out = tmp.path().join("out");
+        fs::create_dir_all(uploads.join("u1")).unwrap();
+        let jpeg = test_images::jpeg(1);
+        for (name, content) in [
+            ("damaged.jpg", &jpeg[..jpeg.len() / 2]),
+            ("small.jpg", &jpeg),
+            ("unknown.png", b"SECRET"),
+            ("photo.avif", b"\0\0\0\x14ftypavif\0\0\0\0mif1SECRET"),
+            ("manual.pdf", b"%PDF-1.7 unchanged"),
+        ] {
+            fs::write(uploads.join("u1").join(name), content).unwrap();
+        }
+
+        let stats = export(
+            ImageMode::Full,
+            &uploads,
+            &out,
+            (
+                Some("uploads/u1/damaged.jpg".to_string()),
+                Some("uploads/u1/small.jpg".to_string()),
+            ),
+            &[
+                ("uploads/u1/unknown.png", "map.png"),
+                ("uploads/u1/photo.avif", "beach.avif"),
+                ("uploads/u1/photo.avif", "again.avif"),
+                ("uploads/u1/manual.pdf", "manual.pdf"),
+            ],
+        );
+        let skipped: Vec<_> = stats
+            .skipped_files
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect();
+        assert_eq!(
+            skipped,
+            [
+                "Garden (damaged.jpg)",
+                "map.png (unknown.png)",
+                "beach.avif (photo.avif)"
+            ]
+        );
+        assert!(stats.skipped_files[0].reason.contains("damaged"));
+        assert!(stats.skipped_files[2].reason.contains("format"));
+
+        let mut published: Vec<_> = fs::read_dir(out.join("assets/media"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        published.sort();
+        assert_eq!(published, ["u1_manual.pdf", "u1_small.jpg"]);
+        assert_eq!(stats.assets, 2);
+        assert_eq!(
+            fs::read(out.join("assets/media/u1_manual.pdf")).unwrap(),
+            b"%PDF-1.7 unchanged"
+        );
+        let page = fs::read_to_string(out.join("items/item-1/index.html")).unwrap();
+        assert!(!page.contains("beach.avif"));
     }
 }

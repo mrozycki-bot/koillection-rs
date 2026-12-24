@@ -1205,6 +1205,9 @@ pub fn github_pages_export_page() -> Html {
                                             {"Thumbnails Only (smaller repository)"}
                                         </option>
                                     </select>
+                                    <small class="text-muted" data-testid="gh-metadata-note">
+                                        {"Metadata such as the GPS position and the camera model is removed from published images. Other attachments, such as PDF, Office and audio files, are published unchanged. Files from earlier exports stay in the git history of the repository."}
+                                    </small>
                                 </div>
 
                                 <div class="form-group">
@@ -1329,6 +1332,17 @@ pub fn github_pages_export_page() -> Html {
                                             stats.albums, stats.photos, stats.files_written, stats.skipped_non_public
                                         ) }
                                     </dd>
+                                    if !stats.skipped_files.is_empty() {
+                                        <dt class="text-muted">{"Skipped Files"}</dt>
+                                        <dd data-testid="gh-skipped-files">
+                                            {"These files were not published:"}
+                                            <ul style="margin: 0.25rem 0 0; padding-left: 1.2rem; max-height: 260px; overflow-y: auto; overflow-wrap: anywhere;">
+                                                { for stats.skipped_files.iter().map(|file| html! {
+                                                    <li>{ format!("{}: {}", file.name, file.reason) }</li>
+                                                }) }
+                                            </ul>
+                                        </dd>
+                                    }
                                 }
                                 if let Some(ref err) = cfg.last_export_error {
                                     <dt class="text-muted">{"Last Error"}</dt>

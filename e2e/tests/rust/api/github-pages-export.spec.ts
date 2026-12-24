@@ -3,9 +3,11 @@ import { createHash, generateKeyPairSync } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import { APIResponse, test, expect } from '@playwright/test';
 import { resetDatabase, seedUser, setUserFeatures, getPool, closePool } from '../../../fixtures/shared/db';
 import { ApiClient } from '../../../fixtures/shared/api-client';
+import { createTestPng } from '../../../fixtures/shared/media';
 
 const UPLOADS_DIR = process.env.UPLOADS_DIR ?? '';
 const GIT_REPOS_DIR = process.env.GIT_REPOS_DIR ?? '';
@@ -18,6 +20,7 @@ const ONLY_PUBLIC = { public: 'all', publicList: [], local: 'none', localList: [
 interface ExportResult {
   lastExportStatus: string | null;
   lastExportError: string | null;
+  lastExportStats: { skippedFiles: { name: string; reason: string }[] } | null;
 }
 
 interface TriggerResult {
@@ -57,6 +60,20 @@ function otherHostKey(server: string): { key: string; fingerprint: string } {
     key: `${server} ssh-ed25519 ${blob.toString('base64')}`,
     fingerprint: `SHA256:${hash}`,
   };
+}
+
+/** A PNG image with a comment. */
+function pngWithComment(comment: string): Buffer {
+  const png = createTestPng(100, 100);
+  const chunk = Buffer.concat([
+    Buffer.alloc(4),
+    Buffer.from(`tEXtComment\0${comment}`),
+    Buffer.alloc(4),
+  ]);
+  chunk.writeUInt32BE(chunk.length - 12);
+  chunk.writeUInt32BE(zlib.crc32(chunk.subarray(4, -4)), chunk.length - 4);
+  // After the signature and the header
+  return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
 }
 
 test.afterAll(async () => {
@@ -763,5 +780,62 @@ test.describe('@api-github-export GitHub Pages export', () => {
     };
     expect(await exportAfter(switchOff)).toMatchObject({ lastExportStatus: 'success' });
     expect(repo.content()).not.toContain('KIND-TAG');
+  });
+
+  test('publishes images without metadata and reports the skipped ones @api-github-export', async () => {
+    const album = await created(
+      client.post('/api/albums', { title: 'Trips', visibility: 'public' })
+    );
+    const photo = await created(
+      client.post('/api/photos', {
+        title: 'Beach',
+        album: `/api/albums/${album.id}`,
+        visibility: 'public',
+      })
+    );
+    const image = pngWithComment('SECRET-PLACE');
+    await created(
+      client.uploadMultipart(`/api/photos/${photo.id}/image`, 'file', 'a.png', 'image/png', image)
+    );
+    const files: [string, Buffer][] = [
+      ['map.png', image],
+      ['damaged.png', image.subarray(0, 200)],
+      ['notes.txt', Buffer.from('KEPT-NOTES')],
+    ];
+    for (const [name, content] of files) {
+      const datum = await created(
+        client.post('/api/data', {
+          item: `/api/items/${itemId}`,
+          label: name,
+          type: 'file',
+          visibility: 'public',
+        })
+      );
+      await created(
+        client.uploadMultipart(
+          `/api/data/${datum.id}/file`,
+          'fileFile',
+          name,
+          name.endsWith('.png') ? 'image/png' : 'text/plain',
+          content
+        )
+      );
+    }
+    const repo = new RemoteRepo('site');
+    allowKey(await generateKey());
+    await configure(repo, { albums: [album.id] });
+
+    const result = await runExport();
+    expect(result).toMatchObject({ lastExportStatus: 'success' });
+    expect(result.lastExportStats?.skippedFiles).toEqual([
+      {
+        name: expect.stringMatching(/^damaged\.png \(\w+\.png\)$/),
+        reason: expect.stringContaining('damaged'),
+      },
+    ]);
+    const images = [...repo.files().keys()].filter((file) => file.endsWith('.png'));
+    expect(images).toHaveLength(2);
+    expect(repo.content()).toContain('KEPT-NOTES');
+    expect(repo.content()).not.toContain('SECRET-PLACE');
   });
 });
