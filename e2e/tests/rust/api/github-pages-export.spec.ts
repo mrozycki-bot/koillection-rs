@@ -742,18 +742,22 @@ test.describe('@api-github-export GitHub Pages export', () => {
     allowKey(await generateKey());
     await configure(repo, { automatic: true });
 
+    const edit = async () => {
+      expect((await client.patch(`/api/items/${itemId}`, { name: 'Dune 2' })).status()).toBe(200);
+    };
+
     let done = false;
     const result = runExport().finally(() => {
       done = true;
     });
     // More often than the delay of 5 seconds
     while (!done) {
-      expect((await client.patch(`/api/items/${itemId}`, { name: 'Dune 2' })).status()).toBe(200);
+      await edit();
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
     expect(await result).toMatchObject({ lastExportStatus: 'success' });
-    // The edits during the export lead to another one
-    expect(await exportAfter(async () => {})).toMatchObject({ lastExportStatus: 'success' });
+    // The export can be too short for an edit during it, so this needs one of its own
+    expect(await exportAfter(edit)).toMatchObject({ lastExportStatus: 'success' });
     expect(repo.content()).toContain('Dune 2');
   });
 
