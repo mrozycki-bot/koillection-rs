@@ -52,4 +52,21 @@ test('the export page explains metadata and lists skipped files @ui-git-export-s
   await expect(page.getByTestId('gh-skipped-files').getByRole('listitem')).toHaveText([
     'Beach (a.jpg): The image is damaged',
   ]);
+
+  const maxFileSize = page.getByLabel('Maximum File Size (MiB)');
+  await expect(maxFileSize).toHaveValue('100');
+  await expect(page.getByTestId('gh-max-file-size-note')).toContainText('GitHub refuses');
+  const save = page.getByTestId('gh-save-btn');
+  const saved = page.getByText('GitHub Pages configuration saved.');
+  for (const invalid of ['0', '-1', '1.5', '', '10241']) {
+    await maxFileSize.fill(invalid);
+    await save.click();
+    expect(await maxFileSize.evaluate((el: HTMLInputElement) => el.validity.valid)).toBe(false);
+  }
+  await expect(saved).toHaveCount(0);
+  await maxFileSize.fill('250');
+  await save.click();
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(maxFileSize).toHaveValue('250');
 });

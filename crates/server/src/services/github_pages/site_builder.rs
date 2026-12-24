@@ -33,6 +33,8 @@ pub struct SiteBuildOptions {
     pub custom_domain: Option<String>,
     pub image_mode: ImageMode,
     pub interactive_js: bool,
+    /// In bytes. Larger files are left out.
+    pub max_file_size: u64,
     pub skipped_non_public: usize,
     /// Shown in the footer of every page
     pub generated_at: DateTime<Utc>,
@@ -84,6 +86,7 @@ pub struct ExportDatum {
     pub image_small_thumbnail: Option<String>,
     pub image_large_thumbnail: Option<String>,
     pub file: Option<String>,
+    pub video: Option<String>,
     pub original_filename: Option<String>,
     pub visibility: String,
 }
@@ -157,36 +160,45 @@ struct SearchEntry {
     tags: Vec<String>,
 }
 
+/// How much larger than the maximum an image may be before its metadata is removed. Larger ones are
+/// not read into memory, because they are most likely too large without it as well.
+const METADATA_ALLOWANCE: u64 = 32 * 1024 * 1024;
+
+const TOO_LARGE: &str = "The file is larger than the maximum file size of the export";
+
 struct AssetCopier<'a> {
     uploads_dir: &'a Path,
     out_dir: &'a Path,
-    /// The published path of each file, or `None` if the file was skipped.
-    handled: HashMap<String, Option<String>>,
+    /// The published path of each file, or why the file was skipped.
+    handled: HashMap<String, Result<String, &'static str>>,
     skipped: Vec<GitHubPagesSkippedFileDto>,
     image_mode: ImageMode,
+    max_file_size: u64,
 }
 
 impl<'a> AssetCopier<'a> {
-    fn new(uploads_dir: &'a Path, out_dir: &'a Path, image_mode: ImageMode) -> Self {
+    fn new(uploads_dir: &'a Path, out_dir: &'a Path, options: &SiteBuildOptions) -> Self {
         Self {
             uploads_dir,
             out_dir,
             handled: HashMap::new(),
             skipped: Vec::new(),
-            image_mode,
+            image_mode: options.image_mode.clone(),
+            max_file_size: options.max_file_size,
         }
     }
 
     /// Copies a single upload file into `assets/media/<safe_name>` and returns its site-root-relative path.
-    /// Images are published without their metadata. A file for which that fails is skipped, and
-    /// reported to the user as part of `owner`, the name of what it belongs to.
+    /// Images are published without their metadata. A file for which that fails, or which is missing
+    /// or too large, is skipped, and reported to the user as part of `owner`, the name of what it
+    /// belongs to.
     fn copy_path(&mut self, db_path: &str, owner: &str) -> Option<String> {
         let trimmed = db_path.trim();
         if trimmed.is_empty() {
             return None;
         }
         if let Some(handled) = self.handled.get(trimmed) {
-            return handled.clone();
+            return handled.clone().ok();
         }
 
         let stripped = trimmed
@@ -198,9 +210,6 @@ impl<'a> AssetCopier<'a> {
         }
 
         let src_path = self.uploads_dir.join(stripped);
-        if !src_path.is_file() {
-            return None;
-        }
 
         // Flatten user_id/file.ext into a unique deterministic filename inside assets/media/
         let flat_name = stripped.replace(['/', '\\'], "_");
@@ -209,8 +218,8 @@ impl<'a> AssetCopier<'a> {
         if let Some(parent) = dst_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let published = match publish_file(&src_path, &dst_path) {
-            Ok(()) => Some(rel_out),
+        let published = match publish_file(&src_path, &dst_path, self.max_file_size) {
+            Ok(()) => Ok(rel_out),
             Err(reason) => {
                 // Do not publish a part of the file
                 let _ = fs::remove_file(&dst_path);
@@ -219,15 +228,31 @@ impl<'a> AssetCopier<'a> {
                     name: format!("{owner} ({file_name})"),
                     reason: reason.to_string(),
                 });
-                None
+                Err(reason)
             }
         };
         self.handled.insert(trimmed.to_string(), published.clone());
-        published
+        published.ok()
+    }
+
+    /// The note to show if nothing of a file was published. `paths` are the file and its thumbnails.
+    /// Empty if there is no file.
+    fn skipped_note(&self, paths: &[Option<&str>]) -> String {
+        paths
+            .iter()
+            .flatten()
+            .find_map(|path| self.handled.get(path.trim())?.as_ref().err())
+            .map(|reason| {
+                format!(
+                    "<p class=\"skipped-file\">Not published: {}.</p>",
+                    esc(reason)
+                )
+            })
+            .unwrap_or_default()
     }
 
     fn copied_count(&self) -> usize {
-        self.handled.values().flatten().count()
+        self.handled.values().filter(|file| file.is_ok()).count()
     }
 
     /// Picks `(thumb_path, full_path)` respecting `image_mode`.
@@ -262,7 +287,12 @@ impl<'a> AssetCopier<'a> {
 }
 
 /// Copies an upload, without the metadata if it is an image. Returns why that is not possible.
-fn publish_file(src: &Path, dst: &Path) -> Result<(), &'static str> {
+/// `max_size` applies to what is published.
+fn publish_file(src: &Path, dst: &Path, max_size: u64) -> Result<(), &'static str> {
+    let size = match fs::metadata(src) {
+        Ok(metadata) if metadata.is_file() => metadata.len(),
+        _ => return Err("The file is missing"),
+    };
     let copy_error = |error: io::Error| {
         tracing::warn!(path = %src.display(), %error, "Failed to copy a file for the export");
         "The file could not be copied"
@@ -273,11 +303,20 @@ fn publish_file(src: &Path, dst: &Path) -> Result<(), &'static str> {
         .and_then(|file| file.take(DETECT_BYTES as u64).read_to_end(&mut head))
         .map_err(copy_error)?;
     if let Some(kind) = detect(&head) {
-        let bytes = fs::read(src).map_err(copy_error)?;
-        return fs::write(dst, remove_metadata(kind, &bytes)?).map_err(copy_error);
+        if size > max_size.saturating_add(METADATA_ALLOWANCE) {
+            return Err(TOO_LARGE);
+        }
+        let image = remove_metadata(kind, &fs::read(src).map_err(copy_error)?)?;
+        if image.len() as u64 > max_size {
+            return Err(TOO_LARGE);
+        }
+        return fs::write(dst, image).map_err(copy_error);
     }
     if has_image_extension(src) {
         return Err("The file is not a valid image, so it may contain metadata");
+    }
+    if size > max_size {
+        return Err(TOO_LARGE);
     }
     fs::copy(src, dst).map(drop).map_err(copy_error)
 }
@@ -300,7 +339,7 @@ pub fn build_static_site(
         .map_err(|e| format!("Failed to create site assets directory: {e}"))?;
 
     let mut files_written: usize = 0;
-    let mut assets = AssetCopier::new(uploads_dir, out_dir, options.image_mode.clone());
+    let mut assets = AssetCopier::new(uploads_dir, out_dir, options);
 
     // Write .nojekyll
     write_file_counted(out_dir.join(".nojekyll"), "", &mut files_written)?;
@@ -850,6 +889,12 @@ pub fn build_static_site(
                     esc(img_rel),
                     esc(&item.name)
                 ));
+            } else {
+                body.push_str(&assets.skipped_note(&[
+                    item.image.as_deref(),
+                    item.image_large_thumbnail.as_deref(),
+                    item.image_small_thumbnail.as_deref(),
+                ]));
             }
         }
 
@@ -1001,6 +1046,11 @@ pub fn build_static_site(
                                     esc(img),
                                     esc(&wish.name)
                                 ));
+                            } else {
+                                body.push_str(&assets.skipped_note(&[
+                                    wish.image.as_deref(),
+                                    wish.image_small_thumbnail.as_deref(),
+                                ]));
                             }
                         }
                         body.push_str("<div class=\"wish-body\">");
@@ -1123,6 +1173,11 @@ pub fn build_static_site(
                                     esc(img),
                                     esc(&photo.title)
                                 ));
+                            } else {
+                                body.push_str(&assets.skipped_note(&[
+                                    photo.image.as_deref(),
+                                    photo.image_small_thumbnail.as_deref(),
+                                ]));
                             }
                         }
                         body.push_str("<figcaption>");
@@ -1359,6 +1414,12 @@ fn render_data_table(
                         esc(img),
                         esc(label)
                     ));
+                } else {
+                    s.push_str(&assets.skipped_note(&[
+                        d.image.as_deref(),
+                        d.image_large_thumbnail.as_deref(),
+                        d.image_small_thumbnail.as_deref(),
+                    ]));
                 }
             }
             "file" => {
@@ -1371,6 +1432,20 @@ fn render_data_table(
                             esc(&rel),
                             esc(name)
                         ));
+                    } else {
+                        s.push_str(&assets.skipped_note(&[Some(f)]));
+                    }
+                }
+            }
+            "video" => {
+                if let Some(ref video) = d.video {
+                    if let Some(rel) = assets.copy_path(video, label) {
+                        s.push_str(&format!(
+                            "<video class=\"datum-video\" src=\"{root_prefix}{}\" controls preload=\"metadata\"></video>",
+                            esc(&rel)
+                        ));
+                    } else {
+                        s.push_str(&assets.skipped_note(&[Some(video)]));
                     }
                 }
             }
@@ -1696,6 +1771,9 @@ a:hover { text-decoration: underline; }
 .datum-row dd { margin: 0; }
 .datum-entries { margin: 0; padding-left: 1.25rem; }
 .datum-img { max-width: 240px; max-height: 180px; border-radius: 6px; border: 1px solid var(--border); }
+.datum-video { max-width: 100%; max-height: 360px; border-radius: 6px; }
+.skipped-file { margin: 0; color: var(--muted); font-style: italic; }
+.photo-card .skipped-file { padding: 0.75rem 0.75rem 0; }
 .wish-list { display: flex; flex-direction: column; gap: 1rem; }
 .wish-card {
   display: flex;
@@ -1888,6 +1966,8 @@ mod tests {
         read_exif_orientation, save_image_with_small_thumbnail, save_raw_file,
     };
 
+    const MIB: u64 = 1024 * 1024;
+
     fn sample_dataset() -> ExportDataset {
         ExportDataset {
             root_collection_ids: vec!["col-1".to_string()],
@@ -1925,6 +2005,7 @@ mod tests {
                     image_small_thumbnail: None,
                     image_large_thumbnail: None,
                     file: None,
+                    video: None,
                     original_filename: None,
                     visibility: "public".to_string(),
                 }],
@@ -1950,6 +2031,7 @@ mod tests {
             custom_domain: Some("vault.example.com".to_string()),
             image_mode: ImageMode::Full,
             interactive_js: true,
+            max_file_size: MIB,
             skipped_non_public: 0,
             generated_at: Utc::now(),
         };
@@ -1986,6 +2068,7 @@ mod tests {
             custom_domain: None,
             image_mode: ImageMode::ThumbnailsOnly,
             interactive_js: false,
+            max_file_size: MIB,
             skipped_non_public: 2,
             generated_at: Utc::now(),
         };
@@ -2039,6 +2122,7 @@ mod tests {
             custom_domain: None,
             image_mode,
             interactive_js: true,
+            max_file_size: MIB,
             skipped_non_public: 0,
             generated_at: Utc::now(),
         };
@@ -2217,6 +2301,7 @@ mod tests {
             custom_domain: None,
             image_mode: ImageMode::Full,
             interactive_js: true,
+            max_file_size: MIB,
             skipped_non_public: 0,
             generated_at: Utc::now(),
         };
@@ -2228,5 +2313,239 @@ mod tests {
         assert!(item.contains("<dd></dd>"));
         let collection = page("collections/col-1/index.html");
         assert!(collection.contains("<li>A, B</li><li>C</li></ul></dd>"));
+    }
+
+    /// A dataset with every kind of file. The names of the uploads are the keys below `u1/`.
+    fn dataset_with_files() -> ExportDataset {
+        let path = |name: &str| Some(format!("uploads/u1/{name}"));
+        let mut dataset = sample_dataset();
+        let datum = dataset.items[0].data[0].clone();
+        let field = |datum_type: &str, label: &str| ExportDatum {
+            datum_type: datum_type.to_string(),
+            label: Some(label.to_string()),
+            value: None,
+            ..datum.clone()
+        };
+        dataset.collections[0].image = path("cover.png");
+        dataset.collections[0].data = vec![ExportDatum {
+            video: path("shelf.webm"),
+            ..field("video", "Tour")
+        }];
+        dataset.items[0].image = path("item.png");
+        dataset.items[0].image_small_thumbnail = None;
+        dataset.items[0].data = vec![
+            ExportDatum {
+                video: path("item.mp4"),
+                ..field("video", "Clip")
+            },
+            ExportDatum {
+                file: path("manual.pdf"),
+                original_filename: Some("manual.pdf".to_string()),
+                ..field("file", "Manual")
+            },
+            ExportDatum {
+                image: path("scan.png"),
+                ..field("image", "Scan")
+            },
+            field("video", "Empty"),
+        ];
+        dataset.root_album_ids = vec!["album-1".to_string()];
+        dataset.albums = vec![ExportAlbum {
+            id: "album-1".to_string(),
+            parent_id: None,
+            title: "Trips".to_string(),
+            color: String::new(),
+            image: None,
+            visibility: "public".to_string(),
+        }];
+        dataset.photos = vec![ExportPhoto {
+            id: "photo-1".to_string(),
+            album_id: "album-1".to_string(),
+            title: "Garden".to_string(),
+            comment: None,
+            place: None,
+            image: path("photo.png"),
+            image_small_thumbnail: None,
+            taken_at: None,
+            visibility: "public".to_string(),
+        }];
+        dataset.root_wishlist_ids = vec!["wishlist-1".to_string()];
+        dataset.wishlists = vec![ExportWishlist {
+            id: "wishlist-1".to_string(),
+            parent_id: None,
+            name: "Later".to_string(),
+            color: String::new(),
+            image: None,
+            visibility: "public".to_string(),
+        }];
+        dataset.wishes = vec![ExportWish {
+            id: "wish-1".to_string(),
+            wishlist_id: "wishlist-1".to_string(),
+            name: "Lamp".to_string(),
+            url: None,
+            price: None,
+            currency: None,
+            comment: None,
+            image: path("wish.png"),
+            image_small_thumbnail: None,
+            visibility: "public".to_string(),
+        }];
+        dataset
+    }
+
+    struct Site {
+        stats: GitHubPagesExportStatsDto,
+        out: tempfile::TempDir,
+    }
+
+    impl Site {
+        fn build(uploads: &Path, image_mode: ImageMode, max_file_size: u64) -> Self {
+            let out = tempfile::tempdir().unwrap();
+            let options = SiteBuildOptions {
+                site_title: String::new(),
+                username: "alice".to_string(),
+                custom_domain: None,
+                image_mode,
+                interactive_js: false,
+                max_file_size,
+                skipped_non_public: 0,
+                generated_at: Utc::now(),
+            };
+            let stats =
+                build_static_site(&dataset_with_files(), uploads, out.path(), &options).unwrap();
+            Self { stats, out }
+        }
+
+        fn page(&self, path: &str) -> String {
+            fs::read_to_string(self.out.path().join(path).join("index.html")).unwrap()
+        }
+
+        fn notes(&self) -> Vec<usize> {
+            [
+                "items/item-1",
+                "collections/col-1",
+                "albums/album-1",
+                "wishlists/wishlist-1",
+            ]
+            .iter()
+            .map(|path| self.page(path).matches("Not published: ").count())
+            .collect()
+        }
+
+        fn skipped(&self) -> Vec<(&str, &str)> {
+            self.stats
+                .skipped_files
+                .iter()
+                .map(|file| (file.name.as_str(), file.reason.as_str()))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn publishes_videos_of_items_and_collections() {
+        let uploads = tempfile::tempdir().unwrap();
+        fs::create_dir(uploads.path().join("u1")).unwrap();
+        for name in ["cover.png", "item.png", "scan.png", "photo.png", "wish.png"] {
+            fs::write(uploads.path().join("u1").join(name), test_images::png(1)).unwrap();
+        }
+        for name in ["item.mp4", "shelf.webm", "manual.pdf"] {
+            fs::write(uploads.path().join("u1").join(name), name).unwrap();
+        }
+        for image_mode in [ImageMode::Full, ImageMode::ThumbnailsOnly] {
+            let site = Site::build(uploads.path(), image_mode, MIB);
+            assert_eq!(site.skipped(), []);
+            assert_eq!(site.notes(), [0, 0, 0, 0]);
+            for (page, video) in [
+                ("items/item-1", "item.mp4"),
+                ("collections/col-1", "shelf.webm"),
+            ] {
+                let html = site.page(page);
+                assert!(html.contains(&format!(
+                    "<video class=\"datum-video\" src=\"../../assets/media/u1_{video}\" controls \
+                     preload=\"metadata\"></video>"
+                )));
+                assert!(!html.contains("<script"));
+                let published = site.out.path().join(format!("assets/media/u1_{video}"));
+                assert_eq!(fs::read_to_string(published).unwrap(), video);
+            }
+            assert!(site
+                .page("items/item-1")
+                .contains("<dt>Empty</dt><dd></dd>"));
+        }
+    }
+
+    #[test]
+    fn leaves_out_files_over_the_maximum_size() {
+        let uploads = tempfile::tempdir().unwrap();
+        let dir = uploads.path().join("u1");
+        fs::create_dir(&dir).unwrap();
+        let image = test_images::png(1);
+        let clean_size = remove_metadata(detect(&image).unwrap(), &image)
+            .unwrap()
+            .len() as u64;
+        assert!(clean_size < image.len() as u64);
+        for name in ["cover.png", "item.png", "scan.png", "photo.png", "wish.png"] {
+            fs::write(dir.join(name), &image).unwrap();
+        }
+        for name in ["item.mp4", "shelf.webm", "manual.pdf"] {
+            fs::write(dir.join(name), vec![b'x'; clean_size as usize + 1]).unwrap();
+        }
+
+        // The size of an image counts without its metadata
+        let site = Site::build(uploads.path(), ImageMode::Full, clean_size);
+        assert_eq!(
+            site.skipped(),
+            [
+                ("Tour (shelf.webm)", TOO_LARGE),
+                ("Clip (item.mp4)", TOO_LARGE),
+                ("manual.pdf (manual.pdf)", TOO_LARGE),
+            ]
+        );
+        assert_eq!(site.notes(), [2, 1, 0, 0]);
+        assert_eq!(site.stats.assets, 5);
+        let item = site.page("items/item-1");
+        assert!(!item.contains("<video") && !item.contains("download"));
+
+        for image_mode in [ImageMode::Full, ImageMode::ThumbnailsOnly] {
+            let site = Site::build(uploads.path(), image_mode, clean_size - 1);
+            assert_eq!(site.stats.skipped_files.len(), 8);
+            assert_eq!(site.stats.assets, 0);
+            // No note for the cover of the collection
+            assert_eq!(site.notes(), [4, 1, 1, 1]);
+            let media = site.out.path().join("assets/media");
+            assert_eq!(fs::read_dir(media).unwrap().count(), 0);
+        }
+
+        let site = Site::build(uploads.path(), ImageMode::Full, clean_size + 1);
+        assert_eq!(site.skipped(), []);
+    }
+
+    #[test]
+    fn huge_images_are_skipped_without_reading_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("a.jpg"), tmp.path().join("b.jpg"));
+        fs::write(&src, &test_images::jpeg(1)[..100]).unwrap();
+        let file = fs::OpenOptions::new().write(true).open(&src).unwrap();
+        // Reading it would show that it is damaged
+        file.set_len(METADATA_ALLOWANCE + 11).unwrap();
+        assert_eq!(publish_file(&src, &dst, 10), Err(TOO_LARGE));
+        file.set_len(METADATA_ALLOWANCE + 10).unwrap();
+        assert_ne!(publish_file(&src, &dst, 10), Err(TOO_LARGE));
+        assert!(!dst.exists());
+    }
+
+    #[test]
+    fn missing_files_are_reported_and_do_not_stop_the_export() {
+        let uploads = tempfile::tempdir().unwrap();
+        let site = Site::build(uploads.path(), ImageMode::Full, MIB);
+        assert_eq!(site.stats.assets, 0);
+        assert_eq!(site.stats.skipped_files.len(), 8);
+        assert!(site
+            .skipped()
+            .contains(&("Clip (item.mp4)", "The file is missing")));
+        assert!(site.page("items/item-1").contains(
+            "<dt>Clip</dt><dd><p class=\"skipped-file\">Not published: The file is missing.</p></dd>"
+        ));
+        assert_eq!(site.notes(), [4, 1, 1, 1]);
     }
 }

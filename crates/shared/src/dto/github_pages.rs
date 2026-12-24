@@ -8,6 +8,12 @@ pub const GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION: &str = "needs_confirmation";
 /// the SSH server, or because the server has another key now.
 pub const GITHUB_PAGES_STATUS_NEEDS_HOST_KEY: &str = "needs_host_key";
 
+/// The largest file that GitHub accepts.
+pub const GITHUB_PAGES_DEFAULT_MAX_FILE_SIZE_MIB: i32 = 100;
+
+/// The largest value of `maxFileSizeMib`, 10 GiB.
+pub const GITHUB_PAGES_MAX_FILE_SIZE_MIB_LIMIT: i32 = 10 * 1024;
+
 /// A file that an export left out, and why.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +66,8 @@ pub struct GitHubPagesConfigDto {
     /// `true` = HTML/CSS + lightweight JS (search, tag filters, lightbox), `false` = pure HTML/CSS
     pub interactive_js: bool,
     pub debounce_seconds: i32,
+    /// Larger files are left out of the export.
+    pub max_file_size_mib: i32,
     /// The confirmed key of the SSH server that `repoUrl` names
     #[serde(default)]
     pub ssh_host_key: Option<GitHostKeyDto>,
@@ -110,6 +118,9 @@ pub struct UpdateGitHubPagesConfigRequest {
     pub interactive_js: bool,
     #[serde(default = "default_debounce_seconds")]
     pub debounce_seconds: i32,
+    /// From 1 to [`GITHUB_PAGES_MAX_FILE_SIZE_MIB_LIMIT`]; `None` to keep the current value.
+    #[serde(default)]
+    pub max_file_size_mib: Option<i32>,
 }
 
 fn default_respect_public_visibility_only() -> bool {

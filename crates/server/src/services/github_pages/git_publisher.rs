@@ -1088,6 +1088,7 @@ mod tests {
                 custom_domain: None,
                 image_mode: ImageMode::Full,
                 interactive_js: true,
+                max_file_size: u64::MAX,
                 skipped_non_public: 0,
                 generated_at: time(minute),
             };
@@ -1112,6 +1113,7 @@ mod tests {
             image_small_thumbnail: None,
             image_large_thumbnail: None,
             file: None,
+            video: None,
             original_filename: None,
             visibility: "public".to_string(),
         });

@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
-import { APIResponse, test, expect } from '@playwright/test';
+import { APIResponse, Page, test, expect } from '@playwright/test';
 import { resetDatabase, seedUser, setUserFeatures, getPool, closePool } from '../../../fixtures/shared/db';
 import { ApiClient } from '../../../fixtures/shared/api-client';
 import { createTestPng } from '../../../fixtures/shared/media';
@@ -75,6 +75,30 @@ function pngWithComment(comment: string): Buffer {
   chunk.writeUInt32BE(zlib.crc32(chunk.subarray(4, -4)), chunk.length - 4);
   // After the signature and the header
   return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
+}
+
+/** A short WebM video, recorded by the browser. */
+async function recordVideo(page: Page): Promise<Buffer> {
+  const base64 = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const context = canvas.getContext('2d')!;
+    const recorder = new MediaRecorder(canvas.captureStream(25), { mimeType: 'video/webm' });
+    const parts: Blob[] = [];
+    recorder.ondataavailable = (event) => parts.push(event.data);
+    const stopped = new Promise((resolve) => (recorder.onstop = resolve));
+    recorder.start();
+    for (let frame = 0; frame < 20; frame++) {
+      context.fillStyle = `hsl(${frame * 18}, 80%, 50%)`;
+      context.fillRect(0, 0, 64, 64);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    recorder.stop();
+    await stopped;
+    const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+    return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
+  });
+  return Buffer.from(base64, 'base64');
 }
 
 test.afterAll(async () => {
@@ -161,6 +185,13 @@ class RemoteRepo {
   files(): Map<string, string> {
     const lines = git(this.dir, 'ls-tree', '-r', BRANCH).trim().split('\n');
     return new Map(lines.map((line) => [line.split('\t')[1], line.split(' ')[0]]));
+  }
+
+  file(name: string): Buffer {
+    return execFileSync('git', ['-c', 'safe.directory=*', 'show', `${BRANCH}:${name}`], {
+      cwd: this.dir,
+      maxBuffer: 16 * 1024 * 1024,
+    });
   }
 
   /** Everything published on the export branch, as one text. */
@@ -279,6 +310,9 @@ test.describe('@api-github-export GitHub Pages export', () => {
       wishlists?: string[];
       albums?: string[];
       hostKey?: string | null;
+      imageMode?: string;
+      interactiveJs?: boolean;
+      maxFileSizeMib?: number;
     } = {}
   ): Promise<void> {
     const res = await client.put(`${API}/config`, {
@@ -292,9 +326,10 @@ test.describe('@api-github-export GitHub Pages export', () => {
       selectedWishlistIds: options.wishlists ?? [],
       selectedAlbumIds: options.albums ?? [],
       respectPublicVisibilityOnly: options.publicOnly ?? true,
-      imageMode: 'full',
-      interactiveJs: true,
+      imageMode: options.imageMode ?? 'full',
+      interactiveJs: options.interactiveJs ?? true,
       debounceSeconds: 5,
+      maxFileSizeMib: options.maxFileSizeMib,
     });
     expect(res.status(), await res.text()).toBe(200);
     await storeHostKey(options.hostKey === undefined ? serverKey!.key : options.hostKey);
@@ -1047,5 +1082,109 @@ test.describe('@api-github-export GitHub Pages export', () => {
     expect(images).toHaveLength(2);
     expect(repo.content()).toContain('KEPT-NOTES');
     expect(repo.content()).not.toContain('SECRET-PLACE');
+  });
+
+  test('checks the maximum file size and keeps it if it is not sent @api-github-export', async () => {
+    const save = (size: Record<string, unknown>) =>
+      client.put(`${API}/config`, {
+        enabled: false,
+        repoUrl: '',
+        branch: BRANCH,
+        authMethod: 'pat',
+        imageMode: 'full',
+        interactiveJs: true,
+        ...size,
+      });
+    const stored = async () => (await (await client.get(`${API}/config`)).json()).maxFileSizeMib;
+
+    expect(await stored()).toBe(100);
+    expect((await save({})).status()).toBe(200);
+    expect(await stored()).toBe(100);
+    expect((await save({ maxFileSizeMib: 10240 })).status()).toBe(200);
+    for (const maxFileSizeMib of [0, -1, 10241, 2 ** 31, 1.5, '5']) {
+      const status = (await save({ maxFileSizeMib })).status();
+      expect([400, 422], `${maxFileSizeMib}`).toContain(status);
+    }
+    expect((await save({})).status()).toBe(200);
+    expect(await stored()).toBe(10240);
+  });
+
+  test('publishes videos that play and leaves out large files @api-github-export', async ({
+    page,
+  }) => {
+    const video = await recordVideo(page);
+    const large = Buffer.alloc(1024 * 1024 + 1, 'x');
+    const addFile = async (owner: object, label: string, type: 'video' | 'file', data: Buffer) => {
+      const datum = await created(
+        client.post('/api/data', { ...owner, label, type, visibility: 'public' })
+      );
+      const [field, name, mime] =
+        type === 'video'
+          ? ['fileVideo', 'clip.webm', 'video/webm']
+          : ['fileFile', 'large.pdf', 'application/pdf'];
+      await created(
+        client.uploadMultipart(`/api/data/${datum.id}/${type}`, field, name, mime, data)
+      );
+      return datum.id;
+    };
+    const item = { item: `/api/items/${itemId}` };
+    await addFile(item, 'Clip', 'video', video);
+    await addFile({ collection: `/api/collections/${collectionId}` }, 'Tour', 'video', video);
+    await addFile(item, 'Large clip', 'video', large);
+    await addFile(item, 'Large file', 'file', large);
+    const missing = await addFile(item, 'Missing clip', 'video', video);
+    await getPool().query("UPDATE koi_datum SET video = 'uploads/gone.webm' WHERE id = $1", [
+      missing,
+    ]);
+
+    const repo = new RemoteRepo('site');
+    allowKey(await generateKey());
+    const options = { imageMode: 'thumbnails_only', interactiveJs: false };
+    await configure(repo, { ...options, maxFileSizeMib: 1 });
+    const result = await runExport();
+    expect(result).toMatchObject({ lastExportStatus: 'success' });
+    const tooLarge = expect.stringContaining('larger than the maximum');
+    expect(result.lastExportStats?.skippedFiles).toEqual([
+      { name: expect.stringMatching(/^Large clip /), reason: tooLarge },
+      { name: expect.stringMatching(/^large\.pdf /), reason: tooLarge },
+      { name: 'Missing clip (gone.webm)', reason: 'The file is missing' },
+    ]);
+
+    const contentTypes = new Map([
+      ['.html', 'text/html'],
+      ['.css', 'text/css'],
+      ['.webm', 'video/webm'],
+    ]);
+    await page.route('http://site.test/**', (route) => {
+      const file = new URL(route.request().url()).pathname.slice(1);
+      const contentType = contentTypes.get(path.extname(file));
+      return repo.files().has(file)
+        ? route.fulfill({ body: repo.file(file), contentType })
+        : route.fulfill({ status: 404 });
+    });
+    for (const folder of [`items/${itemId}`, `collections/${collectionId}`]) {
+      await page.goto(`http://site.test/${folder}/index.html`);
+      const player = page.locator('video');
+      await expect(player).toHaveCount(1);
+      const played = await player.evaluate(async (element: HTMLVideoElement) => {
+        element.muted = true;
+        const ended = new Promise((resolve) => (element.onended = resolve));
+        await element.play();
+        await ended;
+        return { width: element.videoWidth, time: element.currentTime };
+      });
+      expect(played.width).toBe(64);
+      expect(played.time).toBeGreaterThan(0);
+    }
+    await page.goto(`http://site.test/items/${itemId}/index.html`);
+    await expect(page.getByText('Not published: ')).toHaveCount(3);
+
+    await configure(repo, { ...options, maxFileSizeMib: 2 });
+    const second = await runExport();
+    expect(second.lastExportStats?.skippedFiles).toHaveLength(1);
+    const sizes = [...repo.files().keys()]
+      .filter((file) => file.startsWith('assets/media/'))
+      .map((file) => repo.file(file).length);
+    expect(sizes.filter((size) => size === large.length)).toHaveLength(2);
   });
 });

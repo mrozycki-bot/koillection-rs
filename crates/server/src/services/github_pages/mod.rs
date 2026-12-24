@@ -24,6 +24,7 @@ use futures_util::FutureExt;
 use koillection_shared::{
     GitHostKeyDto, GitHubPagesConfigDto, GitHubPagesExportStatsDto,
     GitHubPagesVisibilityCheckResponse, UpdateGitHubPagesConfigRequest, VisibilityWarningItemDto,
+    GITHUB_PAGES_DEFAULT_MAX_FILE_SIZE_MIB, GITHUB_PAGES_MAX_FILE_SIZE_MIB_LIMIT,
     GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION, GITHUB_PAGES_STATUS_NEEDS_HOST_KEY,
 };
 use serde_json::Value;
@@ -79,6 +80,7 @@ pub struct GitHubPagesConfigRow {
     pub image_mode: String,
     pub interactive_js: bool,
     pub debounce_seconds: i32,
+    pub max_file_size_mib: i32,
     pub last_export_status: Option<String>,
     pub last_export_at: Option<NaiveDateTime>,
     pub last_export_commit: Option<String>,
@@ -163,6 +165,7 @@ impl GitHubPagesConfigRow {
             image_mode: self.image_mode.clone(),
             interactive_js: self.interactive_js,
             debounce_seconds: self.debounce_seconds,
+            max_file_size_mib: self.max_file_size_mib,
             needs_host_key: server.is_some() && (host_key.is_none() || stopped),
             ssh_host_key: host_key.as_ref().map(host_key_dto),
             last_export_status: self.last_export_status.clone(),
@@ -205,6 +208,7 @@ pub fn default_config_dto() -> GitHubPagesConfigDto {
         image_mode: "full".to_string(),
         interactive_js: true,
         debounce_seconds: 30,
+        max_file_size_mib: GITHUB_PAGES_DEFAULT_MAX_FILE_SIZE_MIB,
         ssh_host_key: None,
         needs_host_key: false,
         last_export_status: None,
@@ -236,7 +240,8 @@ pub async fn get_config_row(
          pat_token, ssh_private_key, ssh_public_key, site_title, custom_domain, \
          selected_collection_ids, selected_wishlist_ids, selected_album_ids, \
          respect_public_visibility_only, image_mode, interactive_js, debounce_seconds, \
-         last_export_status, last_export_at, last_export_commit, last_export_error, last_export_stats, \
+         max_file_size_mib, last_export_status, last_export_at, last_export_commit, \
+         last_export_error, last_export_stats, \
          confirmed_non_public, ssh_host_key, pending_change, pending_manual_export \
          FROM koi_github_pages_config WHERE owner_id = $1",
     )
@@ -285,6 +290,13 @@ pub async fn upsert_config(
     let target_subdir =
         normalize_target_subdir(&req.target_subdir).map_err(ApiError::bad_request)?;
     let debounce_seconds = req.debounce_seconds.clamp(5, 3600);
+    if let Some(size) = req.max_file_size_mib {
+        if !(1..=GITHUB_PAGES_MAX_FILE_SIZE_MIB_LIMIT).contains(&size) {
+            return Err(ApiError::bad_request(format!(
+                "Invalid maxFileSizeMib {size}: expected 1 to {GITHUB_PAGES_MAX_FILE_SIZE_MIB_LIMIT}"
+            )));
+        }
+    }
     let custom_domain = req
         .custom_domain
         .as_deref()
@@ -338,7 +350,8 @@ pub async fn upsert_config(
              pat_token = $6, ssh_private_key = $7, ssh_public_key = $8, site_title = $9, \
              custom_domain = $10, selected_collection_ids = $11, selected_wishlist_ids = $12, \
              selected_album_ids = $13, respect_public_visibility_only = $14, image_mode = $15, \
-             interactive_js = $16, debounce_seconds = $17, updated_at = $18 \
+             interactive_js = $16, debounce_seconds = $17, updated_at = $18, \
+             max_file_size_mib = COALESCE($20, max_file_size_mib) \
              WHERE id = $19",
         )
         .bind(req.enabled)
@@ -360,6 +373,7 @@ pub async fn upsert_config(
         .bind(debounce_seconds)
         .bind(now)
         .bind(&row.id)
+        .bind(req.max_file_size_mib)
         .execute(pool)
         .await
         .map_err(|e| ApiError::internal(format!("Failed to update GitHub Pages config: {e}")))?;
@@ -371,9 +385,9 @@ pub async fn upsert_config(
              pat_token, ssh_private_key, ssh_public_key, site_title, custom_domain, \
              selected_collection_ids, selected_wishlist_ids, selected_album_ids, \
              respect_public_visibility_only, image_mode, interactive_js, debounce_seconds, \
-             created_at, updated_at\
+             created_at, updated_at, max_file_size_mib\
              ) VALUES (\
-             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21\
+             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22\
              )",
         )
         .bind(&id)
@@ -397,6 +411,10 @@ pub async fn upsert_config(
         .bind(debounce_seconds)
         .bind(now)
         .bind(now)
+        .bind(
+            req.max_file_size_mib
+                .unwrap_or(GITHUB_PAGES_DEFAULT_MAX_FILE_SIZE_MIB),
+        )
         .execute(pool)
         .await
         .map_err(|e| ApiError::internal(format!("Failed to insert GitHub Pages config: {e}")))?;
@@ -891,6 +909,7 @@ pub async fn execute_export_for_user(
             custom_domain: row.custom_domain.clone(),
             image_mode: ImageMode::from_str_lossy(&row.image_mode),
             interactive_js: row.interactive_js,
+            max_file_size: u64::from(row.max_file_size_mib.unsigned_abs()) * 1024 * 1024,
             skipped_non_public,
             generated_at: Utc::now(),
         };
@@ -1159,6 +1178,7 @@ mod tests {
         }))
         .unwrap();
         assert!(req.respect_public_visibility_only);
+        assert_eq!(req.max_file_size_mib, None);
     }
 
     #[test]

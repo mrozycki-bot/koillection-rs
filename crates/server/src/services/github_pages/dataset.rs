@@ -75,6 +75,7 @@ pub struct DatumRow {
     pub image_small_thumbnail: Option<String>,
     pub image_large_thumbnail: Option<String>,
     pub file: Option<String>,
+    pub video: Option<String>,
     pub original_filename: Option<String>,
     pub final_visibility: String,
 }
@@ -189,7 +190,8 @@ pub async fn load_raw_rows(
 
         raw.data = sqlx::query_as(
             "SELECT id, item_id, collection_id, type, label, value, currency, image, \
-             image_small_thumbnail, image_large_thumbnail, file, original_filename, final_visibility \
+             image_small_thumbnail, image_large_thumbnail, file, video, original_filename, \
+             final_visibility \
              FROM koi_datum WHERE owner_id = $1 ORDER BY position ASC NULLS LAST, created_at ASC, id ASC",
         )
         .bind(owner_id)
@@ -351,6 +353,7 @@ pub fn assemble(raw: RawRows, selection: &ExportSelection) -> AssembledExport {
                 image_small_thumbnail: row.image_small_thumbnail,
                 image_large_thumbnail: row.image_large_thumbnail,
                 file: row.file,
+                video: row.video,
                 original_filename: row.original_filename,
                 visibility: row.final_visibility,
             });
@@ -791,6 +794,7 @@ mod tests {
             image_small_thumbnail: None,
             image_large_thumbnail: None,
             file: None,
+            video: None,
             original_filename: None,
             final_visibility: vis.to_string(),
         }

@@ -4,7 +4,7 @@ use gloo_timers::future::TimeoutFuture;
 use koillection_shared::{
     AlbumDto, CollectionDto, Feature, GitHubPagesConfigDto, GitHubPagesVisibilityCheckRequest,
     GitHubPagesVisibilityCheckResponse, UpdateGitHubPagesConfigRequest, VisibilityWarningItemDto,
-    WishlistDto, GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION,
+    WishlistDto, GITHUB_PAGES_MAX_FILE_SIZE_MIB_LIMIT, GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Element, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
@@ -62,6 +62,7 @@ pub fn github_pages_export_page() -> Html {
     let image_mode = use_state(|| "full".to_string());
     let interactive_js = use_state(|| true);
     let debounce_seconds = use_state(|| 30i32);
+    let max_file_size = use_state(String::new);
 
     // Visibility check & confirmation state
     let vis_check = use_state(|| Option::<GitHubPagesVisibilityCheckResponse>::None);
@@ -104,6 +105,7 @@ pub fn github_pages_export_page() -> Html {
         let image_mode = image_mode.clone();
         let interactive_js = interactive_js.clone();
         let debounce_seconds = debounce_seconds.clone();
+        let max_file_size = max_file_size.clone();
         let vis_check = vis_check.clone();
 
         use_effect_with(*load_attempt, move |_| {
@@ -135,6 +137,7 @@ pub fn github_pages_export_page() -> Html {
                         image_mode.set(cfg.image_mode.clone());
                         interactive_js.set(cfg.interactive_js);
                         debounce_seconds.set(cfg.debounce_seconds);
+                        max_file_size.set(cfg.max_file_size_mib.to_string());
 
                         let check_req = GitHubPagesVisibilityCheckRequest {
                             selected_collection_ids: cfg.selected_collection_ids.clone(),
@@ -214,12 +217,19 @@ pub fn github_pages_export_page() -> Html {
         let image_mode = image_mode.clone();
         let interactive_js = interactive_js.clone();
         let debounce_seconds = debounce_seconds.clone();
+        let max_file_size = max_file_size.clone();
         let pending_confirm_warnings = pending_confirm_warnings.clone();
         let pending_confirm_msg = pending_confirm_msg.clone();
         let host_key = host_key.clone();
 
         Callback::from(move |ev: SubmitEvent| {
             ev.prevent_default();
+            let Ok(max_file_size_mib) = max_file_size.trim().parse::<i32>() else {
+                error.set(Some(
+                    "The maximum file size must be a whole number.".to_string(),
+                ));
+                return;
+            };
             saving.set(true);
             error.set(None);
             notice.set(None);
@@ -264,6 +274,7 @@ pub fn github_pages_export_page() -> Html {
                 image_mode: (*image_mode).clone(),
                 interactive_js: *interactive_js,
                 debounce_seconds: *debounce_seconds,
+                max_file_size_mib: Some(max_file_size_mib),
             };
 
             let saving = saving.clone();
@@ -1209,7 +1220,30 @@ pub fn github_pages_export_page() -> Html {
                                         </option>
                                     </select>
                                     <small class="text-muted" data-testid="gh-metadata-note">
-                                        {"Metadata such as the GPS position and the camera model is removed from published images. Other attachments, such as PDF, Office and audio files, are published unchanged. Files from earlier exports stay in the git history of the repository."}
+                                        {"Metadata such as the GPS position and the camera model is removed from published images. Other attachments, such as videos, PDF, Office and audio files, are published unchanged. Files from earlier exports stay in the git history of the repository."}
+                                    </small>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="gh-max-file-size">{"Maximum File Size (MiB)"}</label>
+                                    <input
+                                        id="gh-max-file-size"
+                                        type="number"
+                                        min="1"
+                                        max={GITHUB_PAGES_MAX_FILE_SIZE_MIB_LIMIT.to_string()}
+                                        required=true
+                                        class="form-control"
+                                        value={(*max_file_size).clone()}
+                                        oninput={
+                                            let max_file_size = max_file_size.clone();
+                                            Callback::from(move |ev: InputEvent| {
+                                                let input: HtmlInputElement = ev.target_unchecked_into();
+                                                max_file_size.set(input.value());
+                                            })
+                                        }
+                                    />
+                                    <small class="text-muted" data-testid="gh-max-file-size-note">
+                                        {"Larger images, videos and other files are left out and listed in the export status. GitHub refuses files over 100 MiB. Other git servers may allow more."}
                                     </small>
                                 </div>
 
