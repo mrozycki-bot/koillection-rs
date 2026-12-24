@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { resetDatabase, seedUser, setUserEnabled, closePool, DEFAULT_PASSWORD } from '../../fixtures/db';
 import { createAdapter } from '../../adapters';
 
@@ -7,6 +7,19 @@ const NEW_PASSWORD = 'NewPassword456!';
 test.afterAll(async () => {
   await closePool();
 });
+
+/**
+ * Logs in and waits for the last request of the start page. If the login ended while the page still
+ * loads, that request would already send the user to the login page.
+ */
+async function loginAndLoadStartPage(page: Page, username: string, password: string) {
+  const app = createAdapter(page);
+  const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/collections');
+  await app.login(username, password);
+  await app.expectLoggedIn();
+  expect((await loaded).status()).toBe(200);
+  return app;
+}
 
 // Legacy PHP keeps disabled users and old logins working, so these run against koillection-rs only.
 if (process.env.TARGET === 'rust-yew') {
@@ -25,9 +38,7 @@ if (process.env.TARGET === 'rust-yew') {
       await app.expectLoggedIn();
       const otherContext = await browser.newContext();
       const otherPage = await otherContext.newPage();
-      const otherApp = createAdapter(otherPage);
-      await otherApp.login(user.username, user.password);
-      await otherApp.expectLoggedIn();
+      const otherApp = await loginAndLoadStartPage(otherPage, user.username, user.password);
 
       await page.goto('/profile');
       await page.getByTestId('profile-password-input').fill(NEW_PASSWORD);
@@ -53,9 +64,7 @@ if (process.env.TARGET === 'rust-yew') {
 
     test('a disabled user is sent to the login page @ui-account-security', async ({ page }) => {
       const user = await seedUser({ username: 'alice' });
-      const app = createAdapter(page);
-      await app.login(user.username, user.password);
-      await app.expectLoggedIn();
+      const app = await loginAndLoadStartPage(page, user.username, user.password);
       await setUserEnabled(user.username, false);
       await page.locator('a[href="/tags"]').first().click();
       await app.expectOnLoginPage();
