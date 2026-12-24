@@ -91,7 +91,8 @@ pub async fn api_docs_openapi() -> Response {
                     "summary": "Creates a user JWT token",
                     "responses": {
                         "200": { "description": "User JWT token created" },
-                        "401": { "description": "Invalid credentials" }
+                        "401": { "description": "Invalid credentials" },
+                        "429": { "description": "Too many failed attempts" }
                     }
                 }
             },

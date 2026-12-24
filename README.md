@@ -31,6 +31,7 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 | `FRANKENPHP_SERVER_NAME` | `:80` | Parsed for `:PORT` (defaults to `:80`). **HTTP-only in Rust**: TLS/HTTPS termination is handled by an external reverse proxy (Caddy, Nginx, Traefik, etc.). |
 | `CORS_ALLOW_ORIGIN` | `^https?://(localhost\|127\.0\.0\.1)(:[0-9]+)?$` | Regular expression for the other origins whose web pages may use the API with a token. The default is the one of Legacy PHP. The server refuses to start when the expression is invalid. See [Access from other origins](#access-from-other-origins). |
 | `COOKIE_SECURE` | `auto` | Whether the login cookie is sent only over HTTPS: `auto`, `always` or `never`. The server refuses to start with any other value. See [HTTPS and the login cookie](#https-and-the-login-cookie). |
+| `TRUSTED_PROXIES` | *(unset)* | IP addresses or networks of your reverse proxies, separated by commas (e.g. `127.0.0.1,fd00:5::/64`). Set it when you use a reverse proxy, so that failed logins are limited for each client. The server refuses to start when an entry is invalid. See [Limit for failed logins](#limit-for-failed-logins). |
 | `UPLOAD_MAX_FILESIZE` | `100M` | Max HTTP upload body size (e.g. `20M`, `100M`, `1G`). |
 | `ALLOWED_LOCAL_SERVERS` | *(empty)* | Servers on the local network that scraping and image downloads of CSV imports may connect to, as comma-separated `host:port` entries (e.g. `nas.lan:8080,192.168.1.5:80`). By default only public addresses are allowed. An entry matches only that exact host and port. Cloud metadata and link-local addresses are always blocked. |
 | `PUID` / `PGID` | *(unset)* | Optional UID/GID user-switching in Docker when starting as `root`. |
@@ -53,13 +54,27 @@ A credential that neither secret can decrypt is kept unchanged and logged as a w
 
 ### HTTPS and the login cookie
 
-The server itself speaks only plain HTTP, so it has to find out whether the browser uses HTTPS. With `COOKIE_SECURE=auto` it looks at the `Origin` header, which browsers send with every login, and otherwise at the first value of the `X-Forwarded-Proto` header of your reverse proxy. This is the only forwarded header that the server uses. Anyone can send these headers, but they change only the response to the same request.
+The server itself speaks only plain HTTP, so it has to find out whether the browser uses HTTPS. With `COOKIE_SECURE=auto` it looks at the `Origin` header, which browsers send with every login, and otherwise at the first value of the `X-Forwarded-Proto` header of your reverse proxy. Anyone can send these headers, but they change only the response to the same request. The only other forwarded header whose value the server uses is `X-Forwarded-For`, for the [limit for failed logins](#limit-for-failed-logins).
 
 Over HTTPS, the login cookie is marked `Secure`, and responses contain `Strict-Transport-Security: max-age=31536000`. Browsers then use only HTTPS for this host name, on every port, for one year. If other services on the same host name need plain HTTP, set `COOKIE_SECURE=never` or remove the header in the proxy.
 
 - `auto` fits plain HTTP on a home network as well as a reverse proxy, also when you use both.
 - `always` treats every request as HTTPS. Logging in over plain HTTP then fails, because browsers drop the cookie.
 - `never` treats every request as plain HTTP.
+
+### Limit for failed logins
+
+After 5 wrong passwords within a minute for the same username or email from the same address, or 25 from the same address in total, the server answers with status 429 until the oldest of these failures is a minute old. The right password is refused then, too. A successful login resets the first limit. The current password that is needed to change a password or email has the same limits. IPv6 addresses count as one when their first 56 bits are equal. The failures are kept in memory, so a restart forgets them.
+
+Behind a reverse proxy, all requests come from the address of the proxy, so set `TRUSTED_PROXIES` to it. The server then takes the address of the client from the `X-Forwarded-For` header, which the proxy must send. For several proxies in a row, list all of them: the client is the last address in the header that is not in the list.
+
+- List only proxies. A client whose own address is in the list can forge its address and try passwords without a limit. For a proxy in Docker, use its own fixed address or a network that only the proxy shares with the server.
+- Host names are not supported, because the server compares addresses.
+- With `services.koillection-rs.nginx.enable`, the NixOS module adds that nginx on its own. Add other proxies with `services.koillection-rs.trustedProxies`.
+
+Without `TRUSTED_PROXIES`, the server cannot tell the clients behind a proxy apart. When a request with the headers of a proxy comes from a private or loopback address, only the limit of 5 for each username applies, and the server logs a warning. Someone who keeps entering wrong passwords for your username can then also lock you out. A proxy with a public address must be set: otherwise all its clients share the limit of 25.
+
+If you use no proxy, set `TRUSTED_PROXIES=127.0.0.1`. Clients on your local network then cannot avoid the limit of 25 by sending the headers of a proxy.
 
 ### Access from other origins
 

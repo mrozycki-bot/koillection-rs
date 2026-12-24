@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::response::{IntoResponse, Response};
 use http::{header, HeaderValue, StatusCode};
 use koillection_shared::{ApiErrorBody, ConstraintViolation};
@@ -8,6 +10,7 @@ pub struct ApiError {
     pub title: String,
     pub detail: String,
     pub violations: Option<Vec<ConstraintViolation>>,
+    pub retry_after: Option<Duration>,
 }
 
 impl ApiError {
@@ -17,6 +20,7 @@ impl ApiError {
             title: "An error occurred".to_string(),
             detail: detail.into(),
             violations: None,
+            retry_after: None,
         }
     }
 
@@ -26,6 +30,7 @@ impl ApiError {
             title: "An error occurred".to_string(),
             detail: detail.into(),
             violations: None,
+            retry_after: None,
         }
     }
 
@@ -35,6 +40,7 @@ impl ApiError {
             title: "An error occurred".to_string(),
             detail: detail.into(),
             violations: None,
+            retry_after: None,
         }
     }
 
@@ -44,6 +50,7 @@ impl ApiError {
             title: "An error occurred".to_string(),
             detail: detail.into(),
             violations: None,
+            retry_after: None,
         }
     }
 
@@ -53,6 +60,7 @@ impl ApiError {
             title: "An error occurred".to_string(),
             detail: detail.into(),
             violations: Some(violations),
+            retry_after: None,
         }
     }
 
@@ -62,6 +70,17 @@ impl ApiError {
             title: "An error occurred".to_string(),
             detail: detail.into(),
             violations: None,
+            retry_after: None,
+        }
+    }
+
+    pub fn too_many_requests(detail: impl Into<String>, retry_after: Duration) -> Self {
+        Self {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            title: "An error occurred".to_string(),
+            detail: detail.into(),
+            violations: None,
+            retry_after: Some(retry_after),
         }
     }
 
@@ -72,6 +91,7 @@ impl ApiError {
             title: "An error occurred".to_string(),
             detail: "Internal Server Error".to_string(),
             violations: None,
+            retry_after: None,
         }
     }
 }
@@ -106,6 +126,11 @@ impl IntoResponse for ApiError {
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/problem+json; charset=utf-8"),
         );
+        if let Some(delay) = self.retry_after {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(delay.as_secs()));
+        }
         response
     }
 }

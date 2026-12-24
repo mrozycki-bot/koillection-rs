@@ -75,6 +75,8 @@ services:
       FRANKENPHP_SERVER_NAME: ":80"
       CORS_ALLOW_ORIGIN: "^https?://.*$$"
       ALLOWED_LOCAL_SERVERS: mock-images:80
+      # Makes the test runner a proxy, so that tests can act as clients with different addresses
+      TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
     volumes:
       - e2e_uploads:/uploads
     depends_on:

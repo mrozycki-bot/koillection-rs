@@ -1,6 +1,7 @@
 use std::env;
 use std::path::PathBuf;
 
+use crate::api::client_address::{TrustedProxies, TrustedProxiesError};
 use crate::api::request_security::{RequestSecurity, RequestSecurityError};
 use crate::services::ssrf::AllowedLocalServers;
 
@@ -45,6 +46,8 @@ pub struct AppConfig {
     /// Checked by [`AppConfig::request_security`], like `cookie_secure`.
     pub cors_allow_origin: Option<String>,
     pub cookie_secure: Option<String>,
+    /// Checked by [`AppConfig::trusted_proxies`].
+    pub trusted_proxies: Option<String>,
     pub upload_max_filesize: usize,
     pub allowed_local_servers: AllowedLocalServers,
     pub listen_addr: std::net::IpAddr,
@@ -80,6 +83,7 @@ impl AppConfig {
             .filter(|v| !v.is_empty());
         let cors_allow_origin = env::var("CORS_ALLOW_ORIGIN").ok();
         let cookie_secure = env::var("COOKIE_SECURE").ok();
+        let trusted_proxies = env::var("TRUSTED_PROXIES").ok();
         let upload_max_filesize =
             parse_upload_max_filesize(env::var("UPLOAD_MAX_FILESIZE").ok().as_deref());
 
@@ -119,6 +123,7 @@ impl AppConfig {
             app_secret_previous,
             cors_allow_origin,
             cookie_secure,
+            trusted_proxies,
             upload_max_filesize,
             allowed_local_servers,
             listen_addr,
@@ -139,6 +144,11 @@ impl AppConfig {
             self.cors_allow_origin.as_deref(),
             self.cookie_secure.as_deref(),
         )
+    }
+
+    /// Checks which reverse proxies may tell the address of a client. Only `serve` needs them.
+    pub fn trusted_proxies(&self) -> Result<TrustedProxies, TrustedProxiesError> {
+        TrustedProxies::new(self.trusted_proxies.as_deref())
     }
 
     pub fn database_url(&self) -> String {

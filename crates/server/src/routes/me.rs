@@ -6,10 +6,12 @@ use http::{HeaderMap, StatusCode};
 use koillection_shared::{ConstraintViolation, MeDto, MeUpdateRequest, Visibility};
 use regex::Regex;
 
+use crate::api::client_address::ClientAddress;
 use crate::api::content_negotiation::MergePatchJson;
 use crate::api::error::ApiError;
 use crate::auth::cookie::LoginCookies;
 use crate::auth::extractor::AuthUser;
+use crate::auth::login_limit::Account;
 use crate::auth::password::{hash_password, password_problem, verify_password};
 use crate::models::user::{format_utc_datetime, UserRow};
 use crate::routes::auth::issue_token;
@@ -87,6 +89,7 @@ pub async fn get_me(
 pub async fn update_me(
     State(state): State<AppState>,
     auth: AuthUser,
+    client: ClientAddress,
     cookies: LoginCookies,
     MergePatchJson(payload): MergePatchJson<MeUpdateRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -132,11 +135,19 @@ pub async fn update_me(
                 "currentPassword",
                 "Enter your current password to change your password or email.",
             ));
-        } else if !verify_password(current_password, &auth.user.password).await {
-            violations.push(violation(
-                "currentPassword",
-                "The current password is incorrect.",
-            ));
+        } else {
+            let attempt = state
+                .login_limiter
+                .start(&client, Account::SignedIn(&user_id))
+                .await?;
+            if verify_password(current_password, &auth.user.password).await {
+                attempt.succeeded();
+            } else {
+                violations.push(violation(
+                    "currentPassword",
+                    "The current password is incorrect.",
+                ));
+            }
         }
     }
 

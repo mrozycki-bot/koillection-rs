@@ -10,12 +10,16 @@ use koillection_shared::{
 use regex::Regex;
 use uuid::Uuid;
 
+use crate::api::client_address::ClientAddress;
 use crate::api::content_negotiation::MergePatchJson;
 use crate::api::error::ApiError;
 use crate::auth::cookie::LoginCookies;
 use crate::auth::extractor::{AuthUser, OptionalAuthUser};
 use crate::auth::jwt::JwtManager;
-use crate::auth::password::{hash_password, password_problem, verify_password};
+use crate::auth::login_limit::Account;
+use crate::auth::password::{
+    hash_password, password_problem, verify_password, HASH_OF_UNKNOWN_USER,
+};
 use crate::models::user::UserRow;
 use crate::services::features::effective_features;
 use crate::state::AppState;
@@ -43,10 +47,16 @@ const USER_SELECT_COLUMNS: &str = "id, username, email, password, avatar, enable
     scraping_feature_enabled, import_feature_enabled, search_in_data_by_default_enabled, \
     display_items_name_in_grid_view, search_results_display_mode, created_at, updated_at";
 
+/// Unknown users get a hash, too, so that checking their password takes as long.
+fn stored_hash(user: Option<&UserRow>) -> &str {
+    user.map_or(HASH_OF_UNKNOWN_USER, |user| &user.password)
+}
+
 /// `POST /api/authentication_token`
 /// Legacy API Platform JWT authentication (username only). Unlike Legacy PHP, refuses disabled users.
 pub async fn authentication_token(
     State(state): State<AppState>,
+    client: ClientAddress,
     MergePatchJson(payload): MergePatchJson<AuthTokenRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let query = format!("SELECT {USER_SELECT_COLUMNS} FROM koi_user WHERE username = $1");
@@ -56,14 +66,16 @@ pub async fn authentication_token(
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let Some(user) = user else {
+    let attempt = state
+        .login_limiter
+        .start(&client, Account::Entered(&payload.username))
+        .await?;
+    let is_right = verify_password(&payload.password, stored_hash(user.as_ref())).await;
+    // A disabled user gets the same answer as for a wrong password
+    let Some(user) = user.filter(|user| is_right && user.enabled) else {
         return Err(ApiError::unauthorized("Invalid credentials."));
     };
-
-    // A disabled user gets the same answer as for a wrong password
-    if !verify_password(&payload.password, &user.password).await || !user.enabled {
-        return Err(ApiError::unauthorized("Invalid credentials."));
-    }
+    attempt.succeeded();
 
     let token = issue_token(&state.jwt, &user)?;
 
@@ -74,6 +86,7 @@ pub async fn authentication_token(
 /// SPA login accepting username or email and rejecting disabled accounts (`enabled = false`).
 pub async fn spa_login(
     State(state): State<AppState>,
+    client: ClientAddress,
     cookies: LoginCookies,
     MergePatchJson(payload): MergePatchJson<LoginRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -90,13 +103,15 @@ pub async fn spa_login(
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let Some(user) = user else {
+    let attempt = state
+        .login_limiter
+        .start(&client, Account::Entered(identifier))
+        .await?;
+    let is_right = verify_password(&payload.password, stored_hash(user.as_ref())).await;
+    let Some(user) = user.filter(|_| is_right) else {
         return Err(ApiError::unauthorized("Invalid credentials."));
     };
-
-    if !verify_password(&payload.password, &user.password).await {
-        return Err(ApiError::unauthorized("Invalid credentials."));
-    }
+    attempt.succeeded();
 
     if !user.enabled {
         return Err(ApiError::forbidden("This account is disabled."));

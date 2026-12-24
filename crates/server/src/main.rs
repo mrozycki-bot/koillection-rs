@@ -132,6 +132,7 @@ async fn run_serve() -> anyhow::Result<()> {
     let config = AppConfig::from_env();
     config.check_app_secret()?;
     let security = Arc::new(config.request_security()?);
+    let trusted_proxies = Arc::new(config.trusted_proxies()?);
     if let Some(ref driver) = config.db_driver {
         if driver.contains("mysql") {
             tracing::warn!(
@@ -253,6 +254,8 @@ async fn run_serve() -> anyhow::Result<()> {
         jwt: Arc::new(jwt),
         config: shared_config,
         security,
+        trusted_proxies,
+        login_limiter: Arc::default(),
         import_drafts,
         import_tx,
         github_pages_tx,
@@ -267,7 +270,11 @@ async fn run_serve() -> anyhow::Result<()> {
         .with_context(|| format!("Failed to bind to {addr}"))?;
 
     tracing::info!("Listening on http://{addr}");
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
 
     Ok(())
 }

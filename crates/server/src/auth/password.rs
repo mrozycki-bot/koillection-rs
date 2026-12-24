@@ -1,6 +1,8 @@
 use std::borrow::Cow;
+use std::hint::black_box;
 use std::sync::LazyLock;
 use std::thread::available_parallelism;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 use argon2::{Argon2, PasswordHash, PasswordVerifier};
@@ -11,6 +13,9 @@ use tokio::sync::Semaphore;
 
 /// The cost Symfony uses.
 const BCRYPT_COST: u32 = 13;
+const BCRYPT_MIN_COST: u32 = 4;
+/// No password matches this, and checking takes as long as for a real hash.
+pub const HASH_OF_UNKNOWN_USER: &str = "";
 /// Hashes of earlier versions of this server; Symfony's have a higher cost.
 const EARLIER_HASH_PREFIX: &str = "$2y$10$";
 /// Bcrypt ignores everything after this.
@@ -57,6 +62,8 @@ pub async fn hash_password(plain: &str) -> Result<String> {
 
 /// Verifies a plaintext password against a stored hash of this server or the PHP version.
 /// Supports bcrypt (`$2y$`, `$2b$`, `$2a$`) and Argon2 (`$argon2id$`, `$argon2i$`, `$argon2d$`).
+/// A wrong password takes equally long for every hash, so use [`HASH_OF_UNKNOWN_USER`] when there
+/// is no user.
 pub async fn verify_password(plain: &str, hash: &str) -> bool {
     let (plain, hash) = (plain.to_string(), hash.to_string());
     run_hashing(move || verify_blocking(&plain, &hash))
@@ -86,32 +93,86 @@ fn hash_blocking(plain: &str) -> Result<String> {
 }
 
 fn verify_blocking(plain: &str, hash: &str) -> bool {
-    if plain.is_empty() {
-        return false;
+    let (is_right, work) = check(plain, hash);
+    if !is_right {
+        work.fill_up();
     }
+    is_right
+}
+
+/// What a check has cost so far.
+enum Work {
+    BcryptRounds(u64),
+    Argon2(Duration),
+}
+
+impl Work {
+    /// Makes every refused password take as long as one hash with the current cost. Otherwise the
+    /// time would tell whether a user exists, because older hashes are cheaper.
+    fn fill_up(self) {
+        match self {
+            Self::BcryptRounds(rounds) => missing_costs(rounds).for_each(burn),
+            // Its speed differs between computers, so this compares the times
+            Self::Argon2(argon2_time) => {
+                const PART_COST: u32 = 7;
+                const PARTS: u32 = 1 << (BCRYPT_COST - PART_COST);
+                let started = Instant::now();
+                for part in 1..=PARTS {
+                    burn(PART_COST);
+                    let elapsed = started.elapsed();
+                    if argon2_time + elapsed >= elapsed / part * PARTS {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The costs of the bcrypt hashes that together with `rounds` make up one with the current cost.
+fn missing_costs(rounds: u64) -> impl Iterator<Item = u32> {
+    let missing = (1_u64 << BCRYPT_COST).saturating_sub(rounds);
+    (BCRYPT_MIN_COST..=BCRYPT_COST).filter(move |cost| missing >> cost & 1 == 1)
+}
+
+fn burn(cost: u32) {
+    let _ = black_box(bcrypt::hash_with_salt("unused", cost, [0; 16]));
+}
+
+fn check(plain: &str, hash: &str) -> (bool, Work) {
+    // Also for unknown users, because it takes a while for very long passwords
+    let input = bcrypt_input(plain);
     let symfony_accepts_length = plain.len() <= MAX_PASSWORD_BYTES;
 
-    if hash.starts_with("$argon2") {
-        return symfony_accepts_length
-            && PasswordHash::new(hash).is_ok_and(|parsed| {
-                Argon2::default()
-                    .verify_password(plain.as_bytes(), &parsed)
-                    .is_ok()
-            });
+    if !plain.is_empty() && symfony_accepts_length && hash.starts_with("$argon2") {
+        let started = Instant::now();
+        let is_right = PasswordHash::new(hash).is_ok_and(|parsed| {
+            Argon2::default()
+                .verify_password(plain.as_bytes(), &parsed)
+                .is_ok()
+        });
+        return (is_right, Work::Argon2(started.elapsed()));
     }
 
-    if hash.starts_with("$2y$") || hash.starts_with("$2b$") || hash.starts_with("$2a$") {
-        let input = bcrypt_input(plain);
-        if symfony_accepts_length && bcrypt::verify(&*input, hash).unwrap_or(false) {
-            return true;
+    let mut rounds = 0;
+    let mut matches = |input: &str| match bcrypt::verify(input, hash) {
+        Ok(is_right) => {
+            rounds += hash
+                .parse::<bcrypt::HashParts>()
+                .map_or(0, |parts| 1_u64 << parts.get_cost());
+            is_right
         }
-        // Earlier versions of this server gave every password to bcrypt unchanged
-        return input != plain
-            && hash.starts_with(EARLIER_HASH_PREFIX)
-            && bcrypt::verify(plain, hash).unwrap_or(false);
-    }
-
-    false
+        Err(_) => false,
+    };
+    let is_bcrypt = ["$2y$", "$2b$", "$2a$"]
+        .iter()
+        .any(|prefix| hash.starts_with(prefix));
+    let is_right = !plain.is_empty()
+        && is_bcrypt
+        && (symfony_accepts_length && matches(&input)
+            // Earlier versions of this server gave every password to bcrypt unchanged
+            || input != plain && hash.starts_with(EARLIER_HASH_PREFIX) && matches(plain));
+    (is_right, Work::BcryptRounds(rounds))
 }
 
 /// What Symfony gives to bcrypt: a digest of passwords that bcrypt would cut off.
@@ -293,6 +354,36 @@ mod tests {
         let timer = started.elapsed();
         hashing.await.expect("task").expect("bcrypt hash");
         assert!(timer < started.elapsed() / 2);
+    }
+
+    #[test]
+    fn refusing_costs_the_same_for_every_bcrypt_hash() {
+        let hash = |cost| {
+            bcrypt::hash_with_salt("Password123!", cost, [7; 16])
+                .expect("bcrypt hash")
+                .format_for_version(bcrypt::Version::TwoY)
+        };
+        let too_long = "a1".repeat(2049);
+        for (plain, hash, expected_rounds) in [
+            ("WrongPassword1!", hash(13), 1 << 13),
+            ("WrongPassword1!", hash(10), 1 << 10),
+            ("WrongPassword1!", hash(4), 1 << 4),
+            // Also checked in the way of earlier versions
+            (&long(), hash(10), 2 << 10),
+            (&too_long, hash(10), 1 << 10),
+            (&too_long, hash(13), 0),
+            ("", hash(13), 0),
+            ("WrongPassword1!", HASH_OF_UNKNOWN_USER.to_string(), 0),
+            ("WrongPassword1!", "$2y$13$invalid".to_string(), 0),
+        ] {
+            let (is_right, Work::BcryptRounds(rounds)) = check(plain, &hash) else {
+                panic!("{hash} is not Argon2");
+            };
+            assert!(!is_right);
+            assert_eq!(rounds, expected_rounds, "{hash}");
+            let added: u64 = missing_costs(rounds).map(|cost| 1 << cost).sum();
+            assert_eq!(rounds + added, 1 << 13, "{hash}");
+        }
     }
 
     #[test]
