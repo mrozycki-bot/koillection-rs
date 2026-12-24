@@ -405,9 +405,13 @@ export class YewSpaAdapter implements AppAdapter {
     await expect(this.page.getByTestId('advanced-search-page')).toBeVisible();
   }
 
-  async runAdvancedSearch(): Promise<void> {
+  async runAdvancedSearch(name: string): Promise<void> {
     await this.page.goto('/advanced-item-search');
     await expect(this.page.getByTestId('advanced-search-page')).toBeVisible();
+    const filter = this.page.getByTestId('search-block-0').locator('.search-filter-row');
+    await filter.locator('select').nth(0).selectOption('name');
+    await filter.locator('select').nth(1).selectOption('contains');
+    await filter.locator('input').fill(name);
     const [resp] = await Promise.all([
       this.page.waitForResponse(
         (r) => r.url().endsWith('/api/advanced-searches/execute') && r.request().method() === 'POST'

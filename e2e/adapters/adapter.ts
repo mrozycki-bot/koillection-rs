@@ -64,7 +64,8 @@ export interface AppAdapter {
   quickSearch(term: string): Promise<void>;
   expectSearchResultVisible(name: string): Promise<void>;
   openAdvancedSearchPage(): Promise<void>;
-  runAdvancedSearch(): Promise<void>;
+  /** Runs a search for items whose name contains `name`. */
+  runAdvancedSearch(name: string): Promise<void>;
   openStatisticsPage(): Promise<void>;
 
   // Tools, Exports & Imports

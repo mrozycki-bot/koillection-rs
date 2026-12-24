@@ -308,9 +308,17 @@ export class LegacyPhpAdapter implements AppAdapter {
     await this.page.goto('/advanced-item-search');
   }
 
-  async runAdvancedSearch(): Promise<void> {
+  async runAdvancedSearch(name: string): Promise<void> {
     await this.page.goto('/advanced-item-search');
-    await this.page.locator('button[type="submit"]').first().click();
+    const filter = '#search_blocks_0_filters_0';
+    await this.selectOption(`${filter}_type`, 'name');
+    // The page loads these two fields after the type is chosen
+    await this.selectOption('select[name="search[blocks][0][filters][0][operator]"]', 'contains');
+    await this.page.locator('input[name="search[blocks][0][filters][0][value]"]').fill(name);
+    // The grid shows the name of an item only as the title of its image
+    await this.selectOption('#search_displayConfiguration_displayMode', 'list');
+    await this.page.locator('.content-block button[name="submit"]').click();
+    await expect(this.page.locator('.content-block h2.header')).toBeVisible();
   }
 
   async openStatisticsPage(): Promise<void> {

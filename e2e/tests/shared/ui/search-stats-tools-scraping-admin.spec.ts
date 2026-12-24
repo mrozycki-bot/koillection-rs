@@ -34,7 +34,7 @@ test.describe('@ui-search @ui-advanced-search @ui-statistics Search & Statistics
     await app.expectSearchResultVisible('Café Racer Vol. 1');
 
     await app.openAdvancedSearchPage();
-    await app.runAdvancedSearch();
+    await app.runAdvancedSearch('Racer');
     await expect(page.locator('body')).toContainText('Café Racer Vol. 1');
 
     await app.openStatisticsPage();
