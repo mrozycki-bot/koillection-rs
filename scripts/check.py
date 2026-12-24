@@ -8,6 +8,7 @@ Only the tests against Legacy PHP follow the same rule in both: they run when th
 itself changed.
 """
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -141,6 +142,17 @@ def describe(suite, reasons):
 def run(plan, image, args):
     failed = []
     stopped = threading.Event()
+    # The E2E tests start when this file is gone. Next to a build of all crates they would be so slow
+    # that they run into their time limits. Until then, their images and stacks can get ready.
+    cargo_runs = LOGS / "cargo-runs"
+    cargo_runs.touch()
+    environment = {**os.environ, "E2E_WAIT_WHILE_EXISTS": str(cargo_runs)}
+
+    def run_cargo_lane():
+        try:
+            run_lane(LANES[0])
+        finally:
+            cargo_runs.unlink()
 
     def run_lane(lane):
         for suite, command in lane.items():
@@ -151,7 +163,7 @@ def run(plan, image, args):
             with log.open("w") as output:
                 code = subprocess.run(
                     ["bash", "-euo", "pipefail", "-c", command.format(image=image, args=" ".join(args))],
-                    cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT).returncode
+                    cwd=ROOT, env=environment, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT).returncode
             if code:
                 failed.append(suite)
                 tail = "\n".join(log.read_text(errors="replace").splitlines()[-40:])
@@ -159,7 +171,8 @@ def run(plan, image, args):
             else:
                 print(f"passed {suite} in {time.monotonic() - start:.0f} s", flush=True)
 
-    threads = [threading.Thread(target=run_lane, args=(lane,)) for lane in LANES]
+    threads = [threading.Thread(target=run_cargo_lane)]
+    threads += [threading.Thread(target=run_lane, args=(lane,)) for lane in LANES[1:]]
     for thread in threads:
         thread.start()
     try:

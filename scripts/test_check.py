@@ -107,6 +107,21 @@ class PhpTests(unittest.TestCase):
                     self.assertNotIn("process.env.TARGET", text, "Rust-only tests belong into tests/rust/")
 
 
+class Running(unittest.TestCase):
+    def run_lanes(self, cargo, docker):
+        (check.ROOT / "target").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=check.ROOT / "target") as folder:
+            with mock.patch.object(check, "LOGS", Path(folder)), mock.patch("builtins.print"), \
+                    mock.patch.object(check, "LANES", [{"unit": cargo}, {"e2e": docker}]):
+                return check.run({"unit", "e2e"}, "dev", [])
+
+    def test_docker_checks_can_wait_for_cargo(self):
+        wait = 'folder=$(dirname "$E2E_WAIT_WHILE_EXISTS"); while [ -e "$E2E_WAIT_WHILE_EXISTS" ]; do sleep 0.05; done; '
+        self.assertEqual(self.run_lanes('sleep 0.3; touch "$(dirname "$E2E_WAIT_WHILE_EXISTS")/done"',
+                                        wait + 'test -e "$folder/done"'), [])
+        self.assertEqual(self.run_lanes("false", wait), ["unit"], "a failure of Cargo also ends the waiting")
+
+
 class ChangedPaths(unittest.TestCase):
     def setUp(self):
         # Git sets GIT_DIR in hooks and `rebase --exec`. The commands below would then change this repository.

@@ -72,4 +72,10 @@ for ((i = 2; i <= STACKS; i++)); do
 done
 
 docker exec "${RUNNER}" scripts/install.sh
+
+# Set by scripts/check.py while Cargo runs
+if [ -e "${E2E_WAIT_WHILE_EXISTS:-}" ]; then
+    echo "=== Waiting for Cargo ==="
+    while [ -e "${E2E_WAIT_WHILE_EXISTS}" ]; do sleep 1; done
+fi
 docker exec "${RUNNER}" npx playwright test "$@"
