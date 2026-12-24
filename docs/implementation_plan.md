@@ -49,8 +49,9 @@ During development, every commit must pass formatting, linting, and all tests th
 │   │   ├── adapter.ts          # Common behavioral UI Page-Object interface
 │   │   ├── legacy-php.ts       # Selectors & flows for Symfony/Twig/Materialize UI
 │   │   └── yew-spa.ts          # Selectors & flows for Yew WASM UI
-│   ├── tests/api/              # Identical /api/* & /api/metrics tests (Legacy API Platform contract only)
-│   └── tests/ui/               # Behavioral UI user-journey tests using AppAdapter
+│   ├── tests/shared/           # Tests that run against both: api/ (Legacy API Platform contract), ui/ (user journeys using AppAdapter)
+│   ├── tests/rust/             # Tests of koillection-rs only: api/, ui/
+│   └── fixtures/               # Helpers: shared/ for all tests, rust/ for tests/rust/ only
 └── Dockerfile                  # Production single-binary + WASM container
 ```
 
@@ -64,7 +65,7 @@ Create the `../koillection-rs` repository with the complete automated E2E test s
 ### Work Items
 - Initialize git repository at `../koillection-rs` with `e2e/` (Playwright + TypeScript) and `docker-compose.e2e.yml` supporting two profiles: `legacy-php` (builds from `../koillection`) and `rust-yew` (placeholder for Stage 2+).
 - Implement DB reset / fixture helpers so each spec starts from a clean or known state, and standardize `e2e/` on a `BASE_URL` env var (supporting local dev on `http://localhost:8080` and Docker containers on port `80` / `FRANKENPHP_SERVER_NAME`).
-- Implement **API E2E specs** (`e2e/tests/api/`, target-agnostic — strictly testing the existing Legacy API Platform contract so they run identically on PHP and Rust; all `PATCH` requests send `Content-Type: application/merge-patch+json`):
+- Implement **API E2E specs** (`e2e/tests/shared/api/`, target-agnostic — strictly testing the existing Legacy API Platform contract so they run identically on PHP and Rust; all `PATCH` requests send `Content-Type: application/merge-patch+json`):
   - `@api-auth`: `POST /api/authentication_token` (username-only auth, valid, invalid, missing — note that Legacy PHP's `api` firewall has no `user_checker` and does **not** reject `enabled = false`, so disabled-user rejection is tested in `@ui-auth` and, for koillection-rs only, in `@api-account-security` / `@ui-account-security`), unauthenticated 401 checks, public discovery endpoints (`GET /api`, `GET /api/docs`, `GET /api/index.json`).
   - `@api-users`: `GET /api/users`, `GET /api/users/{id}`, ownership isolation between two users.
   - `@api-collections`: CRUD (`PUT` merge semantics, `PATCH` with `application/merge-patch+json`, `skip_null_values: false`, Hydra pagination envelope), nested `parent`/`children`, `title` normalized search, `/collections/{id}/image` upload (multipart field `file`) and `"deleteImage": true` removal, visibility cascade. *(Template-linking via `itemsDefaultTemplate` is deferred to `@api-templates` in Stage 4.)*
@@ -76,7 +77,7 @@ Create the `../koillection-rs` repository with the complete automated E2E test s
   - `@api-albums`, `@api-photos`: CRUD, nesting, image uploads (field `file`; `"deleteImage": true` on `/api/albums` only — `Photo` has no `deleteImage` property on Legacy `/api/photos`). *(No search query params on Legacy `/api/albums` or `/api/photos`.)*
   - `@api-loans`, `@api-inventories`, `@api-logs`: Loans CRUD + `/loans/{id}/item`; Inventories **`GET` / `GET` collection / `DELETE` only** (matching Legacy PHP, which has no `POST /api/inventories`); Logs read-only (`GET` / `GET` collection, checking `App\Entity\*` `objectClass` and `objectDeleted`). *(Note: `DisplayConfiguration` has `operations: []` in Legacy PHP, so it is tested via UI specs rather than `@api-*`.)*
   - `@api-metrics`: `/api/metrics` **`404 Not Found`** when disabled (Legacy `AccessDeniedListener` converts `AccessDeniedHttpException` to `404`); toggles `enable-metrics = '1'` via the DB fixture helper (so it does not depend on Admin UI) and verifies `text/plain` Prometheus format, unprefixed metric names, and `_total` counters (including `used_disk_space_bytes_total`).
-- Implement `AppAdapter` interface + `LegacyPhpAdapter` and **Playwright UI E2E specs** (`e2e/tests/ui/`):
+- Implement `AppAdapter` interface + `LegacyPhpAdapter` and **Playwright UI E2E specs** (`e2e/tests/shared/ui/`):
   - `@ui-auth` (first-connection admin creation, login by username & email, disabled user rejected, logout)
   - `@ui-collections`, `@ui-items` (nested collections, root index display config, item CRUD, image upload, grid/list toggle, sorting including reserved labels)
   - `@ui-data`, `@ui-templates`, `@ui-signatures` (typed data, templates, choice lists, signatures gallery)

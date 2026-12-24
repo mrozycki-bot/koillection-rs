@@ -8,20 +8,15 @@ Only the tests against Legacy PHP follow the same rule in both: they run when th
 itself changed.
 """
 import argparse
-import json
-import os
-import posixpath
 import re
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "target" / "check"
-PLAYWRIGHT_IMAGE = re.search(r"image: (\S*/playwright:\S+)", (ROOT / "e2e/docker-compose.e2e.yml").read_text())[1]
 
 # --- What to run ---
 
@@ -59,7 +54,8 @@ FULL = set(SUITES) - {"php"} - set(INCLUDES.values())
 # --- Which paths need which suites ---
 
 # The first rule that matches a path counts. A path without a rule needs the full suite.
-# Changes to the PHP test suite are found separately, see php_suite().
+# Changes to the PHP test suite also run `php`, in addition to the rule.
+PHP_SUITE = r"e2e/(tests|fixtures)/shared/.*|e2e/adapters/legacy-php\.ts"
 RULES = [
     ("documentation", r"docs/.*|[^/]+\.md", set()),
     ("dependencies", r"Cargo\.lock|(.*/)?Cargo\.toml", FULL),
@@ -90,7 +86,7 @@ def rule_for(path):
     return "no rule for this path", FULL
 
 
-def decide(paths, php_paths=(), everything=False):
+def decide(paths, everything=False):
     """Returns {suite: {reason: [paths]}} for the suites to run."""
     reasons = {}
 
@@ -107,8 +103,9 @@ def decide(paths, php_paths=(), everything=False):
             name, suites = rule_for(path)
             for suite in suites - ALWAYS:
                 add(suite, name, path)
-    for path in sorted(set(paths) & set(php_paths)):
-        add("php", "PHP test suite", path)
+    for path in sorted(paths):
+        if re.fullmatch(PHP_SUITE, path):
+            add("php", "PHP test suite", path)
     for larger, smaller in INCLUDES.items():
         if larger in reasons:
             reasons.pop(smaller, None)
@@ -128,64 +125,6 @@ def changed_paths(base, head=None, cwd=ROOT):
     diff = git("diff", "--name-only", "--no-renames", "-z", base, *([head] if head else []), cwd=cwd)
     new = "" if head else git("ls-files", "--others", "--exclude-standard", "-z", cwd=cwd)
     return {path for path in (diff + new).split("\0") if path}
-
-
-# --- The PHP test suite ---
-
-
-def imports(path, read):
-    """The e2e/ files that `path` imports, directly or through other files."""
-    found, todo = set(), [path]
-    while todo:
-        current = todo.pop()
-        for target in re.findall(r"""(?:from|import)\s+['"](\.[^'"]+)['"]""", read(current)):
-            target = posixpath.normpath(posixpath.join(posixpath.dirname(current), target))
-            for candidate in (target + ".ts", target + "/index.ts"):
-                if candidate not in found and read(candidate):
-                    found.add(candidate)
-                    todo.append(candidate)
-    return found
-
-
-def php_suite(tests, read):
-    """The test files with PHP tests, the fixtures that they import, and the PHP adapter."""
-    fixtures = {f for test in tests for f in imports(test, read) if f.startswith("e2e/fixtures/")}
-    return set(tests) | fixtures | {"e2e/adapters/legacy-php.ts"}
-
-
-def php_paths(revisions):
-    """The files of the PHP test suite in all `revisions` together; None is the working tree."""
-    paths = set()
-    for revision in revisions:
-        with tempfile.TemporaryDirectory(prefix="koi-check-", dir=LOGS) as folder:
-            root = ROOT
-            if revision:
-                root = Path(folder)
-                archive = subprocess.run(["git", "archive", revision, "e2e"], cwd=ROOT, check=True, capture_output=True)
-                subprocess.run(["tar", "-x", "-C", folder], input=archive.stdout, check=True)
-
-            def read(path):
-                file = root / path
-                return file.read_text() if file.is_file() else ""
-
-            paths |= php_suite(list_php_tests(root / "e2e"), read)
-    return paths
-
-
-def list_php_tests(folder):
-    # The packages are always those of the working tree, also for an older revision
-    for parent in (folder, ROOT / "e2e"):
-        (parent / "node_modules").mkdir(exist_ok=True)
-    packages = "koillection_e2e_node_modules"
-    result = subprocess.run(
-        ["docker", "run", "--rm", "-e", "TARGET=legacy-php", "-w", "/work",
-         "-v", f"{folder}:/work", "-v", f"{packages}:/work/node_modules",
-         "-v", f"{ROOT}/e2e:/current", "-v", f"{packages}:/current/node_modules", PLAYWRIGHT_IMAGE,
-         "sh", "-c", "/current/scripts/install.sh >&2 && npx playwright test --list --reporter=json"],
-        capture_output=True, text=True)
-    if result.returncode:
-        sys.exit(f"Could not list the PHP tests:\n{result.stderr}{result.stdout}")
-    return {f"e2e/tests/{suite['file']}" for suite in json.loads(result.stdout)["suites"]}
 
 
 # --- Running ---
@@ -246,10 +185,7 @@ def main():
 
     base = git("merge-base", options.base, options.head or "HEAD").strip()
     changed = changed_paths(base, options.head)
-    php = set()
-    if any(re.match(r"e2e/(tests|fixtures|adapters)/", path) for path in changed):
-        php = php_paths([base, options.head])
-    plan = decide(changed, php, everything=options.mode == "all")
+    plan = decide(changed, everything=options.mode == "all")
 
     print(f"{len(changed)} changed files since {base[:7]}")
     for suite in SUITES:

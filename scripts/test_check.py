@@ -12,8 +12,8 @@ ALWAYS = {"tool-tests", "fmt", "clippy", "clippy-web"}
 FULL = ALWAYS | {"unit", "typecheck", "e2e", "nix", "mysql", "drop-in"}
 
 
-def suites(*paths, php=()):
-    return set(check.decide(set(paths), php))
+def suites(*paths):
+    return set(check.decide(set(paths)))
 
 
 class Rules(unittest.TestCase):
@@ -41,8 +41,11 @@ class Rules(unittest.TestCase):
             "crates/shared/src/dto/item.rs": server,
             "crates/web/src/pages/login.rs": {"unit-web", "e2e"},
             "crates/web/styles.css": {"unit-web", "e2e"},
-            "e2e/tests/api/features.spec.ts": {"typecheck", "e2e-files"},
-            "e2e/fixtures/db.ts": {"typecheck", "e2e"},
+            "e2e/tests/rust/api/features.spec.ts": {"typecheck", "e2e-files"},
+            "e2e/tests/shared/api/features.spec.ts": {"typecheck", "e2e-files", "php"},
+            "e2e/fixtures/rust/db.ts": {"typecheck", "e2e"},
+            "e2e/fixtures/shared/db.ts": {"typecheck", "e2e", "php"},
+            "e2e/adapters/legacy-php.ts": {"typecheck", "e2e", "php"},
             "e2e/adapters/yew-spa.ts": {"typecheck", "e2e"},
             "e2e/scripts/test-parallel.sh": {"e2e"},
             "e2e/docker-compose.parallel.yml": {"e2e"},
@@ -68,7 +71,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(suites(), set())
 
     def test_larger_suites_replace_the_smaller_ones(self):
-        both = suites("crates/web/src/app.rs", "crates/server/src/lib.rs", "e2e/tests/ui/features.spec.ts")
+        both = suites("crates/web/src/app.rs", "crates/server/src/lib.rs", "e2e/tests/rust/ui/features.spec.ts")
         self.assertEqual(both, ALWAYS | {"unit", "e2e", "drop-in", "typecheck"})
 
     def test_full_run_does_not_select(self):
@@ -77,31 +80,31 @@ class Rules(unittest.TestCase):
 
 
 class PhpTests(unittest.TestCase):
-    FILES = {
-        "e2e/tests/api/shared.spec.ts": "import { a } from '../../fixtures/api-client';\nimport { b } from '../../fixtures/bulk';",
-        "e2e/tests/api/rust-only.spec.ts": "import { a } from '../../fixtures/media';",
-        "e2e/fixtures/api-client.ts": "import { test } from '@playwright/test';",
-        "e2e/fixtures/bulk.ts": "import {\n  getPool,\n} from './db';",
-        "e2e/fixtures/db.ts": "export {};",
-        "e2e/fixtures/media.ts": "export {};",
-    }
-
-    def setUp(self):
-        self.suite = check.php_suite({"e2e/tests/api/shared.spec.ts"}, lambda path: self.FILES.get(path, ""))
-
     def test_changes_to_the_php_suite_run_it(self):
-        for path in ("e2e/tests/api/shared.spec.ts", "e2e/fixtures/api-client.ts", "e2e/fixtures/db.ts",
-                     "e2e/adapters/legacy-php.ts"):
+        for path in ("e2e/tests/shared/api/features.spec.ts", "e2e/fixtures/shared/db.ts", "e2e/adapters/legacy-php.ts"):
             with self.subTest(path):
-                self.assertIn("php", suites(path, php=self.suite))
-                self.assertIn("php", check.decide({path}, self.suite, everything=True))
+                self.assertIn("php", suites(path))
+                self.assertIn("php", check.decide({path}, everything=True))
 
     def test_other_changes_do_not(self):
-        for path in ("e2e/tests/api/rust-only.spec.ts", "e2e/fixtures/media.ts", "e2e/adapters/yew-spa.ts",
+        for path in ("e2e/tests/rust/api/features.spec.ts", "e2e/fixtures/rust/db.ts", "e2e/adapters/yew-spa.ts",
                      "crates/server/src/routes/items.rs", "Cargo.lock", "unknown"):
             with self.subTest(path):
-                self.assertNotIn("php", suites(path, php=self.suite))
-                self.assertNotIn("php", check.decide({path}, self.suite, everything=True))
+                self.assertNotIn("php", suites(path))
+                self.assertNotIn("php", check.decide({path}, everything=True))
+
+    def test_folders_of_the_e2e_tests(self):
+        """Every test and fixture is in shared/ or rust/, and shared/ does not depend on rust/."""
+        for path in (check.ROOT / "e2e").glob("[tf]*/**/*.ts"):
+            name = path.relative_to(check.ROOT / "e2e").as_posix()
+            if not name.startswith(("tests/", "fixtures/")):
+                continue
+            with self.subTest(name):
+                self.assertRegex(name, r"^(tests/(shared|rust)/(api|ui)/[^/]+\.spec\.ts|fixtures/(shared|rust)/[^/]+\.ts)$")
+                if "/shared/" in name:
+                    text = path.read_text()
+                    self.assertNotRegex(text, r"""['"]\.[^'"]*/rust/""", "shared code imports Rust-only code")
+                    self.assertNotIn("process.env.TARGET", text, "Rust-only tests belong into tests/rust/")
 
 
 class ChangedPaths(unittest.TestCase):

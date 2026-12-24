@@ -28,8 +28,9 @@ During development, every commit must pass formatting, linting, and all tests th
 
 ## 4. E2E Regression Gate
 - All E2E tests specified for the current stage **and all E2E tests from every previous stage** must pass against the Rust version, in the full run on the squashed and rebased commit. If `staging` moves again, the full run is repeated.
-- The tests against Legacy PHP (`just test-php`) are not part of verification. They must pass only when a change modifies the PHP test suite: the test files with at least one test that runs with `TARGET=legacy-php`, the fixtures that these files import, and `e2e/adapters/legacy-php.ts`. `just check-affected` and `just check-all` find this out and then run them.
+- The tests against Legacy PHP (`just test-php`) are not part of verification. They must pass only when a change modifies the PHP test suite: `e2e/tests/shared/`, `e2e/fixtures/shared/` and `e2e/adapters/legacy-php.ts`. `just check-affected` and `just check-all` find this out and then run them.
 - **Never** add `#[ignore]`, `.skip()`, `.fixme()`, loosen assertions, or delete/modify existing E2E test expectations to make a stage pass. If a test fails, fix the implementation. If a genuine bug in a Stage 1 test is discovered, verify the fix against the Legacy PHP instance first and confirm both implementations pass.
+- Tests of koillection-rs only are in `e2e/tests/rust/`, and helpers that only they use in `e2e/fixtures/rust/`. The `shared/` folders never import from them. Work on Rust-only code must not need a change in `shared/`: change it only to add or correct a comparison with Legacy PHP.
 - Not running unselected tests during development is not skipping.
 
 ## 5. Database & Drop-In Parity

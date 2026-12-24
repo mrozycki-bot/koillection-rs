@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn verifies_legacy_php_e2e_bcrypt_hash() {
-        // Exact hash from e2e/fixtures/db.ts for "Password123!"
+        // Exact hash from e2e/fixtures/shared/db.ts for "Password123!"
         let legacy_hash = "$2y$10$9DxLbrCAxYdK3k82uj5T8eM24emT.8sRnw6chEgzu88QfqWcebeVS";
         assert!(verify_blocking("Password123!", legacy_hash));
         assert!(!verify_blocking("WrongPassword1!", legacy_hash));

@@ -15,6 +15,8 @@ if (stacks > 0) {
 
 export default defineConfig({
   testDir: './tests',
+  // tests/rust checks what Legacy PHP does not have, or does in another way
+  testIgnore: process.env.TARGET === 'rust-yew' ? [] : '**/tests/rust/**',
   fullyParallel: stacks > 0,
   workers: stacks || 1,
   retries: 0,
@@ -31,11 +33,11 @@ export default defineConfig({
   projects: [
     {
       name: 'api',
-      testDir: './tests/api',
+      testMatch: '**/tests/*/api/*.spec.ts',
     },
     {
       name: 'ui',
-      testDir: './tests/ui',
+      testMatch: '**/tests/*/ui/*.spec.ts',
       use: {
         browserName: 'chromium',
       },

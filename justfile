@@ -96,11 +96,11 @@ test-rust-dev *args:
 
 # Run only API E2E tests against target (legacy-php or rust-yew)
 test-api target="legacy-php" *args:
-    @if [ "{{target}}" = "rust-yew" ]; then just test-rust tests/api {{args}}; else just test-php tests/api {{args}}; fi
+    @if [ "{{target}}" = "rust-yew" ]; then just test-rust --project api {{args}}; else just test-php --project api {{args}}; fi
 
 # Run only UI E2E tests against target (legacy-php or rust-yew)
 test-ui target="legacy-php" *args:
-    @if [ "{{target}}" = "rust-yew" ]; then just test-rust tests/ui {{args}}; else just test-php tests/ui {{args}}; fi
+    @if [ "{{target}}" = "rust-yew" ]; then just test-rust --project ui {{args}}; else just test-php --project ui {{args}}; fi
 
 # --- Stage 12 Drop-In & Migration Verification ---
 
