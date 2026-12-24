@@ -897,6 +897,24 @@ test.describe('@api-github-export GitHub Pages export', () => {
     expect(repo.content()).not.toContain('KIND-TAG');
   });
 
+  test('shows the entries of a list field @api-github-export', async () => {
+    await created(
+      client.post('/api/data', {
+        item: `/api/items/${itemId}`,
+        label: 'Languages',
+        value: JSON.stringify(['English, UK', 'Polish']),
+        type: 'list',
+        visibility: 'public',
+      })
+    );
+    const repo = new RemoteRepo('site');
+    allowKey(await generateKey());
+    await configure(repo);
+
+    expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
+    expect(repo.content()).toContain('<li>English, UK</li><li>Polish</li>');
+  });
+
   test('publishes images without metadata and reports the skipped ones @api-github-export', async () => {
     const album = await created(
       client.post('/api/albums', { title: 'Trips', visibility: 'public' })

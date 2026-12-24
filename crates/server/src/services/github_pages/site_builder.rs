@@ -4,8 +4,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
-use koillection_shared::{GitHubPagesExportStatsDto, GitHubPagesSkippedFileDto};
+use koillection_shared::{list_entries, GitHubPagesExportStatsDto, GitHubPagesSkippedFileDto};
 use serde::Serialize;
+use serde_json::value::RawValue;
 
 use crate::services::github_pages::image_metadata::{detect, remove_metadata, DETECT_BYTES};
 use crate::services::github_pages::page_time::time_element;
@@ -1406,15 +1407,47 @@ fn render_data_table(
                 let val = d.value.as_deref().unwrap_or("0");
                 s.push_str(&format!("{} / 10", esc(val)));
             }
-            _ => {
-                let val = d.value.as_deref().unwrap_or("");
-                s.push_str(&esc(val).replace('\n', "<br>"));
-            }
+            "list" | "choice-list" => s.push_str(&render_list(d.value.as_deref().unwrap_or(""))),
+            _ => s.push_str(&esc_lines(d.value.as_deref().unwrap_or(""))),
         }
         s.push_str("</dd></div>");
     }
     s.push_str("</dl></section>");
     s
+}
+
+/// Several entries as a list and a single one as plain text, like Legacy PHP.
+fn render_list(value: &str) -> String {
+    let entries = list_entries(value)
+        .or_else(|| text_and_number_entries(value))
+        .unwrap_or_else(|| vec![value.to_string()]);
+    match entries.as_slice() {
+        [] => String::new(),
+        [entry] => esc_lines(entry),
+        _ => {
+            let entries: String = entries
+                .iter()
+                .map(|entry| format!("<li>{}</li>", esc_lines(entry)))
+                .collect();
+            format!("<ul class=\"datum-entries\">{entries}</ul>")
+        }
+    }
+}
+
+/// Entries of a JSON array of texts and numbers. Numbers stay as they are written, so that large
+/// ones keep all digits. `None` if there is any other entry.
+fn text_and_number_entries(value: &str) -> Option<Vec<String>> {
+    serde_json::from_str::<Vec<&RawValue>>(value)
+        .ok()?
+        .into_iter()
+        .map(|entry| match entry.get() {
+            text if text.starts_with('"') => serde_json::from_str(text).ok(),
+            number if number.starts_with(|c: char| c == '-' || c.is_ascii_digit()) => {
+                Some(number.to_string())
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn sanitize_hex_color(raw: &str) -> String {
@@ -1454,6 +1487,11 @@ fn esc(s: &str) -> String {
         }
     }
     out
+}
+
+/// Escaped text that keeps its line breaks.
+fn esc_lines(s: &str) -> String {
+    esc(s).replace('\n', "<br>")
 }
 
 const STATIC_CSS: &str = r#":root {
@@ -1656,6 +1694,7 @@ a:hover { text-decoration: underline; }
 }
 .datum-row dt { font-weight: 600; color: var(--muted); }
 .datum-row dd { margin: 0; }
+.datum-entries { margin: 0; padding-left: 1.25rem; }
 .datum-img { max-width: 240px; max-height: 180px; border-radius: 6px; border: 1px solid var(--border); }
 .wish-list { display: flex; flex-direction: column; gap: 1rem; }
 .wish-card {
@@ -2120,5 +2159,74 @@ mod tests {
         );
         let page = fs::read_to_string(out.join("items/item-1/index.html")).unwrap();
         assert!(!page.contains("beach.avif"));
+    }
+
+    #[test]
+    fn lists_show_their_entries() {
+        for (value, expected) in [
+            // Several entries, in the stored order
+            (
+                r#"["C, D","A"]"#,
+                r#"<ul class="datum-entries"><li>C, D</li><li>A</li></ul>"#,
+            ),
+            (
+                r#"["caf\u00e9","<b>x</b>"]"#,
+                r#"<ul class="datum-entries"><li>café</li><li>&lt;b&gt;x&lt;/b&gt;</li></ul>"#,
+            ),
+            // One or none
+            (r#"["One, <i>"]"#, "One, &lt;i&gt;"),
+            ("[]", ""),
+            ("", ""),
+            // Not JSON
+            ("Red; <Blue>\nGreen", "Red; &lt;Blue&gt;<br>Green"),
+            // Numbers keep their digits
+            (
+                r#"["a", -1, 2.50, 12345678901234567890123]"#,
+                "<ul class=\"datum-entries\"><li>a</li><li>-1</li><li>2.50</li>\
+                 <li>12345678901234567890123</li></ul>",
+            ),
+            ("[7]", "7"),
+            // Other contents are shown as they are stored
+            (r#"["a",null]"#, "[&quot;a&quot;,null]"),
+            ("[1,true]", "[1,true]"),
+            (r#"[["a"],"b"]"#, "[[&quot;a&quot;],&quot;b&quot;]"),
+            (r#"{"a":"<b>"}"#, "{&quot;a&quot;:&quot;&lt;b&gt;&quot;}"),
+        ] {
+            assert_eq!(render_list(value), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn item_and_collection_pages_show_lists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut dataset = sample_dataset();
+        let datum = dataset.items[0].data[0].clone();
+        let list = |datum_type: &str, value: Option<&str>| ExportDatum {
+            datum_type: datum_type.to_string(),
+            value: value.map(str::to_string),
+            ..datum.clone()
+        };
+        dataset.items[0].data = vec![
+            list("choice-list", Some(r#"["Mint","Boxed"]"#)),
+            list("list", None),
+        ];
+        dataset.collections[0].data = vec![list("list", Some(r#"["A, B","C"]"#))];
+        let options = SiteBuildOptions {
+            site_title: String::new(),
+            username: "alice".to_string(),
+            custom_domain: None,
+            image_mode: ImageMode::Full,
+            interactive_js: true,
+            skipped_non_public: 0,
+            generated_at: Utc::now(),
+        };
+        build_static_site(&dataset, tmp.path(), &tmp.path().join("out"), &options).unwrap();
+
+        let page = |path: &str| fs::read_to_string(tmp.path().join("out").join(path)).unwrap();
+        let item = page("items/item-1/index.html");
+        assert!(item.contains("<li>Mint</li><li>Boxed</li></ul></dd>"));
+        assert!(item.contains("<dd></dd>"));
+        let collection = page("collections/col-1/index.html");
+        assert!(collection.contains("<li>A, B</li><li>C</li></ul></dd>"));
     }
 }
