@@ -10,8 +10,9 @@ mod image_metadata;
 mod page_time;
 pub mod site_builder;
 mod site_sync;
+mod waiting_exports;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
@@ -49,6 +50,7 @@ use crate::services::github_pages::git_runner::{remove_stale_work_dirs, WorkDir}
 use crate::services::github_pages::git_server_rules::GitServerRules;
 use crate::services::github_pages::host_key::HostKey;
 use crate::services::github_pages::site_builder::{build_static_site, ImageMode, SiteBuildOptions};
+use crate::services::github_pages::waiting_exports::WaitingExports;
 
 #[derive(Debug, Clone)]
 pub enum GitHubPagesJobMessage {
@@ -989,7 +991,7 @@ pub async fn run_github_pages_worker(
 ) {
     recover_interrupted_exports(&pool, &std::env::temp_dir()).await;
 
-    let mut pending: HashMap<String, Instant> = HashMap::new();
+    let mut waiting = WaitingExports::default();
     let running = RunningExports::default();
     let mut tick = tokio::time::interval(Duration::from_secs(2));
 
@@ -1010,30 +1012,23 @@ pub async fn run_github_pages_worker(
                         {
                             if enabled && !repo_url.trim().is_empty() {
                                 let delay = Duration::from_secs(debounce_secs.clamp(5, 3600) as u64);
-                                pending.insert(owner_id, Instant::now() + delay);
+                                waiting.content_changed(owner_id, delay, Instant::now());
                             }
                         }
                     }
                     GitHubPagesJobMessage::ManualExport { owner_id } => {
-                        pending.insert(owner_id, Instant::now());
+                        waiting.manual_requested(owner_id, Instant::now());
                     }
                 }
             }
             _ = tick.tick() => {
-                let now = Instant::now();
-                let due: Vec<String> = pending
-                    .iter()
-                    .filter(|(_, deadline)| **deadline <= now)
-                    .map(|(owner_id, _)| owner_id.clone())
-                    .collect();
-
-                for owner_id in due {
+                for owner_id in waiting.due(Instant::now()) {
                     let Some(running_export) = running.start(&owner_id) else {
-                        // Already exporting this user; keep pending so it re-runs right after
+                        // Already exporting this user; keep it waiting so it re-runs right after
                         continue;
                     };
 
-                    pending.remove(&owner_id);
+                    waiting.remove(&owner_id);
 
                     let pool_c = pool.clone();
                     let config_c = Arc::clone(&config);

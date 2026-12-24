@@ -676,6 +676,26 @@ test.describe('@api-github-export GitHub Pages export', () => {
     expect([...repo.files().keys()]).not.toContain(page);
   });
 
+  test('edits do not postpone a manual export @api-github-export', async () => {
+    const repo = new RemoteRepo('site');
+    allowKey(await generateKey());
+    await configure(repo, { automatic: true });
+
+    let done = false;
+    const result = runExport().finally(() => {
+      done = true;
+    });
+    // More often than the delay of 5 seconds
+    while (!done) {
+      expect((await client.patch(`/api/items/${itemId}`, { name: 'Dune 2' })).status()).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    expect(await result).toMatchObject({ lastExportStatus: 'success' });
+    // The edits during the export lead to another one
+    expect(await exportAfter(async () => {})).toMatchObject({ lastExportStatus: 'success' });
+    expect(repo.content()).toContain('Dune 2');
+  });
+
   test('commits only pages that changed apart from their time @api-github-export', async () => {
     const shelf = `/api/collections/${collectionId}`;
     const twins: string[] = [];
