@@ -103,4 +103,28 @@ test.describe('@ui-account-security Sessions in the web app', () => {
     await app.logout();
     await app.expectOnLoginPage();
   });
+
+  test('the admin role is locked only on your own account @ui-account-security', async ({
+    page,
+  }) => {
+    const admin = await seedUser({ username: 'admin', roles: ['ROLE_ADMIN'] });
+    const other = await seedUser({ username: 'other', roles: ['ROLE_ADMIN'] });
+    await loginAndLoadStartPage(page, admin.username, admin.password);
+    const role = page.getByTestId('admin-user-is-admin');
+    const help = page.getByTestId('admin-user-own-role-help');
+
+    await page.goto(`/admin/users/${admin.id}/edit`);
+    await expect(role).toBeChecked();
+    await expect(role).toBeDisabled();
+    await expect(help).toBeVisible();
+
+    await page.goto(`/admin/users/${other.id}/edit`);
+    await expect(role).toBeChecked();
+    await expect(role).toBeEnabled();
+    await expect(help).toHaveCount(0);
+
+    await page.goto('/admin/users/add');
+    await expect(role).toBeEnabled();
+    await expect(help).toHaveCount(0);
+  });
 });

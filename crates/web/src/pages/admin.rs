@@ -397,9 +397,11 @@ struct AdminUserFormInnerProps {
 
 #[function_component(AdminUserForm)]
 fn admin_user_form(props: &AdminUserFormInnerProps) -> Html {
+    let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
     let navigator = use_navigator().expect("Navigator must be available");
     let page_open = use_page_open();
     let saved = props.user.as_ref();
+    let is_own_account = saved.is_some_and(|u| auth.user.as_ref().is_some_and(|me| me.id == u.id));
 
     let username = use_state(|| saved.map(|u| u.username.clone()).unwrap_or_default());
     let email = use_state(|| saved.map(|u| u.email.clone()).unwrap_or_default());
@@ -559,12 +561,18 @@ fn admin_user_form(props: &AdminUserFormInnerProps) -> Html {
                             type="checkbox"
                             data-testid="admin-user-is-admin"
                             checked={*is_admin_role}
+                            disabled={is_own_account}
                             onchange={Callback::from(move |e: Event| {
                                 is_admin_role.set(e.target_unchecked_into::<HtmlInputElement>().checked());
                             })}
                         />
                         {"Administrator (ROLE_ADMIN)"}
                     </label>
+                    if is_own_account {
+                        <small class="text-muted" data-testid="admin-user-own-role-help">
+                            {"You cannot remove your own administrator role. Another administrator can do it."}
+                        </small>
+                    }
                 </div>
 
                 <div class="action-group">

@@ -276,6 +276,87 @@ test.describe('@api-account-security Disabled users & ended logins', () => {
     }
   });
 
+  test('admins cannot remove their own admin role @api-account-security', async ({
+    playwright,
+  }) => {
+    const admins = [
+      await seedUser({ username: 'admin1', roles: ['ROLE_ADMIN'] }),
+      await seedUser({ username: 'admin2', roles: ['ROLE_ADMIN'] }),
+    ];
+    const sessions = [await newContext(playwright), await newContext(playwright)];
+    await signIn(sessions[0], 'admin1');
+    await signIn(sessions[1], 'admin2');
+    const setRoles = (actor: number, target: number, roles: string[]) =>
+      sessions[actor].patch(`/api/admin/users/${admins[target].id}`, { data: { roles } });
+    const adminNames = async () => {
+      const res = await getPool().query(
+        `SELECT username FROM koi_user WHERE roles::text LIKE '%"ROLE_ADMIN"%' ORDER BY username`
+      );
+      return res.rows.map((row) => row.username);
+    };
+
+    const refused = [
+      await setRoles(0, 0, ['ROLE_USER']),
+      await setRoles(0, 0, []),
+      await sessions[0].put(`/api/admin/users/${admins[0].id}`, { data: { roles: ['ROLE_USER'] } }),
+    ];
+    for (const res of refused) {
+      expect(res.status()).toBe(422);
+      expect(await violationPaths(res)).toEqual(['roles']);
+    }
+    expect(await adminNames()).toEqual(['admin1', 'admin2']);
+
+    // Other changes of the own account still work
+    expect((await setRoles(0, 0, ['ROLE_ADMIN', 'ROLE_USER'])).status()).toBe(200);
+
+    for (let round = 0; round < 10; round++) {
+      const own = await Promise.all([setRoles(0, 0, []), setRoles(1, 1, [])]);
+      expect(own.map((res) => res.status())).toEqual([422, 422]);
+      expect(await adminNames()).toEqual(['admin1', 'admin2']);
+
+      // Two admins demoting each other at the same time must leave one of them
+      const other = await Promise.all([setRoles(0, 1, []), setRoles(1, 0, [])]);
+      expect(other.map((res) => res.status()).sort()).toEqual([200, 403]);
+      expect(await adminNames()).toHaveLength(1);
+      await getPool().query(`UPDATE koi_user SET roles = '["ROLE_ADMIN"]'`);
+    }
+
+    expect((await setRoles(0, 1, ['ROLE_USER'])).status()).toBe(200);
+    expect(await adminNames()).toEqual(['admin1']);
+  });
+
+  test('a user who becomes an admin during their deletion is kept @api-account-security', async ({
+    playwright,
+  }) => {
+    await seedUser({ username: 'admin', roles: ['ROLE_ADMIN'] });
+    const alice = await seedUser({ username: 'alice' });
+    const session = await newContext(playwright);
+    await signIn(session, 'admin');
+
+    // Hold the row, so that the deletion has to wait until the new role is stored
+    const client = await getPool().connect();
+    let running: Promise<APIResponse>;
+    try {
+      await client.query('BEGIN');
+      await client.query(`UPDATE koi_user SET roles = '["ROLE_ADMIN"]' WHERE id = $1`, [alice.id]);
+      running = session.delete(`/api/admin/users/${alice.id}`);
+      await expect
+        .poll(async () => {
+          const res = await getPool().query(
+            `SELECT COUNT(*)::int AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock'`
+          );
+          return res.rows[0].waiting;
+        })
+        .toBe(1);
+      await client.query('COMMIT');
+    } finally {
+      client.release();
+    }
+    expect((await running).status()).toBe(403);
+    const left = await getPool().query('SELECT id FROM koi_user WHERE id = $1', [alice.id]);
+    expect(left.rows).toHaveLength(1);
+  });
+
   test('exports are skipped and imports fail once the owner is disabled @api-account-security', async ({
     playwright,
   }) => {

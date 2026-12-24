@@ -350,7 +350,8 @@ pub async fn create_user(
 }
 
 /// `PUT /api/admin/users/{id}` and `PATCH /api/admin/users/{id}`
-/// Refuses to disable the acting admin, so there is always an enabled admin left to undo it.
+/// Refuses to disable the acting admin or to remove their admin role, so there is always an enabled
+/// admin left to undo a change.
 pub async fn update_user(
     State(state): State<AppState>,
     admin: AdminUser,
@@ -442,10 +443,27 @@ pub async fn update_user(
     };
 
     let enabled = payload.enabled.unwrap_or(existing.enabled);
-    // This also protects the last enabled admin: whoever disables another admin is, as checked
-    // under the lock above, an enabled admin who remains.
-    if !enabled && existing.id == admin.user.id {
-        violations.push(violation("enabled", "You cannot disable your own account."));
+    let roles = match payload.roles {
+        Some(mut r) => {
+            if !r.iter().any(|x| x == "ROLE_USER") {
+                r.push("ROLE_USER".to_string());
+            }
+            r
+        }
+        None => existing.effective_roles(),
+    };
+    // This also protects the last enabled admin: whoever disables or demotes another admin is, as
+    // checked under the lock above, an enabled admin who remains.
+    if existing.id == admin.user.id {
+        if !enabled {
+            violations.push(violation("enabled", "You cannot disable your own account."));
+        }
+        if !roles.iter().any(|r| r == "ROLE_ADMIN") {
+            violations.push(violation(
+                "roles",
+                "You cannot remove your own administrator role.",
+            ));
+        }
     }
 
     if !violations.is_empty() {
@@ -484,15 +502,6 @@ pub async fn update_user(
         }
     }
 
-    let roles = match payload.roles {
-        Some(mut r) => {
-            if !r.iter().any(|x| x == "ROLE_USER") {
-                r.push("ROLE_USER".to_string());
-            }
-            r
-        }
-        None => existing.effective_roles(),
-    };
     let roles_json = serde_json::json!(roles);
     let now = Utc::now().naive_utc();
 
@@ -537,10 +546,19 @@ pub async fn delete_user(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     let target_id = id.trim().to_string();
-    let select_query = format!("SELECT {USER_SELECT_COLUMNS} FROM koi_user WHERE id = $1");
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|err| ApiError::internal(format!("Failed to start transaction: {err}")))?;
+
+    // The lock keeps the user from becoming an admin during the delete. It is the only user row
+    // locked here, so this cannot deadlock with `update_user`, which locks several.
+    let select_query =
+        format!("SELECT {USER_SELECT_COLUMNS} FROM koi_user WHERE id = $1 FOR UPDATE");
     let target = sqlx::query_as::<_, UserRow>(&select_query)
         .bind(&target_id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
         .ok_or_else(|| ApiError::not_found("User not found"))?;
@@ -548,12 +566,6 @@ pub async fn delete_user(
     if !can_delete_user(&target.roles.0) {
         return Err(ApiError::forbidden("Admin users cannot be deleted."));
     }
-
-    let mut tx = state
-        .pool
-        .begin()
-        .await
-        .map_err(|err| ApiError::internal(format!("Failed to start transaction: {err}")))?;
 
     // 1. Break circular FK with koi_display_configuration (UserListener::preRemove)
     sqlx::query(
