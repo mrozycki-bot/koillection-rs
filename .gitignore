@@ -11,6 +11,9 @@
 /e2e/test-results
 /e2e/.env
 
+# Python (scripts/)
+__pycache__/
+
 # OS / Editors
 .DS_Store
 .idea/

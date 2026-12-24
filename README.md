@@ -172,6 +172,12 @@ Add `koillection-rs` to your NixOS flake inputs and import `inputs.koillection-r
 ## Development & Verification Recipes (`just`)
 
 ```bash
+# During development: run only the test suites that your changes can affect (--dry-run only lists them)
+just check-affected
+
+# Before merging: run every suite on the final commit
+just check-all
+
 # Run full E2E test suite against Rust rewrite, on the stack of `just rust-up`
 just test-rust
 
@@ -200,6 +206,8 @@ just nix-build koillection-server
 # Empty the Nix cache volume, nix_koillection_cache (the next build starts from scratch)
 just nix-gc
 ```
+
+`check-affected` and `check-all` print the result of each suite and write the complete output to `target/check/`. The tests against Legacy PHP are not part of either, unless a change modifies them. `CONTRIBUTING.md` explains when to use which. Both need Python 3 and the free ports 8081, 8082 and 18082 when they run the drop-in and MySQL tests.
 
 `test-rust-parallel` and `test-rust-dev` build the image, start their stacks, run the tests and remove everything again. They use no host ports and do not touch a stack started with `just rust-up`. Both accept Playwright arguments, for example `just test-rust-dev tests/api/features.spec.ts`. The number of stacks is 4; set `E2E_STACKS` to change it. Docker needs about 8 GB of memory.
 

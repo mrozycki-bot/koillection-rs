@@ -2,14 +2,31 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 compose := "docker compose -f e2e/docker-compose.e2e.yml"
 
+git_dir := `git rev-parse --path-format=absolute --git-common-dir`
+
+# The source of Legacy PHP: next to the main checkout, also when this is a linked worktree
+export LEGACY_PHP_DIR := env("LEGACY_PHP_DIR", parent_directory(parent_directory(git_dir)) / "koillection")
+
 # Always use a git+file: flake reference here. `path:` copies the whole folder,
 # including the multi-GB target/, into the Nix store on every source change.
-nix_docker := "docker run --rm -v '" + justfile_directory() + ":/src:ro' -v nix_koillection_cache:/nix nixos/nix:latest nix --extra-experimental-features 'nix-command flakes'"
-nix_flake := "git+file:///src"
+# The folder keeps its path in the container and the Git folder is mounted too, because the .git
+# file of a linked worktree points there.
+nix_docker := "docker run --rm -v '" + justfile_directory() + ":" + justfile_directory() + ":ro' -v '" + git_dir + ":" + git_dir + ":ro' -v nix_koillection_cache:/nix nixos/nix:latest nix --extra-experimental-features 'nix-command flakes'"
+nix_flake := "git+file://" + justfile_directory()
 
 # Show available recipes
 default:
     @just --list
+
+# --- Checks (see CONTRIBUTING.md) ---
+
+# During development: run the suites that your changes since the merge base with `staging` can affect (--dry-run only lists them)
+check-affected *args:
+    @python3 scripts/check.py affected {{args}}
+
+# Before merging: run every suite, without selection
+check-all *args:
+    @python3 scripts/check.py all {{args}}
 
 # --- Local Docker: Legacy PHP ---
 
@@ -51,7 +68,7 @@ e2e-install:
 
 # Typecheck the E2E TypeScript code
 e2e-typecheck:
-    {{compose}} --profile runner run --rm playwright npm run typecheck
+    {{compose}} --profile runner run --rm --no-deps playwright sh -c 'scripts/install.sh && npm run typecheck'
 
 # Run E2E tests against Legacy PHP (pass optional Playwright args, e.g. `just test-php --grep @api-auth`)
 test-php *args:

@@ -1,6 +1,17 @@
 # Contributing & Quality Gates
 
-Every stage and commit in `koillection-rs` must satisfy all of the following quality gates before being considered complete:
+During development, every commit must pass formatting, linting, and all tests that `just check-affected` selects. Before a task is merged, its branch is squashed into a single commit and rebased onto `staging`, and that commit must pass every gate below (`just check-all`).
+
+## Checking & Merging a Task
+
+- **During development:** `just check-affected` compares your work, including uncommitted and new files, with the merge base with `staging`. It prints why it runs or skips each suite and then runs the selected ones. `just check-affected --dry-run` only prints the decision. The rules are in `scripts/check.py`; a path without a rule runs the full suite.
+- **Before merging:**
+  1. Squash the branch into one commit and rebase it onto `staging`. The commit message explains the whole task: what changed and why.
+  2. Run `just check-all` on exactly that commit, without uncommitted changes.
+  3. Fast-forward `staging` to it. If `staging` has moved in the meantime, rebase and run `just check-all` again.
+- The full run must not use the selection. A test that fails there but was not selected is a bug in the selection rules and gets a new rule. The only exception is the rule for the tests against Legacy PHP, see section 4.
+- One commit per task keeps `git bisect` reliable: every commit on `staging` has passed the full run. Split large tasks where that makes sense. For example, merge a pure move of code before the change itself.
+- Never run the tests from `git rebase --exec`, `git bisect run` or Git hooks. Git sets variables there that can make tests write into this repository.
 
 ## 1. Formatting
 - `cargo fmt --all -- --check` must pass with **zero diffs**.
@@ -12,12 +23,14 @@ Every stage and commit in `koillection-rs` must satisfy all of the following qua
 - Never use `#[allow(...)]` to silence clippy warnings.
 
 ## 3. Unit & Integration Tests
-- `cargo test --workspace` must pass 100%.
+- `cargo test --workspace` must pass 100% before merging; during development, the selected crates.
 - All new domain logic (search normalization, visibility cascade, cached-values calculation, advanced search SQL builder, scraper extraction/SSRF guard, import validation/ZIP security) must have thorough unit tests.
 
 ## 4. E2E Regression Gate
-- All E2E tests specified for the current stage **and all E2E tests from every previous stage** must pass.
+- All E2E tests specified for the current stage **and all E2E tests from every previous stage** must pass against the Rust version, in the full run on the squashed and rebased commit. If `staging` moves again, the full run is repeated.
+- The tests against Legacy PHP (`just test-php`) are not part of verification. They must pass only when a change modifies the PHP test suite: the test files with at least one test that runs with `TARGET=legacy-php`, the fixtures that these files import, and `e2e/adapters/legacy-php.ts`. `just check-affected` and `just check-all` find this out and then run them.
 - **Never** add `#[ignore]`, `.skip()`, `.fixme()`, loosen assertions, or delete/modify existing E2E test expectations to make a stage pass. If a test fails, fix the implementation. If a genuine bug in a Stage 1 test is discovered, verify the fix against the Legacy PHP instance first and confirm both implementations pass.
+- Not running unselected tests during development is not skipping.
 
 ## 5. Database & Drop-In Parity
 - Never alter existing `koi_*` table names, column names, UUID `CHAR(36)` PK types (UUID v7 for new rows), `koi_log.object_class` PHP FQCN values (`App\Entity\*`), relative upload paths (`uploads/...`, no leading slash), or JSON column schemas in ways that break compatibility with an existing Koillection v1.9.1 PostgreSQL database.

@@ -28,7 +28,7 @@ services:
   koillection-legacy:
     profiles: ["legacy-php"]
     build:
-      context: ../../koillection
+      context: ${LEGACY_PHP_DIR:-../../koillection}
       dockerfile: Dockerfile
     ports:
       - "8081:80"

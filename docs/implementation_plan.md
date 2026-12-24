@@ -10,7 +10,7 @@
 
 ## Contribution Guidelines & Quality Gates
 
-Every stage **must** satisfy all of the following gates before moving to the next stage:
+During development, every commit must pass formatting, linting, and all tests that `just check-affected` selects. Before a task is merged, its branch is squashed into a single commit and rebased onto `staging`, and that commit must pass every gate below (`just check-all`, which does not use the selection). `CONTRIBUTING.md` describes the steps.
 
 1. **Formatting**:
    - `cargo fmt --all -- --check` must pass with zero diffs.
@@ -19,12 +19,13 @@ Every stage **must** satisfy all of the following gates before moving to the nex
    - `cargo clippy --target wasm32-unknown-unknown -p koillection-web -- -D warnings` must pass with **zero warnings** (from Stage 2 onward).
    - `#[expect(...)]` attributes are allowed **only** in rare cases where a lint cannot reasonably be satisfied; **every `#[expect(...)]` must include an inline comment immediately above it explaining why it is necessary**. Never use `#[allow(...)]` to silence clippy.
 3. **Unit & Integration Tests**:
-   - `cargo test --workspace` must pass 100%.
+   - `cargo test --workspace` must pass 100% before merging; during development, the selected crates.
    - Add unit tests for all new domain logic (normalization, visibility cascade, cached-values tree math, search query building, scraper extraction/SSRF guard, import mapping/validation/ZIP security).
 4. **E2E Regression Gate**:
-   - All E2E tests listed in **"Tests Turning Green"** for the current stage **and all E2E tests from every previous stage** must pass against the Rust implementation.
+   - All E2E tests listed in **"Tests Turning Green"** for the current stage **and all E2E tests from every previous stage** must pass against the Rust implementation, in the full run on the squashed and rebased commit. If `staging` moves again, the full run is repeated.
+   - The tests against Legacy PHP are not part of verification. They must pass only when a change modifies the PHP test suite.
 5. **No Test Weakening or Cheating**:
-   - **Never** add `#[ignore]`, `.skip()`, `.fixme()`, loosen assertions, or delete/modify existing E2E test expectations to make a stage pass. If a test fails, fix the implementation (or, if a genuine bug in a Stage 1 test is discovered, prove it against the legacy PHP instance first and verify both pass).
+   - **Never** add `#[ignore]`, `.skip()`, `.fixme()`, loosen assertions, or delete/modify existing E2E test expectations to make a stage pass. If a test fails, fix the implementation (or, if a genuine bug in a Stage 1 test is discovered, prove it against the legacy PHP instance first and verify both pass). Not running unselected tests during development is not skipping.
 6. **Database Parity Discipline**:
    - Never alter existing `koi_*` table names, column names, UUID `CHAR(36)` PK types, `koi_log.object_class` PHP FQCN values (`App\Entity\*`), relative upload paths (`uploads/...`, no leading slash), or JSON column schemas in ways that break compatibility with an existing Koillection v1.9.1 PostgreSQL database.
 7. **User Exploration Is Non-Blocking**:
