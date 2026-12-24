@@ -3,11 +3,12 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use chrono::{NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use koillection_shared::{GitHubPagesExportStatsDto, GitHubPagesSkippedFileDto};
 use serde::Serialize;
 
 use crate::services::github_pages::image_metadata::{detect, remove_metadata, DETECT_BYTES};
+use crate::services::github_pages::page_time::time_element;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageMode {
@@ -32,6 +33,8 @@ pub struct SiteBuildOptions {
     pub image_mode: ImageMode,
     pub interactive_js: bool,
     pub skipped_non_public: usize,
+    /// Shown in the footer of every page
+    pub generated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone)]
@@ -387,7 +390,6 @@ pub fn build_static_site(
     let has_collections = !dataset.collections.is_empty();
     let has_wishlists = !dataset.wishlists.is_empty();
     let has_albums = !dataset.albums.is_empty();
-    let generated_at = Utc::now().format("%Y-%m-%d %H:%M UTC").to_string();
 
     let site_title = if options.site_title.trim().is_empty() {
         format!("{}'s Collection", options.username)
@@ -401,7 +403,7 @@ pub fn build_static_site(
         has_wishlists,
         has_albums,
         interactive_js: options.interactive_js,
-        generated_at: &generated_at,
+        generated_at: options.generated_at,
     };
 
     let mut search_entries: Vec<SearchEntry> = Vec::new();
@@ -1194,7 +1196,7 @@ struct NavContext<'a> {
     has_wishlists: bool,
     has_albums: bool,
     interactive_js: bool,
-    generated_at: &'a str,
+    generated_at: DateTime<Utc>,
 }
 
 fn render_page(
@@ -1285,7 +1287,7 @@ fn render_page(
          </body>\n\
          </html>\n",
         esc(nav.site_title),
-        esc(nav.generated_at)
+        time_element(nav.generated_at)
     )
 }
 
@@ -1910,6 +1912,7 @@ mod tests {
             image_mode: ImageMode::Full,
             interactive_js: true,
             skipped_non_public: 0,
+            generated_at: Utc::now(),
         };
 
         let stats = build_static_site(&sample_dataset(), &uploads, &out, &opts).unwrap();
@@ -1945,6 +1948,7 @@ mod tests {
             image_mode: ImageMode::ThumbnailsOnly,
             interactive_js: false,
             skipped_non_public: 2,
+            generated_at: Utc::now(),
         };
 
         let stats = build_static_site(&sample_dataset(), &uploads, &out, &opts).unwrap();
@@ -1997,6 +2001,7 @@ mod tests {
             image_mode,
             interactive_js: true,
             skipped_non_public: 0,
+            generated_at: Utc::now(),
         };
         build_static_site(&dataset, uploads, out, &options).unwrap()
     }

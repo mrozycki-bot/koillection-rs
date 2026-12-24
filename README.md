@@ -44,6 +44,8 @@ Exports over SSH check the key of the git server. GitHub's published keys are bu
 
 The GitHub Pages export keeps files in the repository that it did not create, but overwrites those at the paths of the exported site. It writes the paths of its files to `.koillection-exported-files.json` in the target folder, and later exports delete only files on that list. After you change the target folder or the branch, delete the site in the old place yourself. **Older versions deleted all other files in the target folder.** You can restore them from the git history. The first export after an update removes outdated pages of an older version only if nothing else was committed to the branch since. Otherwise all old files stay, and you can delete them yourself.
 
+An export commits only files that changed, and makes no commit if there are none. The time in the footer of a page is therefore the time at which that page last changed. The first export after an update from a version that put the time of the last export on every page changes all pages once.
+
 The GitHub Pages export removes metadata such as the GPS position from published images. It does not publish images from which it cannot remove metadata (damaged files and formats other than JPEG, PNG, WebP and GIF, such as AVIF) and lists them on the export page. Other attachments are published unchanged. **Exports made by a version without this protection contain the metadata of the original images.** The next export replaces them, but they stay in the git history of the repository.
 
 Outgoing requests for scraping do not use a proxy: `HTTP_PROXY` and similar variables are ignored, because the address checks cannot hold when a proxy makes the connection.

@@ -31,6 +31,8 @@ pub struct GitPublishOptions {
 
 #[derive(Debug, Clone)]
 pub struct GitPublishResult {
+    /// The head of the branch, which holds the site. Without changes it can be a commit by someone
+    /// else.
     pub commit_sha: String,
     pub pushed_changes: bool,
 }
@@ -390,8 +392,7 @@ async fn publish_to_remote(
     if status.trim().is_empty() {
         let head = runner
             .git(&repo_dir, &["rev-parse", "HEAD"])
-            .await
-            .unwrap_or_default()
+            .await?
             .trim()
             .to_string();
         return Ok(GitPublishResult {
@@ -1052,6 +1053,83 @@ mod tests {
             .expect("third publish");
         assert!(third.pushed_changes);
         assert_ne!(third.commit_sha, first.commit_sha);
+    }
+
+    #[tokio::test]
+    async fn commits_only_pages_that_changed_apart_from_the_time() {
+        use super::super::page_time::time_element;
+        use super::super::site_builder::{
+            build_static_site, ExportCollection, ExportDataset, ExportDatum, ImageMode,
+            SiteBuildOptions,
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let (bare_repo, options) = seeded_repo(tmp.path(), &[("README.md", "readme")]);
+        let collection = |id: &str| ExportCollection {
+            id: id.to_string(),
+            parent_id: None,
+            title: format!("Collection {id}"),
+            color: String::new(),
+            image: None,
+            data: vec![],
+            visibility: "public".to_string(),
+        };
+        let mut dataset = ExportDataset {
+            root_collection_ids: vec!["a".to_string(), "b".to_string()],
+            collections: vec![collection("a"), collection("b")],
+            ..Default::default()
+        };
+        let time = |minute: i64| chrono::DateTime::from_timestamp(minute * 60, 0).unwrap();
+        let export = async |dataset: &ExportDataset, minute: i64| {
+            let site = tmp.path().join(format!("site-{minute}"));
+            let build_options = SiteBuildOptions {
+                site_title: "Export".to_string(),
+                username: "alice".to_string(),
+                custom_domain: None,
+                image_mode: ImageMode::Full,
+                interactive_js: true,
+                skipped_non_public: 0,
+                generated_at: time(minute),
+            };
+            build_static_site(dataset, tmp.path(), &site, &build_options).unwrap();
+            publish_to_directory(&site, &options).await.unwrap()
+        };
+
+        let first = export(&dataset, 1).await;
+        assert!(first.pushed_changes);
+        let second = export(&dataset, 2).await;
+        assert!(!second.pushed_changes);
+        assert_eq!(second.commit_sha, first.commit_sha);
+
+        // The title is on more pages than a field
+        dataset.collections[0].data.push(ExportDatum {
+            id: "field".to_string(),
+            datum_type: "text".to_string(),
+            label: Some("Time".to_string()),
+            value: Some(time_element(time(1))),
+            currency: None,
+            image: None,
+            image_small_thumbnail: None,
+            image_large_thumbnail: None,
+            file: None,
+            original_filename: None,
+            visibility: "public".to_string(),
+        });
+        let third = export(&dataset, 3).await;
+        assert!(third.pushed_changes);
+        let changed = || {
+            test_git(
+                &bare_repo,
+                &["diff", "--name-only", "gh-pages~", "gh-pages"],
+            )
+        };
+        assert_eq!(changed().trim(), "collections/a/index.html");
+
+        // A time that a user entered is content
+        dataset.collections[0].data[0].value = Some(time_element(time(2)));
+        assert!(export(&dataset, 4).await.pushed_changes);
+        assert_eq!(changed().trim(), "collections/a/index.html");
+        assert!(!export(&dataset, 5).await.pushed_changes);
     }
 
     /// The files on the export branch, without the list of exported files.

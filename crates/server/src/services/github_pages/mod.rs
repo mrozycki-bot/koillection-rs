@@ -7,6 +7,7 @@ pub mod git_server_rules;
 mod git_target;
 pub mod host_key;
 mod image_metadata;
+mod page_time;
 pub mod site_builder;
 mod site_sync;
 
@@ -880,6 +881,7 @@ pub async fn execute_export_for_user(
             image_mode: ImageMode::from_str_lossy(&row.image_mode),
             interactive_js: row.interactive_js,
             skipped_non_public,
+            generated_at: Utc::now(),
         };
 
         let uploads_dir = config.uploads_dir.clone();
@@ -915,13 +917,13 @@ pub async fn execute_export_for_user(
         )
         .await?;
 
-        Ok((stats, publish_res.commit_sha))
+        Ok((stats, publish_res))
     })
     .await;
 
     let now = Utc::now().naive_utc();
     match run_result {
-        Ok((stats, commit_sha)) => {
+        Ok((stats, published)) => {
             let stats_json = serde_json::to_value(&stats).ok();
             let _ = sqlx::query(
                 "UPDATE koi_github_pages_config SET \
@@ -930,7 +932,7 @@ pub async fn execute_export_for_user(
                  WHERE id = $4",
             )
             .bind(now)
-            .bind(&commit_sha)
+            .bind(&published.commit_sha)
             .bind(&stats_json)
             .bind(&row.id)
             .execute(pool)
@@ -938,7 +940,8 @@ pub async fn execute_export_for_user(
 
             tracing::info!(
                 owner_id = %owner_id,
-                commit = %commit_sha,
+                commit = %published.commit_sha,
+                changed = published.pushed_changes,
                 collections = stats.collections,
                 items = stats.items,
                 "GitHub Pages export succeeded"

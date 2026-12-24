@@ -19,6 +19,7 @@ const ONLY_PUBLIC = { public: 'all', publicList: [], local: 'none', localList: [
 
 interface ExportResult {
   lastExportStatus: string | null;
+  lastExportCommit: string | null;
   lastExportError: string | null;
   lastExportStats: { skippedFiles: { name: string; reason: string }[] } | null;
 }
@@ -98,17 +99,44 @@ class RemoteRepo {
     this.dir = path.join(GIT_REPOS_DIR, `${name}.git`);
     // The app pushes as the server's git user, the tests run as another one
     git(GIT_REPOS_DIR, 'init', '--bare', '--shared=0777', this.dir);
-    const seed = fs.mkdtempSync(path.join(os.tmpdir(), 'export-seed-'));
-    try {
+    this.push((seed) => {
       git(seed, 'init', '-b', BRANCH);
       fs.writeFileSync(path.join(seed, 'old.html'), 'old');
       populate(seed);
+    });
+  }
+
+  /** Pushes a commit with what `prepare` does in an empty folder. */
+  private push(prepare: (dir: string) => void): void {
+    const seed = fs.mkdtempSync(path.join(os.tmpdir(), 'export-seed-'));
+    try {
+      prepare(seed);
       git(seed, 'add', '-A');
       git(seed, 'commit', '-m', 'seed');
       git(seed, 'push', this.dir, BRANCH);
     } finally {
       fs.rmSync(seed, { recursive: true, force: true });
     }
+  }
+
+  /** Changes the time in all pages, as if the last export was made long ago. */
+  backdate(): void {
+    this.push((dir) => {
+      git(dir, 'clone', '--branch', BRANCH, this.dir, '.');
+      const pages = [...this.files().keys()].filter((file) => file.endsWith('index.html'));
+      expect(pages).not.toEqual([]);
+      for (const page of pages.map((file) => path.join(dir, file))) {
+        const old = '<time datetime="2020-01-02T03:04Z">2020-01-02 03:04 UTC</time>';
+        const html = fs.readFileSync(page, 'utf8').replace(/<time datetime=.*<\/time>/, old);
+        expect(html).toContain(old);
+        fs.writeFileSync(page, html);
+      }
+    });
+  }
+
+  /** The files that the last commit changed. */
+  changedFiles(): string[] {
+    return git(this.dir, 'diff', '--name-only', `${BRANCH}~`, BRANCH).trim().split('\n').sort();
   }
 
   head(): string {
@@ -646,6 +674,67 @@ test.describe('@api-github-export GitHub Pages export', () => {
     expect(await exportAfter(removeItem)).toMatchObject({ lastExportStatus: 'success' });
     expect([...repo.files().keys()]).toEqual(expect.arrayContaining(foreign));
     expect([...repo.files().keys()]).not.toContain(page);
+  });
+
+  test('commits only pages that changed apart from their time @api-github-export', async () => {
+    const shelf = `/api/collections/${collectionId}`;
+    const twins: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const item = { name: 'Twin', collection: shelf, visibility: 'public' };
+      twins.push((await created(client.post('/api/items', item))).id);
+    }
+    const relatedItems = twins.map((id) => `/api/items/${id}`);
+    expect((await client.patch(`/api/items/${itemId}`, { relatedItems })).status()).toBe(200);
+    const unselected = await created(
+      client.post('/api/collections', { title: 'Diary', visibility: 'private' })
+    );
+    const repo = new RemoteRepo('site');
+    allowKey(await generateKey());
+    await configure(repo, { automatic: true });
+    expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
+    repo.backdate();
+    const head = repo.head();
+    const unchanged = { lastExportStatus: 'success', lastExportCommit: head };
+
+    expect(await runExport()).toMatchObject(unchanged);
+    expect(repo.head()).toBe(head);
+
+    const editDiary = async () => {
+      const res = await client.patch(`/api/collections/${unselected.id}`, { title: 'Diary 2' });
+      expect(res.status()).toBe(200);
+    };
+    expect(await exportAfter(editDiary)).toMatchObject(unchanged);
+    expect(repo.head()).toBe(head);
+
+    // Rows that are written again move behind the others. For the item, PostgreSQL does that only
+    // when an indexed column changes.
+    const pool = getPool();
+    for (const visibility of ['private', 'public']) {
+      await pool.query('UPDATE koi_item SET final_visibility = $1 WHERE id = $2', [
+        visibility,
+        twins[0],
+      ]);
+    }
+    const relation = [itemId, twins[0]];
+    await pool.query(
+      'DELETE FROM koi_item_related_item WHERE item_id = $1 AND related_item_id = $2',
+      relation
+    );
+    await pool.query(
+      'INSERT INTO koi_item_related_item (item_id, related_item_id) VALUES ($1, $2)',
+      relation
+    );
+    expect(await runExport()).toMatchObject(unchanged);
+    expect(repo.head()).toBe(head);
+
+    const editItem = async () => {
+      const res = await client.patch(`/api/items/${itemId}`, { description: 'Signed' });
+      expect(res.status()).toBe(200);
+    };
+    const { lastExportCommit } = await exportAfter(editItem);
+    expect(repo.head()).not.toBe(head);
+    expect(lastExportCommit).toBe(repo.head());
+    expect(repo.changedFiles()).toEqual([`items/${itemId}/index.html`]);
   });
 
   test('a manual export publishes only the private content that was confirmed @api-github-export', async () => {

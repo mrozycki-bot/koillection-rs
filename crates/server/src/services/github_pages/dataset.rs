@@ -124,6 +124,8 @@ pub struct RawRows {
 /// Loads the rows needed for `selection`, without tags, wishlists and albums while the owner has
 /// switched them off. They are then neither published nor listed for confirmation. Run it inside a
 /// repeatable-read transaction so that all tables come from one snapshot.
+///
+/// Every query needs a unique order. Otherwise pages change although the data did not.
 pub async fn load_raw_rows(
     conn: &mut PgConnection,
     owner_id: &str,
@@ -142,7 +144,7 @@ pub async fn load_raw_rows(
     if !selection.collection_ids.is_empty() {
         raw.collections = sqlx::query_as(
             "SELECT id, parent_id, title, color, image, final_visibility \
-             FROM koi_collection WHERE owner_id = $1 ORDER BY title ASC",
+             FROM koi_collection WHERE owner_id = $1 ORDER BY title ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -152,7 +154,7 @@ pub async fn load_raw_rows(
         raw.items = sqlx::query_as(
             "SELECT id, collection_id, name, quantity, description, image, \
              image_small_thumbnail, image_large_thumbnail, final_visibility \
-             FROM koi_item WHERE owner_id = $1 ORDER BY name ASC",
+             FROM koi_item WHERE owner_id = $1 ORDER BY name ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -165,7 +167,7 @@ pub async fn load_raw_rows(
                  FROM koi_item_tag it \
                  INNER JOIN koi_tag t ON t.id = it.tag_id \
                  LEFT JOIN koi_tag_category tc ON tc.id = t.category_id \
-                 WHERE t.owner_id = $1 ORDER BY t.label ASC",
+                 WHERE t.owner_id = $1 ORDER BY t.label ASC, t.id ASC",
             )
             .bind(owner_id)
             .fetch_all(&mut *conn)
@@ -177,7 +179,8 @@ pub async fn load_raw_rows(
             "SELECT r.item_id, r.related_item_id \
              FROM koi_item_related_item r \
              INNER JOIN koi_item i ON i.id = r.item_id \
-             WHERE i.owner_id = $1",
+             INNER JOIN koi_item related ON related.id = r.related_item_id \
+             WHERE i.owner_id = $1 ORDER BY related.name ASC, related.id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -187,7 +190,7 @@ pub async fn load_raw_rows(
         raw.data = sqlx::query_as(
             "SELECT id, item_id, collection_id, type, label, value, currency, image, \
              image_small_thumbnail, image_large_thumbnail, file, original_filename, final_visibility \
-             FROM koi_datum WHERE owner_id = $1 ORDER BY position ASC NULLS LAST, created_at ASC",
+             FROM koi_datum WHERE owner_id = $1 ORDER BY position ASC NULLS LAST, created_at ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -198,7 +201,7 @@ pub async fn load_raw_rows(
     if wishlists_enabled && !selection.wishlist_ids.is_empty() {
         raw.wishlists = sqlx::query_as(
             "SELECT id, parent_id, name AS title, color, image, final_visibility \
-             FROM koi_wishlist WHERE owner_id = $1 ORDER BY name ASC",
+             FROM koi_wishlist WHERE owner_id = $1 ORDER BY name ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -208,7 +211,7 @@ pub async fn load_raw_rows(
         raw.wishes = sqlx::query_as(
             "SELECT id, wishlist_id, name, url, price, currency, comment, image, \
              image_small_thumbnail, final_visibility \
-             FROM koi_wish WHERE owner_id = $1 ORDER BY position ASC, name ASC",
+             FROM koi_wish WHERE owner_id = $1 ORDER BY position ASC, name ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -219,7 +222,7 @@ pub async fn load_raw_rows(
     if albums_enabled && !selection.album_ids.is_empty() {
         raw.albums = sqlx::query_as(
             "SELECT id, parent_id, title, color, image, final_visibility \
-             FROM koi_album WHERE owner_id = $1 ORDER BY title ASC",
+             FROM koi_album WHERE owner_id = $1 ORDER BY title ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -229,7 +232,7 @@ pub async fn load_raw_rows(
         raw.photos = sqlx::query_as(
             "SELECT id, album_id, title, comment, place, image, image_small_thumbnail, \
              taken_at, final_visibility \
-             FROM koi_photo WHERE owner_id = $1 ORDER BY taken_at DESC NULLS LAST, title ASC",
+             FROM koi_photo WHERE owner_id = $1 ORDER BY taken_at DESC NULLS LAST, title ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)

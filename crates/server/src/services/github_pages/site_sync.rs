@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::page_time::differs_only_in_time;
+
 /// The list, in the target folder.
 pub const LIST_FILE: &str = ".koillection-exported-files.json";
 
@@ -88,21 +90,35 @@ fn read_list(target_dir: &Path) -> Result<Files, String> {
 }
 
 /// Replaces the files in `target_dir` that are in `previous` with the site, and writes the new
-/// list. Other files stay, unless the site needs their path.
+/// list. Other files stay, unless the site needs their path. Pages in which only the generation
+/// time would change keep the published content.
 ///
 /// `target_dir` must be a real directory, not a link.
 pub fn sync_site(site_dir: &Path, target_dir: &Path, previous: &Files) -> Result<(), String> {
     let site = list_files(site_dir)?;
 
-    for file in list_files(target_dir)? {
-        if previous.contains(&file) && !site.contains(&file) {
-            delete_file(target_dir, &file)?;
+    let existing = list_files(target_dir)?;
+
+    for file in &existing {
+        if previous.contains(file) && !site.contains(file) {
+            delete_file(target_dir, file)?;
         }
     }
     for file in &site {
+        let from = site_dir.join(file);
+        // `existing` has only regular files that are not behind a link.
+        let published = if is_page(file) && existing.contains(file) {
+            published_page_to_keep(&from, &target_dir.join(file))
+                .map_err(|e| format!("Failed to compare '{file}' with the published page: {e}"))?
+        } else {
+            None
+        };
+        // Also a kept page is written again, which resets its file mode.
         let to = make_room(target_dir, file)?;
-        copy_new_file(&site_dir.join(file), &to)
-            .map_err(|e| format!("Failed to copy file: {e}"))?;
+        copy_new_file(&from, &to).map_err(|e| format!("Failed to copy file: {e}"))?;
+        if let Some(content) = published {
+            fs::write(&to, content).map_err(|e| format!("Failed to keep '{file}': {e}"))?;
+        }
     }
 
     let list = ExportedFiles {
@@ -113,6 +129,23 @@ pub fn sync_site(site_dir: &Path, target_dir: &Path, previous: &Files) -> Result
     let path = make_room(target_dir, LIST_FILE)?;
     fs::write(path, json + "\n")
         .map_err(|e| format!("Failed to write the list of exported files: {e}"))
+}
+
+/// Whether the export generated this file as a page. Uploads are in `assets`, and could be copies of
+/// exported pages.
+fn is_page(file: &str) -> bool {
+    file.ends_with(".html") && !file.starts_with("assets/")
+}
+
+/// The content of the published page if it differs from the new one only in the generation time.
+fn published_page_to_keep(new: &Path, published: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    // Pages with different lengths differ. The published one could be huge.
+    if fs::metadata(new)?.len() != fs::metadata(published)?.len() {
+        return Ok(None);
+    }
+    let page = fs::read_to_string(new)?;
+    let content = fs::read(published)?;
+    Ok(differs_only_in_time(&page, &content).then_some(content))
 }
 
 /// All regular files below `dir`, without `.git`. Links are neither listed nor followed. Names that
@@ -282,6 +315,67 @@ mod tests {
         let second = fs::read_to_string(f.target().join(LIST_FILE)).unwrap();
         assert_eq!(first, second);
         assert!(!first.contains(LIST_FILE), "{first}");
+    }
+
+    fn page(content: &str, minute: u32) -> String {
+        let time = chrono::DateTime::from_timestamp(i64::from(minute) * 60, 0).unwrap();
+        format!(
+            "<main>{content}</main><footer>{}</footer>",
+            super::super::page_time::time_element(time)
+        )
+    }
+
+    #[test]
+    fn keeps_pages_in_which_only_the_time_changes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let names = ["index.html", "items/1/index.html", "assets/media/a.html"];
+        let f = Fixture::new(&names, &[]);
+        let write = |minute| {
+            for name in names {
+                fs::write(f.site().join(name), page(name, minute)).unwrap();
+            }
+        };
+        let published = |name: &str| fs::read_to_string(f.target().join(name)).unwrap();
+        write(1);
+        f.sync();
+        let index = f.target().join("index.html");
+        fs::set_permissions(&index, fs::Permissions::from_mode(0o755)).unwrap();
+
+        write(2);
+        fs::write(f.site().join("items/1/index.html"), page("new", 2)).unwrap();
+        f.sync();
+        assert_eq!(published("index.html"), page("index.html", 1));
+        assert_eq!(
+            fs::metadata(&index).unwrap().permissions().mode() & 0o111,
+            0
+        );
+        assert_eq!(published("items/1/index.html"), page("new", 2));
+        // An upload that looks like a page
+        let upload = "assets/media/a.html";
+        assert_eq!(published(upload), page(upload, 2));
+    }
+
+    #[test]
+    fn never_keeps_a_page_behind_a_link() {
+        let f = Fixture::new(&["index.html", "items/index.html"], &[]);
+        let outside = f.tmp.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("index.html"), page("a", 1)).unwrap();
+        for name in ["index.html", "items/index.html"] {
+            fs::write(f.site().join(name), page("a", 2)).unwrap();
+        }
+        symlink(outside.join("index.html"), f.target().join("index.html")).unwrap();
+        symlink(&outside, f.target().join("items")).unwrap();
+        f.sync();
+        for name in ["index.html", "items/index.html"] {
+            let path = f.target().join(name);
+            assert!(fs::symlink_metadata(&path).unwrap().is_file());
+            assert_eq!(fs::read_to_string(&path).unwrap(), page("a", 2));
+        }
+        assert!(!f.target().join("items").is_symlink());
+        let kept = fs::read_to_string(outside.join("index.html")).unwrap();
+        assert_eq!(kept, page("a", 1));
     }
 
     #[test]
