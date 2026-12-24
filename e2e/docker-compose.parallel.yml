@@ -1,0 +1,17 @@
+# Added to docker-compose.e2e.yml by scripts/test-parallel.sh: all stacks use the same images and no
+# host ports, and the npm packages are kept between runs.
+services:
+  koillection-rust:
+    image: ${E2E_PROJECT}-koillection-rust
+    build:
+      args:
+        BUILD: ${E2E_BUILD}
+    ports: !reset []
+
+  git-server:
+    image: ${E2E_PROJECT}-git-server
+
+volumes:
+  playwright_node_modules:
+    external: true
+    name: koillection_e2e_node_modules

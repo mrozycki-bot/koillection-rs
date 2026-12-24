@@ -1,9 +1,22 @@
 import { defineConfig } from '@playwright/test';
 
+// Set by scripts/test-parallel.sh: every worker has a stack of its own, because each test empties
+// the database. The names and folders of the stacks are the ones that the script uses.
+const stacks = Number(process.env.E2E_STACKS ?? 0);
+if (stacks > 0) {
+  const stack = Number(process.env.TEST_PARALLEL_INDEX ?? 0) + 1;
+  const host = `${process.env.E2E_PROJECT}-${stack}`;
+  process.env.BASE_URL = `http://${host}-koillection-rust-1`;
+  process.env.DATABASE_URL = `postgresql://postgres:password@${host}-postgresql-1:5432/koillection`;
+  process.env.UPLOADS_DIR = `/stacks/${stack}/uploads`;
+  process.env.GIT_REPOS_DIR = `/stacks/${stack}/git`;
+  process.env.MOCK_SERVER_DIR = `/stacks/${stack}/mock-http`;
+}
+
 export default defineConfig({
   testDir: './tests',
-  fullyParallel: false,
-  workers: 1,
+  fullyParallel: stacks > 0,
+  workers: stacks || 1,
   retries: 0,
   timeout: 45_000,
   expect: {

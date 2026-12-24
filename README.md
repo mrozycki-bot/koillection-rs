@@ -172,8 +172,14 @@ Add `koillection-rs` to your NixOS flake inputs and import `inputs.koillection-r
 ## Development & Verification Recipes (`just`)
 
 ```bash
-# Run full E2E test suite against Rust rewrite
+# Run full E2E test suite against Rust rewrite, on the stack of `just rust-up`
 just test-rust
+
+# The same tests on several stacks of their own at once, which is much faster
+just test-rust-parallel
+
+# The same with a development image, which builds much faster after an edit
+just test-rust-dev
 
 # Run full E2E test suite against Legacy PHP
 just test-php
@@ -194,6 +200,10 @@ just nix-build koillection-server
 # Empty the Nix cache volume, nix_koillection_cache (the next build starts from scratch)
 just nix-gc
 ```
+
+`test-rust-parallel` and `test-rust-dev` build the image, start their stacks, run the tests and remove everything again. They use no host ports and do not touch a stack started with `just rust-up`. Both accept Playwright arguments, for example `just test-rust-dev tests/api/features.spec.ts`. The number of stacks is 4; set `E2E_STACKS` to change it. Docker needs about 8 GB of memory.
+
+The development image (`docker build --build-arg BUILD=dev`) keeps its build folders between builds and optimises less. Use `test-rust-parallel`, which tests the production image, before merging.
 
 The Docker recipes and the Nix development shell set their own `APP_SECRET`. When you start the server in another way, set one yourself, for example `APP_SECRET=local-development cargo run -p koillection-server`.
 

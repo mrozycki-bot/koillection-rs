@@ -69,6 +69,14 @@ test-rust *args:
         -e BASE_URL=http://koillection-rust \
         playwright sh -c 'if [ ! -d node_modules/@playwright ]; then npm install --no-audit --no-fund; fi && npx playwright test "$@"' -- {{args}}
 
+# Run E2E tests against Rust rewrite on several stacks at once (4, or $E2E_STACKS), with the production image
+test-rust-parallel *args:
+    bash e2e/scripts/test-parallel.sh release {{args}}
+
+# The same with a development image that builds much faster after an edit. Before merging, use `test-rust-parallel`
+test-rust-dev *args:
+    bash e2e/scripts/test-parallel.sh dev {{args}}
+
 # Run only API E2E tests against target (legacy-php or rust-yew)
 test-api target="legacy-php" *args:
     @if [ "{{target}}" = "rust-yew" ]; then just test-rust tests/api {{args}}; else just test-php tests/api {{args}}; fi

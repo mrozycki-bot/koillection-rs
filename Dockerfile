@@ -1,6 +1,10 @@
 # syntax=docker/dockerfile:1.7
 
-FROM rust:1-trixie AS builder
+# "release" builds the image for production. "dev" is for tests only: it keeps its build folders
+# between builds and optimises less, which makes it much faster after an edit.
+ARG BUILD=release
+
+FROM rust:1-trixie AS toolchain
 
 WORKDIR /src
 
@@ -16,13 +20,33 @@ RUN rustup target add wasm32-unknown-unknown && \
         | tar -xz -C /usr/local/bin && \
     chmod +x /usr/local/bin/trunk
 
-# Copy manifests first to cache dependency compilation
-COPY Cargo.toml Cargo.lock* ./
+# Server and web are built in stages of their own, so that Docker builds them side by side. In each
+# source stage, an empty main.rs stands in for the other crate, which the workspace needs.
+FROM toolchain AS server-src
+
+COPY Cargo.toml Cargo.lock ./
+COPY crates/web/Cargo.toml crates/web/Cargo.toml
+RUN mkdir crates/web/src && echo "fn main() {}" > crates/web/src/main.rs
+COPY migrations ./migrations
+COPY crates/shared crates/shared
+COPY crates/server crates/server
+
+FROM toolchain AS web-src
+
+COPY Cargo.toml Cargo.lock ./
+COPY crates/server/Cargo.toml crates/server/Cargo.toml
+RUN mkdir crates/server/src && echo "fn main() {}" > crates/server/src/main.rs
+COPY crates/shared crates/shared
+COPY crates/web crates/web
+
+# Compile the dependencies with dummy sources first, so that source edits do not repeat it
+FROM toolchain AS deps
+
+COPY Cargo.toml Cargo.lock ./
 COPY crates/shared/Cargo.toml crates/shared/Cargo.toml
 COPY crates/server/Cargo.toml crates/server/Cargo.toml
 COPY crates/web/Cargo.toml crates/web/Cargo.toml
 
-# Create dummy sources for dependency pre-compilation
 RUN mkdir -p crates/shared/src crates/server/src crates/web/src && \
     echo "pub fn dummy() {}" > crates/shared/src/lib.rs && \
     echo "pub fn dummy() {}" > crates/server/src/lib.rs && \
@@ -30,16 +54,44 @@ RUN mkdir -p crates/shared/src crates/server/src crates/web/src && \
     echo "fn main() {}" > crates/web/src/main.rs && \
     cargo build --release -p koillection-server && \
     cargo build --release --target wasm32-unknown-unknown -p koillection-web && \
-    rm -rf crates/shared/src crates/server/src crates/web/src
+    rm -rf crates
 
-# Copy actual source code and migrations
-COPY migrations ./migrations
-COPY crates ./crates
+# Every build touches the sources first: cargo compares file times, and the compiled dummies and the
+# kept build folders, which all branches share, can be newer than the sources
+FROM deps AS server-release
 
-# Touch source files so Cargo rebuilds workspace crates
-RUN find crates -name "*.rs" -exec touch {} + && \
+COPY --from=server-src /src ./
+RUN find crates migrations -type f -exec touch {} + && \
     cargo build --release -p koillection-server && \
+    cp target/release/koillection-server /koillection-server
+
+FROM deps AS web-release
+
+COPY --from=web-src /src ./
+RUN find crates -type f -exec touch {} + && \
     cd crates/web && trunk build --release
+
+FROM server-src AS server-dev
+
+# The kept folder also holds the downloaded crates. Server and web must not share them: Cargo's lock
+# would not cover two containers.
+ENV CARGO_INCREMENTAL=1 CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_HOME=/kept/cargo CARGO_TARGET_DIR=/kept/target
+RUN --mount=type=cache,id=koillection-dev-server,target=/kept,sharing=locked \
+    find crates migrations -type f -exec touch {} + && \
+    cargo build --release -p koillection-server && \
+    cp /kept/target/release/koillection-server /koillection-server
+
+FROM web-src AS web-dev
+
+# XDG_CACHE_HOME keeps the tools that Trunk downloads
+ENV CARGO_INCREMENTAL=1 CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_HOME=/kept/cargo CARGO_TARGET_DIR=/kept/target \
+    XDG_CACHE_HOME=/kept/cache
+RUN --mount=type=cache,id=koillection-dev-web,target=/kept,sharing=locked \
+    find crates -type f -exec touch {} + && \
+    cd crates/web && trunk build --release
+
+FROM server-${BUILD} AS server
+FROM web-${BUILD} AS web
 
 FROM debian:trixie-slim AS runtime
 
@@ -51,8 +103,8 @@ RUN apt-get update && \
 
 WORKDIR /app
 
-COPY --from=builder /src/target/release/koillection-server /app/koillection-server
-COPY --from=builder /src/crates/web/dist /app/dist
+COPY --from=server /koillection-server /app/koillection-server
+COPY --from=web /src/crates/web/dist /app/dist
 COPY docker/entrypoint.sh /app/entrypoint.sh
 
 RUN chmod +x /app/entrypoint.sh && \
