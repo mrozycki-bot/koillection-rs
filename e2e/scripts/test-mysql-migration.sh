@@ -7,7 +7,8 @@ set -euo pipefail
 #    (circular koi_user <-> koi_display_configuration FKs, nested self-referential collections,
 #    items, datums, tags, wishlists, albums, loans, logs, configuration, search with `condition`).
 # 3. Runs `koillection-rs migrate-from-mysql <mysql-url> <postgres-url>` inside the koillection-rs image.
-# 4. Verifies 100% row count parity and that all 52 PostgreSQL foreign keys are recreated.
+# 4. Verifies 100% row count parity and that all PostgreSQL foreign keys are recreated
+#    (the same ones as in an empty database that has only the schema of migrations/).
 # 5. Boots `koillection-rs` against the migrated PostgreSQL DB and verifies login + API endpoints.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -589,10 +590,22 @@ docker run --rm --network "${NET_NAME}" "${IMAGE_NAME}" \
     "mysql://koi:koipass@${MYSQL_CTR}:3306/koillection" \
     "postgresql://postgres:pgpass@${PG_CTR}:5432/koillection"
 
-# Verify FK constraints were recreated
-FK_COUNT="$(docker exec "${PG_CTR}" psql -tAc "SELECT COUNT(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE c.contype = 'f' AND n.nspname = 'public'" -U postgres -d koillection)"
-echo "PostgreSQL recreated foreign keys: ${FK_COUNT}"
-test "${FK_COUNT}" -eq 52
+# Verify FK constraints were recreated: the same as in an empty database with the current schema
+docker exec "${PG_CTR}" createdb -U postgres reference
+cat "${ROOT_DIR}"/migrations/*.sql | docker exec -i "${PG_CTR}" psql -qU postgres -d reference -v ON_ERROR_STOP=1 >/dev/null
+
+foreign_keys() { # database
+    docker exec "${PG_CTR}" psql -U postgres -d "$1" -tAc "SELECT conrelid::regclass, conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace ORDER BY 1, 2"
+}
+EXPECTED_FKS="$(foreign_keys reference)"
+ACTUAL_FKS="$(foreign_keys koillection)"
+test -n "${EXPECTED_FKS}"
+if [ "${ACTUAL_FKS}" != "${EXPECTED_FKS}" ]; then
+    echo "FAIL: The foreign keys differ (< expected, > migrated):" >&2
+    diff <(echo "${EXPECTED_FKS}") <(echo "${ACTUAL_FKS}") >&2 || true
+    exit 1
+fi
+echo "PASS: All $(wc -l <<<"${ACTUAL_FKS}" | tr -d ' ') foreign keys are recreated."
 
 echo "=== [MySQL Migration Test] 5/5: Booting koillection-rs against migrated PostgreSQL & verifying API ==="
 docker run -d --name "${APP_CTR}" --network "${NET_NAME}" \
