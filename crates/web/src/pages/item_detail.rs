@@ -5,7 +5,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::datum_display::DatumDisplayList;
-use crate::components::features::{use_feature, IfFeature};
+use crate::components::features::IfFeature;
 use crate::components::form_state::{list_or_warning, view_warnings};
 use crate::components::layout::AppLayout;
 use crate::components::page_task::spawn_page_task;
@@ -24,11 +24,11 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
     let tags = use_state(Vec::<TagDto>::new);
     let related_items = use_state(Vec::<ItemDto>::new);
     let warnings = use_state(Vec::<String>::new);
+    let tag_warnings = use_state(Vec::<String>::new);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let lightbox_open = use_state(|| false);
     let confirm = use_state(|| None::<ConfirmRequest>);
-    let tags_enabled = use_feature(Feature::Tags);
 
     {
         let id = props.id.clone();
@@ -37,12 +37,12 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
         let tags = tags.clone();
         let related_items = related_items.clone();
         let warnings = warnings.clone();
+        let tag_warnings = tag_warnings.clone();
         let loading = loading.clone();
         let error = error.clone();
 
-        use_effect_with((id, tags_enabled), move |(item_id, tags_enabled)| {
+        use_effect_with(id, move |item_id| {
             let item_id = item_id.clone();
-            let tags_enabled = *tags_enabled;
             loading.set(true);
             spawn_page_task(async move {
                 match api::fetch_item(&item_id).await {
@@ -52,12 +52,12 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                         let mut failed = Vec::new();
                         let fields = api::fetch_item_data(&item_id).await;
                         data.set(list_or_warning(fields, "custom fields", &mut failed));
-                        let tag_list = if tags_enabled {
-                            api::fetch_item_tags(&item_id).await
-                        } else {
-                            Ok(Vec::new())
-                        };
-                        tags.set(list_or_warning(tag_list, "tags", &mut failed));
+                        // Also when the user has switched tags off, which hides them below. That is
+                        // not known yet, and waiting for it would load the page later or twice.
+                        let tag_list = api::fetch_item_tags(&item_id).await;
+                        let mut tags_failed = Vec::new();
+                        tags.set(list_or_warning(tag_list, "tags", &mut tags_failed));
+                        tag_warnings.set(tags_failed);
                         let related = api::fetch_item_all_related_items(&item_id).await;
                         related_items.set(list_or_warning(related, "related items", &mut failed));
                         warnings.set(failed);
@@ -124,6 +124,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                     <div class="empty-state">{"Loading item..."}</div>
                 } else if let Some(ref it) = *item {
                     { view_warnings(&warnings) }
+                    <IfFeature feature={Feature::Tags}>{ view_warnings(&tag_warnings) }</IfFeature>
                     { render_item_content(it, &data, &tags, &related_items, &lightbox_open, &on_delete) }
                 }
                 <ConfirmDialog request={confirm} />
