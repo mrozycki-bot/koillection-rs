@@ -21,6 +21,7 @@ use crate::components::scrape_panel::ScrapePanel;
 use crate::components::scraped_image::{view_scraped_image, UploadChoice};
 use crate::logic::datum_draft::NewField;
 use crate::logic::item_changes::{ItemInput, SavedItem};
+use crate::logic::new_visibility::NewVisibility;
 use crate::router::Route;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -49,6 +50,8 @@ struct ItemFormData {
     saved: Option<SavedItem>,
     name: String,
     collection_id: String,
+    /// Of the item, or of the collection for a new item.
+    visibility: String,
     tags: Vec<SelectedTag>,
     related: Vec<SelectedRelatedItem>,
     drafts: DraftList,
@@ -64,6 +67,7 @@ async fn load_item(id: &str) -> Result<ItemFormData, String> {
     Ok(ItemFormData {
         name: item.name.clone(),
         collection_id: extract_id_from_iri(&item.collection).to_string(),
+        visibility: item.visibility.clone(),
         drafts: DraftList::from_dtos(&data),
         saved: Some(SavedItem {
             item,
@@ -88,30 +92,33 @@ async fn load_item(id: &str) -> Result<ItemFormData, String> {
     })
 }
 
-/// A new item with the suggested name and the fields of the default template of its collection.
-async fn prepare_item(collection_id: &str) -> ItemFormData {
+/// A new item with the visibility of its collection, the suggested name and the fields of the
+/// default template.
+async fn prepare_item(collection_id: &str) -> Result<ItemFormData, String> {
+    // Without the collection, the item could become more visible than the user expects
+    let collection = api::fetch_collection(collection_id).await?;
     let mut data = ItemFormData {
         collection_id: collection_id.to_string(),
+        visibility: collection.visibility.clone(),
         ..Default::default()
     };
     if let Ok(guess) = api::fetch_guess_item_name(collection_id).await {
         data.name = guess.suggestion.unwrap_or_default();
     }
-    match default_fields(collection_id).await {
+    match default_fields(&collection).await {
         Ok(fields) => data.drafts.add_missing(fields),
         Err(err) => data.warnings.push(format!(
             "The default fields of the collection could not be loaded: {err}"
         )),
     }
-    data
+    Ok(data)
 }
 
-async fn default_fields(collection_id: &str) -> Result<Vec<NewField>, String> {
-    let collection = api::fetch_collection(collection_id).await?;
-    let Some(template) = collection.items_default_template else {
+async fn default_fields(collection: &CollectionDto) -> Result<Vec<NewField>, String> {
+    let Some(ref template) = collection.items_default_template else {
         return Ok(Vec::new());
     };
-    let fields = api::fetch_template_fields(extract_id_from_iri(&template)).await?;
+    let fields = api::fetch_template_fields(extract_id_from_iri(template)).await?;
     Ok(fields.into_iter().map(NewField::from).collect())
 }
 
@@ -126,7 +133,7 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
             async move {
                 let mut data = match (item_id, collection_id) {
                     (Some(id), _) => load_item(&id).await?,
-                    (None, Some(id)) => prepare_item(&id).await,
+                    (None, Some(id)) => prepare_item(&id).await?,
                     (None, None) => ItemFormData::default(),
                 };
                 data.collections = list_or_warning(
@@ -200,7 +207,10 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
     let quantity = use_state(|| item(|i| i.quantity.to_string(), "1"));
     let description = use_state(|| item(|i| i.description.clone().unwrap_or_default(), ""));
     let collection_id = use_state(|| data.collection_id.clone());
-    let visibility = use_state(|| item(|i| i.visibility.clone(), "public"));
+    let visibility = use_edited(|| match data.saved {
+        Some(_) => NewVisibility::from_saved(&data.visibility),
+        None => NewVisibility::from_parent(&data.visibility),
+    });
     let delete_image = use_state(|| false);
     let image = use_edited(UploadChoice::default);
     let drafts = use_edited(|| data.drafts.clone());
@@ -241,7 +251,7 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
                 quantity: quantity.parse::<i32>().unwrap_or(1).max(1),
                 description: (*description).clone(),
                 collection_id: (*collection_id).clone(),
-                visibility: (*visibility).clone(),
+                visibility: visibility.get().to_string(),
                 // A new image replaces the old one, which stays if the upload fails
                 delete_image: *delete_image && image.file().is_none(),
                 tag_ids: None,
@@ -431,9 +441,18 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
                                 value={(*collection_id).clone()}
                                 onchange={{
                                     let collection_id = collection_id.clone();
+                                    let collections = data.collections.clone();
+                                    let visibility = visibility.clone();
+                                    let is_new = saved.is_none();
                                     Callback::from(move |e: Event| {
                                         let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        collection_id.set(sel.value());
+                                        let id = sel.value();
+                                        let parent = collections.iter().find(|c| c.id == id);
+                                        if let Some(parent) = parent.filter(|_| is_new) {
+                                            let parent = parent.visibility.clone();
+                                            visibility.edit(move |v| v.follow(&parent));
+                                        }
+                                        collection_id.set(id);
                                     })
                                 }}
                             >
@@ -458,18 +477,19 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
                             <select
                                 id="item-visibility"
                                 data-testid="item-visibility-select"
-                                value={(*visibility).clone()}
+                                value={visibility.get().to_string()}
                                 onchange={{
                                     let visibility = visibility.clone();
                                     Callback::from(move |e: Event| {
                                         let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        visibility.set(sel.value());
+                                        let chosen = sel.value();
+                                        visibility.edit(move |v| v.choose(chosen));
                                     })
                                 }}
                             >
-                                <option value="public" selected={*visibility == "public"}>{"Public"}</option>
-                                <option value="internal" selected={*visibility == "internal"}>{"Internal"}</option>
-                                <option value="private" selected={*visibility == "private"}>{"Private"}</option>
+                                <option value="public" selected={visibility.get() == "public"}>{"Public"}</option>
+                                <option value="internal" selected={visibility.get() == "internal"}>{"Internal"}</option>
+                                <option value="private" selected={visibility.get() == "private"}>{"Private"}</option>
                             </select>
                         </div>
                     </div>

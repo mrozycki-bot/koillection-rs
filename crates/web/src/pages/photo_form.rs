@@ -28,12 +28,18 @@ fn taken_on(photo: &PhotoDto) -> &str {
 pub fn photo_form_page(props: &PhotoFormProps) -> Html {
     let loader = {
         let id = props.photo_id.clone();
+        let album_id = props.default_album_id.clone().unwrap_or_default();
         use_load(move || {
             let id = id.clone();
+            let album_id = album_id.clone();
             async move {
+                // A new photo starts with the visibility of its album
                 Ok(match id {
-                    Some(id) => Some(api::fetch_photo(&id).await?),
-                    None => None,
+                    Some(id) => {
+                        let photo = api::fetch_photo(&id).await?;
+                        (photo.visibility.clone(), Some(photo))
+                    }
+                    None => (api::fetch_album(&album_id).await?.visibility, None),
                 })
             }
         })
@@ -46,8 +52,10 @@ pub fn photo_form_page(props: &PhotoFormProps) -> Html {
 
     html! {
         <AppLayout {title}>
-            { loader.view(|photo| html! {
-                <PhotoForm photo={(*photo).clone()} album_id={props.default_album_id.clone().unwrap_or_default()} />
+            { loader.view(|data| {
+                let (visibility, photo) = (*data).clone();
+                let album_id = props.default_album_id.clone().unwrap_or_default();
+                html! { <PhotoForm {photo} {album_id} {visibility} /> }
             }) }
         </AppLayout>
     }
@@ -58,6 +66,8 @@ struct PhotoFormInnerProps {
     /// `None` for a new photo.
     photo: Option<PhotoDto>,
     album_id: String,
+    /// The visibility that the form shows at first.
+    visibility: String,
 }
 
 #[function_component(PhotoForm)]
@@ -75,7 +85,7 @@ fn photo_form(props: &PhotoFormInnerProps) -> Html {
     let comment = use_state(|| initial(|p| p.comment.as_deref().unwrap_or_default(), ""));
     let place = use_state(|| initial(|p| p.place.as_deref().unwrap_or_default(), ""));
     let taken_at = use_state(|| initial(taken_on, ""));
-    let visibility = use_state(|| initial(|p| &p.visibility, "public"));
+    let visibility = use_state(|| props.visibility.clone());
     let selected_file = use_state(|| None::<File>);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);

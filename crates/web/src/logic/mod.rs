@@ -13,6 +13,7 @@ pub mod git_server_lists;
 pub mod github_pages_labels;
 pub mod import_messages;
 pub mod item_changes;
+pub mod new_visibility;
 pub mod paging;
 pub mod search_builder;
 pub mod template_changes;

@@ -27,12 +27,18 @@ pub struct WishFormProps {
 pub fn wish_form_page(props: &WishFormProps) -> Html {
     let loader = {
         let id = props.wish_id.clone();
+        let wishlist_id = props.default_wishlist_id.clone().unwrap_or_default();
         use_load(move || {
             let id = id.clone();
+            let wishlist_id = wishlist_id.clone();
             async move {
+                // A new wish starts with the visibility of its wishlist
                 Ok(match id {
-                    Some(id) => Some(api::fetch_wish(&id).await?),
-                    None => None,
+                    Some(id) => {
+                        let wish = api::fetch_wish(&id).await?;
+                        (wish.visibility.clone(), Some(wish))
+                    }
+                    None => (api::fetch_wishlist(&wishlist_id).await?.visibility, None),
                 })
             }
         })
@@ -45,8 +51,10 @@ pub fn wish_form_page(props: &WishFormProps) -> Html {
 
     html! {
         <AppLayout {title}>
-            { loader.view(|wish| html! {
-                <WishForm wish={(*wish).clone()} wishlist_id={props.default_wishlist_id.clone().unwrap_or_default()} />
+            { loader.view(|data| {
+                let (visibility, wish) = (*data).clone();
+                let wishlist_id = props.default_wishlist_id.clone().unwrap_or_default();
+                html! { <WishForm {wish} {wishlist_id} {visibility} /> }
             }) }
         </AppLayout>
     }
@@ -57,6 +65,8 @@ struct WishFormInnerProps {
     /// `None` for a new wish.
     wish: Option<WishDto>,
     wishlist_id: String,
+    /// The visibility that the form shows at first.
+    visibility: String,
 }
 
 #[function_component(WishForm)]
@@ -75,7 +85,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
     let currency = use_state(|| initial(|w| w.currency.as_deref().unwrap_or_default(), "EUR"));
     let url = use_state(|| initial(|w| w.url.as_deref().unwrap_or_default(), ""));
     let comment = use_state(|| initial(|w| w.comment.as_deref().unwrap_or_default(), ""));
-    let visibility = use_state(|| initial(|w| &w.visibility, "public"));
+    let visibility = use_state(|| props.visibility.clone());
     let delete_image = use_state(|| false);
     let image = use_edited(UploadChoice::default);
     // Only what was scraped in this form. The saved address stays without it.
