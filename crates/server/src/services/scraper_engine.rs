@@ -18,7 +18,9 @@ use url::Url;
 use crate::services::image_download::{
     download_image, DownloadedImage, ImageDownloadError, IMAGE_DOWNLOAD_LIMITS,
 };
-use crate::services::ssrf::{ssrf_safe_get, AllowedLocalServers, DownloadLimits, FetchedResource};
+use crate::services::ssrf::{
+    ssrf_safe_get, AllowedLocalServers, DownloadLimits, FetchError, FetchedResource,
+};
 use crate::services::text_encoding::{decode_html, decode_json};
 
 const DOWNLOAD_LIMITS: DownloadLimits = DownloadLimits {
@@ -218,13 +220,20 @@ async fn download_images<T: ScrapeTransport>(
         Some((name, datum.image_url.as_deref()?, &mut datum.image_data_url))
     });
     for (name, address, data_url) in main.into_iter().chain(fields) {
-        let limits = DownloadLimits {
-            max_bytes: IMAGE_DOWNLOAD_LIMITS.max_bytes.min(free_bytes),
-            timeout: IMAGE_DOWNLOAD_LIMITS
-                .timeout
-                .min(deadline.saturating_duration_since(Instant::now())),
+        let free_time = deadline.saturating_duration_since(Instant::now());
+        // A fast download can finish even with a timeout of zero, so it must not start
+        let image = if free_time.is_zero() {
+            Err(FetchError::TimedOut.into())
+        } else if free_bytes == 0 {
+            Err(FetchError::TooLarge.into())
+        } else {
+            let limits = DownloadLimits {
+                max_bytes: IMAGE_DOWNLOAD_LIMITS.max_bytes.min(free_bytes),
+                timeout: IMAGE_DOWNLOAD_LIMITS.timeout.min(free_time),
+            };
+            transport.fetch_image(address, limits).await
         };
-        match transport.fetch_image(address, limits).await {
+        match image {
             Ok(image) => {
                 free_bytes = free_bytes.saturating_sub(image.bytes.len());
                 let encoded = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
@@ -1041,7 +1050,6 @@ mod tests {
     use axum::{routing, Router};
 
     use super::*;
-    use crate::services::ssrf::FetchError;
     use crate::services::test_support::{png, serve};
 
     struct MockTransport {
@@ -1250,12 +1258,62 @@ mod tests {
 
         let mut result = found(&["/a", "/silent", "/a"]);
         let limits = DownloadLimits {
-            timeout: Duration::from_millis(500),
+            // Long enough for the first image on a busy computer
+            timeout: Duration::from_secs(5),
             ..SCRAPE_IMAGE_LIMITS
         };
         download_images(&mut result, &transport, limits).await;
         assert_eq!(downloaded(&result), [true, false, false]);
         assert_eq!(result.warnings.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn no_image_download_starts_when_a_shared_limit_is_used_up() {
+        // The mock ignores the limits: it answers every download that starts
+        let address = "https://example.com/a.png";
+        let resource = FetchedResource {
+            final_url: address.to_string(),
+            status: 200,
+            content_type: None,
+            body: png(4, 4),
+        };
+        let transport = MockTransport {
+            responses: HashMap::from([(address.to_string(), resource)]),
+        };
+        let no_time = DownloadLimits {
+            timeout: Duration::ZERO,
+            ..SCRAPE_IMAGE_LIMITS
+        };
+        let one_image = DownloadLimits {
+            max_bytes: png(4, 4).len(),
+            ..SCRAPE_IMAGE_LIMITS
+        };
+        for (limits, main_image, error) in [
+            (no_time, None, FetchError::TimedOut),
+            (one_image, Some(data_url(&png(4, 4))), FetchError::TooLarge),
+        ] {
+            let mut result = ScrapeResultDto {
+                image: Some(address.to_string()),
+                data: vec![ScrapedDatumDto {
+                    label: "Cover".to_string(),
+                    datum_type: "image".to_string(),
+                    value: None,
+                    image_url: Some(address.to_string()),
+                    image_data_url: None,
+                    position: 0,
+                }],
+                ..Default::default()
+            };
+            download_images(&mut result, &transport, limits).await;
+            assert_eq!(result.image_data_url, main_image, "{error}");
+            assert_eq!(result.data[0].image_data_url, None, "{error}");
+            assert_eq!(
+                result.warnings.last(),
+                Some(&format!(
+                    "The image of \"Cover\" could not be downloaded: {error}"
+                ))
+            );
+        }
     }
 
     #[tokio::test]
