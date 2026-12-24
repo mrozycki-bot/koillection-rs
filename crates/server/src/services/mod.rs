@@ -22,5 +22,6 @@ pub mod subtree;
 #[cfg(test)]
 mod test_support;
 pub mod text_encoding;
+pub mod timezone;
 pub mod upload;
 pub mod visibility;

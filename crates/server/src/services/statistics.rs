@@ -10,6 +10,7 @@ use sqlx::PgPool;
 use crate::api::error::ApiError;
 use crate::models::user::UserRow;
 use crate::services::logging::CLASS_ITEM;
+use crate::services::timezone::{timezone_or_utc, utc_to_local};
 
 const WEEK_DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS: [&str; 12] = [
@@ -18,6 +19,7 @@ const MONTHS: [&str; 12] = [
 
 /// Computes the full Statistics dashboard payload for an owner, optionally filtered
 /// by `final_visibility` / `visibility` for shared views.
+/// Dates are grouped in the timezone of the owner, also when somebody else looks at them.
 pub async fn compute_statistics(
     pool: &PgPool,
     owner: &UserRow,
@@ -25,9 +27,17 @@ pub async fn compute_statistics(
 ) -> Result<StatisticsDto, ApiError> {
     let owner_id = owner.id.trim();
     let counters = fetch_counters(pool, owner_id, owner.features(), visibilities).await?;
-    let item_dates = fetch_item_creation_dates(pool, owner_id, visibilities).await?;
+    let mut item_dates = fetch_item_creation_dates(pool, owner_id, visibilities).await?;
     let collection_rows = fetch_collection_tree_rows(pool, owner_id, visibilities).await?;
-    let log_events = fetch_item_log_events(pool, owner_id, visibilities).await?;
+    let mut log_events = fetch_item_log_events(pool, owner_id, visibilities).await?;
+
+    let timezone = timezone_or_utc(&owner.timezone);
+    for date in item_dates
+        .iter_mut()
+        .chain(log_events.iter_mut().map(|(date, _)| date))
+    {
+        *date = utc_to_local(*date, timezone);
+    }
 
     Ok(StatisticsDto {
         counters,
@@ -486,5 +496,131 @@ mod tests {
         assert_eq!(series[1].total, 1);
         assert_eq!(series[2].date, "2026-01-03");
         assert_eq!(series[2].total, 2);
+    }
+
+    /// The filled buckets of a chart.
+    fn filled(chart: Vec<ChartBucketDto>) -> Vec<(String, i64)> {
+        chart
+            .into_iter()
+            .filter(|bucket| bucket.count > 0)
+            .map(|bucket| (bucket.abscissa, bucket.count))
+            .collect()
+    }
+
+    fn local_dates(timezone: &str, utc: &[NaiveDateTime]) -> Vec<NaiveDateTime> {
+        let timezone = timezone_or_utc(timezone);
+        utc.iter().map(|&dt| utc_to_local(dt, timezone)).collect()
+    }
+
+    fn owned<T: Copy>(expected: &[(&str, T)]) -> Vec<(String, T)> {
+        expected
+            .iter()
+            .map(|&(label, value)| (label.to_string(), value))
+            .collect()
+    }
+
+    fn calendar_days(dates: &[NaiveDateTime]) -> Vec<(i32, Vec<(String, i64)>)> {
+        build_calendar(dates)
+            .into_iter()
+            .map(|year| {
+                let days = year.days.into_iter().map(|day| (day.date, day.count));
+                (year.year, days.collect())
+            })
+            .collect()
+    }
+
+    fn evolution(dates: &[NaiveDateTime]) -> Vec<(String, i64)> {
+        let events: Vec<_> = dates.iter().map(|&dt| (dt, "create".to_string())).collect();
+        build_item_evolution(&events)
+            .into_iter()
+            .map(|point| (point.date, point.total))
+            .collect()
+    }
+
+    // Legacy PHP groups the dates of the next two tests in the same way
+    #[test]
+    fn local_dates_west_of_utc_with_daylight_saving() {
+        let dates = local_dates(
+            "America/Los_Angeles",
+            &[
+                dt(2026, 1, 1, 3, 0),
+                dt(2026, 3, 1, 5, 0),
+                dt(2026, 3, 8, 9, 30),
+                dt(2026, 3, 8, 10, 30),
+                dt(2026, 7, 1, 6, 59),
+            ],
+        );
+
+        assert_eq!(
+            calendar_days(&dates),
+            [
+                (
+                    2026,
+                    owned(&[("2026-02-28", 1), ("2026-03-08", 2), ("2026-06-30", 1)])
+                ),
+                (2025, owned(&[("2025-12-31", 1)])),
+            ]
+        );
+        assert_eq!(
+            filled(build_activity_by_hour(&dates)),
+            owned(&[("1", 1), ("3", 1), ("19", 1), ("21", 1), ("23", 1)])
+        );
+        assert_eq!(
+            filled(build_activity_by_week_day(&dates)),
+            owned(&[("Sun", 2), ("Tue", 1), ("Wed", 1), ("Sat", 1)])
+        );
+        assert_eq!(
+            filled(build_activity_by_month_day(&dates)),
+            owned(&[("8", 2), ("28", 1), ("30", 1), ("31", 1)])
+        );
+        assert_eq!(
+            filled(build_activity_by_month(&dates)),
+            owned(&[("Feb", 1), ("Mar", 2), ("Jun", 1), ("Dec", 1)])
+        );
+        assert_eq!(
+            evolution(&dates),
+            owned(&[
+                ("2025-12-31", 1),
+                ("2026-02-28", 2),
+                ("2026-03-08", 4),
+                ("2026-06-30", 5)
+            ])
+        );
+    }
+
+    #[test]
+    fn local_dates_far_east_of_utc() {
+        let dates = local_dates(
+            "Pacific/Kiritimati",
+            &[dt(2025, 12, 31, 9, 30), dt(2025, 12, 31, 10, 30)],
+        );
+
+        assert_eq!(
+            calendar_days(&dates),
+            [
+                (2026, owned(&[("2026-01-01", 1)])),
+                (2025, owned(&[("2025-12-31", 1)])),
+            ]
+        );
+        assert_eq!(
+            filled(build_activity_by_hour(&dates)),
+            owned(&[("0", 1), ("23", 1)])
+        );
+        assert_eq!(
+            filled(build_activity_by_week_day(&dates)),
+            owned(&[("Wed", 1), ("Thu", 1)])
+        );
+        assert_eq!(
+            filled(build_activity_by_month_day(&dates)),
+            owned(&[("1", 1), ("31", 1)])
+        );
+        assert_eq!(
+            filled(build_activity_by_month(&dates)),
+            owned(&[("Jan", 1), ("Dec", 1)])
+        );
+        assert_eq!(
+            evolution(&dates),
+            owned(&[("2025-12-31", 1), ("2026-01-01", 2)])
+        );
     }
 }

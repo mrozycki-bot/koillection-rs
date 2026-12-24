@@ -11,6 +11,7 @@ axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
 bcrypt = "0.17"
 chrono.workspace = true
+chrono-tz = "0.10"
 clap = { version = "4", features = ["derive"] }
 csv = "1"
 ego-tree = "0.10"
