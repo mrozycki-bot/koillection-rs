@@ -1,0 +1,364 @@
+import { test, expect, Locator, Page } from '@playwright/test';
+import { resetDatabase, seedUser, closePool, getPool, SeededUser } from '../../../fixtures/shared/db';
+import { insertMany, numbered } from '../../../fixtures/shared/bulk';
+import { ApiClient } from '../../../fixtures/shared/api-client';
+import { createAdapter } from '../../../adapters';
+
+test.afterAll(async () => {
+  await closePool();
+});
+
+// Legacy PHP also has this list mode, but other forms and markup. It shows "-" for a missing field.
+test.describe('@ui-list-columns Tables show the chosen columns', () => {
+  let alice: SeededUser;
+  let bob: SeededUser;
+  let client: ApiClient;
+
+  test.beforeEach(async ({ request }) => {
+    await resetDatabase();
+    alice = await seedUser({ username: 'alice', visibility: 'public' });
+    bob = await seedUser({ username: 'bob' });
+    client = new ApiClient(request);
+    await client.authenticate(alice.username, alice.password);
+  });
+
+  async function create(path: string, data: unknown): Promise<string> {
+    const res = await client.post(path, data);
+    expect(res.status(), await res.text()).toBe(201);
+    return (await res.json()).id;
+  }
+
+  const field = (
+    parent: { item: string } | { collection: string },
+    label: string,
+    value: string,
+    extra = {}
+  ) => create('/api/data', { ...parent, label, value, type: 'text', visibility: 'public', ...extra });
+
+  async function logIn(page: Page, user: SeededUser) {
+    const app = createAdapter(page);
+    await app.login(user.username, user.password);
+    await app.expectLoggedIn();
+  }
+
+  const list = (columns: string[], extra = {}) => ({ displayMode: 'list', columns, ...extra });
+  const heads = (table: Locator) => table.locator('th');
+  const cells = (page: Page, row: string) => page.getByTestId(row).locator('td');
+  const choices = (picker: Locator) => picker.locator('li');
+
+  /** A collection with a subcollection and two items, of which only the first has fields. */
+  async function addShelf(items = {}, children = {}) {
+    const root = await create('/api/collections', {
+      title: 'Books',
+      visibility: 'public',
+      itemsDisplayConfiguration: items,
+      childrenDisplayConfiguration: children,
+    });
+    const child = await create('/api/collections', { title: 'Shelf', parent: root });
+    const first = await create('/api/items', { name: 'Dune', quantity: 3, collection: root });
+    const second = await create('/api/items', { name: 'Emma', collection: root });
+    await field({ item: first }, 'Author', 'Frank Herbert');
+    await field({ item: first }, 'Pages', '412', { type: 'number' });
+    await field({ collection: child }, 'Room', 'Attic');
+    await field({ collection: child }, 'Lamp', '1', { type: 'checkbox' });
+    return { root, child, first, second };
+  }
+
+  test('columns are chosen and ordered with the keyboard @ui-list-columns', async ({ page }) => {
+    const { root, child, first, second } = await addShelf(list(['Gone']), list([]));
+    await logIn(page, alice);
+    await page.goto(`/collections/${root}`);
+    const items = page.getByTestId('items-list');
+    // A chosen field that does not exist anymore stays, as in PHP
+    await expect(heads(items)).toHaveText(['Name', 'Gone', 'Visibility', 'Actions']);
+
+    await page.getByTestId('collection-display-config-btn').click();
+    const section = page.getByRole('group', { name: 'Items List' });
+    const picker = section.getByTestId('column-picker');
+    await expect(choices(picker).locator('label')).toHaveText(['Gone', 'Author', 'Pages']);
+    await picker.getByLabel('Pages', { exact: true }).focus();
+    await page.keyboard.press('Space');
+    await picker.getByLabel('Author', { exact: true }).focus();
+    await page.keyboard.press('Space');
+    await expect(choices(picker).locator('label')).toHaveText(['Gone', 'Pages', 'Author']);
+    await expect(picker.getByLabel('Author', { exact: true })).toBeFocused();
+
+    // The focus follows the column, and changes to the other button at the end of the list
+    await picker.getByRole('button', { name: 'Move Author up' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(choices(picker).locator('label')).toHaveText(['Gone', 'Author', 'Pages']);
+    await expect(picker.getByRole('button', { name: 'Move Author up' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(choices(picker).locator('label')).toHaveText(['Author', 'Gone', 'Pages']);
+    await expect(picker.getByRole('button', { name: 'Move Author up' })).toBeDisabled();
+    await expect(picker.getByRole('button', { name: 'Move Author down' })).toBeFocused();
+    await picker.getByRole('button', { name: 'Move Author down' }).click();
+    await picker.getByRole('button', { name: 'Move Author down' }).click();
+    await picker.getByLabel('Gone', { exact: true }).click();
+
+    const children = page.getByRole('group', { name: 'Subcollections List' });
+    await children.getByLabel('Room').click();
+    await children.getByLabel('Lamp').click();
+    await page.getByRole('button', { name: 'Save Display Settings' }).click();
+
+    await expect(heads(items)).toHaveText(['Name', 'Pages', 'Author', 'Visibility', 'Actions']);
+    await expect(cells(page, `item-row-${first}`)).toHaveText([
+      'Dune', '412', 'Frank Herbert', 'public', /Edit\s*Delete/,
+    ]);
+    await expect(cells(page, `item-row-${second}`)).toHaveText([
+      'Emma', '', '', 'public', /Edit\s*Delete/,
+    ]);
+    await expect(heads(page.getByTestId('collections-list'))).toHaveText([
+      'Title', 'Room', 'Lamp', 'Visibility', 'Actions',
+    ]);
+    await expect(cells(page, `collection-row-${child}`)).toHaveText([
+      'Shelf', 'Attic', 'Yes ✓', 'public', /Edit\s*Delete/,
+    ]);
+
+    const { rows } = await getPool().query(
+      `SELECT columns::text FROM koi_display_configuration WHERE display_mode = 'list'`
+    );
+    expect(rows.map((r) => r.columns).sort()).toEqual(['["Pages","Author"]', '["Room","Lamp"]']);
+  });
+
+  test('each switch hides its part @ui-list-columns', async ({ page }) => {
+    const { root, first } = await addShelf(list([]), list([]));
+    await logIn(page, alice);
+    await page.goto(`/collections/${root}`);
+    const settings = page.getByTestId('collection-display-config-btn');
+    const items = heads(page.getByTestId('items-list'));
+    const children = heads(page.getByTestId('collections-list'));
+
+    async function flip(group: string, label: string) {
+      await settings.click();
+      await page.getByRole('group', { name: group }).getByLabel(label).click();
+      await page.getByRole('button', { name: 'Save Display Settings' }).click();
+    }
+    await expect(items).toHaveText(['Name', 'Visibility', 'Actions']);
+    await flip('Items List', 'Show item quantities');
+    await expect(items).toHaveText(['Name', 'Quantity', 'Visibility', 'Actions']);
+    await expect(cells(page, `item-row-${first}`).nth(1)).toHaveText('3');
+    await flip('Items List', 'Show visibility');
+    await expect(items).toHaveText(['Name', 'Quantity', 'Actions']);
+    await flip('Items List', 'Show actions');
+    await expect(items).toHaveText(['Name', 'Quantity']);
+
+    await flip('Subcollections List', 'Show actions');
+    await expect(children).toHaveText(['Title', 'Visibility']);
+    await flip('Subcollections List', 'Show visibility');
+    await expect(children).toHaveText(['Title']);
+
+    // These two belong to the counters
+    await flip('Subcollections List', 'Show number of collections');
+    await expect(children).toHaveText(['Title']);
+    await flip('Subcollections List', 'Show number of items');
+    await expect(children).toHaveText(['Title']);
+    const res = await client.get(`/api/collections/${root}`);
+    expect(await res.json()).toMatchObject({
+      childrenDisplayConfiguration: { showNumberOfChildren: false, showNumberOfItems: false },
+    });
+  });
+
+  test('cards show the quantity only if it is switched on @ui-list-columns', async ({ page }) => {
+    const { root, first } = await addShelf({ showItemQuantities: true });
+    await logIn(page, alice);
+    await page.goto(`/collections/${root}`);
+    await expect(page.getByTestId(`item-card-${first}`)).toContainText('×3');
+    await client.patch(`/api/collections/${root}`, {
+      itemsDisplayConfiguration: { showItemQuantities: false },
+    });
+    await page.reload();
+    await expect(page.getByTestId(`item-card-${first}`)).toContainText('Dune');
+    await expect(page.getByTestId(`item-card-${first}`)).not.toContainText('×3');
+  });
+
+  test('root collections have columns and actions @ui-list-columns', async ({ page }) => {
+    const { root } = await addShelf();
+    await field({ collection: root }, 'Room', 'Cellar');
+    // As older versions of PHP stored it
+    await getPool().query(
+      `UPDATE koi_display_configuration SET display_mode = 'list', columns = '{"3": "Room", "0": null}'
+       WHERE id = (SELECT collections_display_configuration_id FROM koi_user WHERE username = 'alice')`
+    );
+    await logIn(page, alice);
+    await page.goto('/collections');
+    await expect(cells(page, `collection-row-${root}`)).toHaveText([
+      'Books', 'Cellar', 'public', /Edit\s*Delete/,
+    ]);
+    await expect(page.getByRole('link', { name: 'Edit Books' })).toHaveAttribute(
+      'href',
+      `/collections/${root}/edit`
+    );
+    await page.getByTestId('root-display-config-btn').click();
+    await expect(page.getByTestId('column-picker').getByLabel('Room', { exact: true })).toBeChecked();
+
+    await page.getByRole('button', { name: 'Delete Books' }).click();
+    const dialog = page.getByTestId('confirm-dialog');
+    await expect(dialog).toContainText('1 subcollection and 2 items');
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByTestId('collections-empty')).toBeVisible();
+  });
+
+  test('an item is deleted from the table @ui-list-columns', async ({ page }) => {
+    const { root, first, second } = await addShelf(list([]));
+    await logIn(page, alice);
+    await page.goto(`/collections/${root}`);
+    await page.getByRole('button', { name: 'Delete Dune' }).click();
+    await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByTestId(`item-row-${first}`)).toHaveCount(0);
+    await expect(page.getByTestId(`item-row-${second}`)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/collections/${root}$`));
+  });
+
+  test('values have the format of their type @ui-list-columns', async ({ page }) => {
+    const { root, first } = await addShelf();
+    const choiceList = await create('/api/choice_lists', { name: 'State', choices: ['Mint'] });
+    const values: [string, string, string | RegExp, object?][] = [
+      ['date', '2026-03-09', '09/03/2026'],
+      ['price', '1234.5', '€1,234.50', { currency: 'EUR' }],
+      ['country', 'FR', /France/],
+      ['rating', '7', /7\/10/],
+      ['checkbox', '0', 'No ✗'],
+      ['list', '["Red, dark","Blue"]', 'Red, darkBlue'],
+      ['choice-list', '["Mint"]', 'Mint', { choiceList }],
+      ['link', 'https://example.com/a', 'https://example.com/a'],
+      ['markdown', '**bold** <b>', 'bold <b>'],
+      ['textarea', 'one\ntwo', /one\s+two/],
+    ];
+    for (const [type, value, , extra] of values) {
+      await field({ item: first }, type, value, { type, ...extra });
+    }
+    // Legacy PHP accepts any link
+    await insertMany('koi_datum', alice.id, 1, () => ({
+      item_id: first,
+      type: 'link',
+      label: 'unsafe',
+      value: 'javascript:alert(1)',
+      visibility: 'public',
+      final_visibility: 'public',
+    }));
+    const columns = [...values.map(([type]) => type), 'unsafe'];
+    await client.patch(`/api/collections/${root}`, {
+      itemsDisplayConfiguration: list(columns, { showVisibility: false, showActions: false }),
+    });
+    await client.patch('/api/me', { dateFormat: 'd/m/Y' });
+    await logIn(page, alice);
+    await page.goto(`/collections/${root}`);
+    const row = cells(page, `item-row-${first}`);
+    await expect(row).toHaveText(['Dune', ...values.map(([, , text]) => text), 'javascript:alert(1)']);
+    await expect(row.nth(columns.indexOf('link') + 1).locator('a')).toHaveAttribute(
+      'href',
+      'https://example.com/a'
+    );
+    await expect(row.nth(columns.indexOf('unsafe') + 1).locator('a')).toHaveCount(0);
+    await expect(row.nth(columns.indexOf('markdown') + 1).locator('strong')).toHaveText('bold');
+  });
+
+  test('values arrive with each page of a long list @ui-list-columns', async ({ page }) => {
+    const root = await create('/api/collections', {
+      title: 'Books',
+      itemsDisplayConfiguration: list(['Number']),
+    });
+    const items = await insertMany('koi_item', alice.id, 201, (i) => ({
+      name: numbered('Entry', i),
+      collection_id: root,
+    }));
+    await insertMany('koi_datum', alice.id, 201, (i) => ({
+      item_id: items[i],
+      type: 'number',
+      label: 'Number',
+      value: String(1000 + i),
+      visibility: 'public',
+      final_visibility: 'public',
+    }));
+    await logIn(page, alice);
+    const requests: string[] = [];
+    page.on('request', (r) => {
+      if (/\/api\/(items|data|collections\/[^/]+\/items)/.test(r.url())) requests.push(r.url());
+    });
+    await page.goto(`/collections/${root}`);
+    await expect(cells(page, `item-row-${items[199]}`).nth(1)).toHaveText('1199');
+    expect(requests).toHaveLength(1);
+    await page.getByTestId('items-load-more').click();
+    await expect(cells(page, `item-row-${items[200]}`).nth(1)).toHaveText('1200');
+    expect(requests).toHaveLength(2);
+  });
+
+  test('public pages show the table without private fields @ui-list-columns', async ({
+    page,
+    browser,
+  }) => {
+    const all = list(['Price paid', 'Author', 'For members'], { showItemQuantities: true });
+    const { root, child, first } = await addShelf(all, all);
+    for (const parent of [{ item: first }, { collection: child }]) {
+      await field(parent, 'Price paid', 'Secret price', { visibility: 'private' });
+      await field(parent, 'For members', 'Members value', { visibility: 'internal' });
+    }
+    await field({ collection: child }, 'Author', 'Various');
+
+    async function check(visitor: Page, member: boolean) {
+      const answer = visitor.waitForResponse(`**/api/shared/alice/collections/${root}`);
+      await visitor.goto(`/user/alice/collections/${root}`);
+      const body = await (await answer).text();
+      expect(body).not.toMatch(/Secret price|Price paid/);
+      expect(/Members value|For members/.test(body)).toBe(member);
+
+      const names = ['Author', ...(member ? ['For members'] : [])];
+      const values = member ? ['Members value'] : [];
+      // Visitors see neither the visibility nor actions
+      await expect(heads(visitor.getByTestId('items-list'))).toHaveText(['Name', 'Quantity', ...names]);
+      await expect(cells(visitor, `item-row-${first}`)).toHaveText(['Dune', '3', 'Frank Herbert', ...values]);
+      await expect(heads(visitor.getByTestId('collections-list'))).toHaveText(['Title', ...names]);
+      await expect(cells(visitor, `collection-row-${child}`)).toHaveText(['Shelf', 'Various', ...values]);
+      await visitor.getByRole('link', { name: 'Dune' }).click();
+      await expect(visitor).toHaveURL(new RegExp(`/user/alice/items/${first}$`));
+    }
+    await check(page, false);
+    const context = await browser.newContext();
+    const member = await context.newPage();
+    await logIn(member, bob);
+    await check(member, true);
+    await context.close();
+  });
+
+  test('the public start page follows the settings of its owner @ui-list-columns', async ({ page }) => {
+    const { root } = await addShelf();
+    await field({ collection: root }, 'Room', 'Cellar');
+    await field({ collection: root }, 'Safe', 'Secret', { visibility: 'private' });
+    const roots = await (await client.get('/api/me/display-configurations', 'application/json')).json();
+    await client.patch(`/api/display-configurations/${roots.collections.id}`, list(['Safe', 'Room']));
+    await page.goto('/user/alice');
+    await expect(heads(page.getByTestId('collections-list'))).toHaveText(['Title', 'Room']);
+    await page.getByRole('link', { name: 'Books' }).click();
+    await expect(page.getByTestId('shared-collection-title')).toHaveText('Books');
+  });
+
+  test('a wide table scrolls on its own on a phone @ui-list-columns', async ({ page }) => {
+    const columns = Array.from({ length: 10 }, (_, i) => `Long column ${i}`);
+    const { root, first } = await addShelf(list(columns));
+    for (const label of columns) {
+      await field({ item: first }, label, 'x'.repeat(200));
+    }
+    await logIn(page, alice);
+    await page.setViewportSize({ width: 375, height: 700 });
+    // The menu and the header already need more space than a phone has
+    const pageWidth = () => page.locator('.main-area').evaluate((main) => main.scrollWidth);
+    for (const path of [`/collections/${root}`, `/user/alice/collections/${root}`]) {
+      await client.patch(`/api/collections/${root}`, { itemsDisplayConfiguration: { columns } });
+      await page.goto(path);
+      const table = page.getByTestId('items-list');
+      await expect(heads(table).nth(columns.length)).toBeAttached();
+      const [content, visible] = await table.evaluate((t) => {
+        const box = t.parentElement!;
+        return [box.scrollWidth, box.clientWidth];
+      });
+      expect(content).toBeGreaterThan(visible);
+      const wide = await pageWidth();
+
+      await client.patch(`/api/collections/${root}`, { itemsDisplayConfiguration: { columns: [] } });
+      await page.reload();
+      await expect(table).toBeVisible();
+      expect(wide).toBe(await pageWidth());
+    }
+  });
+});

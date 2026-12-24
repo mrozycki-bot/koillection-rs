@@ -30,6 +30,20 @@ pub struct DatumDto {
     pub updated_at: Option<String>,
 }
 
+/// Value of a field that a list shows as a column. Lists of the web app contain it, see
+/// `columnValues` of items and collections.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnValueDto {
+    pub label: String,
+    #[serde(rename = "type")]
+    pub datum_type: String,
+    pub value: Option<String>,
+    pub currency: Option<String>,
+    pub file: Option<String>,
+    pub original_filename: Option<String>,
+}
+
 /// Request payload for `POST /api/data`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

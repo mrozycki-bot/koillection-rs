@@ -4,6 +4,7 @@
 pub mod account_changes;
 pub mod cancel;
 pub mod changes;
+pub mod columns;
 pub mod countries;
 pub mod datum_draft;
 pub mod datum_value;

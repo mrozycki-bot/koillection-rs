@@ -1,10 +1,68 @@
 //! Updates of display configurations. Fields that the user did not change are left as `None`, which
 //! keeps their value on the server; `Some(None)` clears them.
 
-use koillection_shared::DisplayConfigurationPatch;
+use koillection_shared::{
+    DisplayConfigurationDto, DisplayConfigurationPatch, DisplayConfigurationSpaDto,
+};
+
+use crate::logic::columns::unique_columns;
 
 /// Display mode of a new configuration.
 pub const DEFAULT_DISPLAY_MODE: &str = "grid";
+
+/// What a list of items or collections shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ListOptions {
+    /// Names of the fields that are columns of the table, in this order.
+    pub columns: Vec<String>,
+    pub show_visibility: bool,
+    pub show_actions: bool,
+    pub show_number_of_children: bool,
+    pub show_number_of_items: bool,
+    pub show_item_quantities: bool,
+}
+
+macro_rules! impl_from_configuration {
+    ($($dto:ty),+) => {
+        $(impl From<&$dto> for ListOptions {
+            fn from(config: &$dto) -> Self {
+                Self {
+                    columns: unique_columns(config.columns.as_deref().unwrap_or_default()),
+                    show_visibility: config.show_visibility,
+                    show_actions: config.show_actions,
+                    show_number_of_children: config.show_number_of_children,
+                    show_number_of_items: config.show_number_of_items,
+                    show_item_quantities: config.show_item_quantities,
+                }
+            }
+        })+
+    };
+}
+
+impl_from_configuration!(DisplayConfigurationDto, DisplayConfigurationSpaDto);
+
+impl ListOptions {
+    /// Adds the options that differ from the saved ones to `patch`.
+    pub fn add_changes(
+        &self,
+        saved: &Self,
+        patch: DisplayConfigurationPatch,
+    ) -> DisplayConfigurationPatch {
+        let switch = |new: bool, old: bool| (new != old).then_some(new);
+        DisplayConfigurationPatch {
+            columns: (self.columns != saved.columns).then(|| Some(self.columns.clone())),
+            show_visibility: switch(self.show_visibility, saved.show_visibility),
+            show_actions: switch(self.show_actions, saved.show_actions),
+            show_number_of_children: switch(
+                self.show_number_of_children,
+                saved.show_number_of_children,
+            ),
+            show_number_of_items: switch(self.show_number_of_items, saved.show_number_of_items),
+            show_item_quantities: switch(self.show_item_quantities, saved.show_item_quantities),
+            ..patch
+        }
+    }
+}
 
 /// Values of a display settings form for a section that can be sorted.
 pub struct SortedSectionSettings<'a> {
@@ -109,6 +167,31 @@ mod tests {
             Some(Some("createdAt".to_string()))
         );
         assert_eq!(to_other.sorting_type, Some(None));
+    }
+
+    #[test]
+    fn only_changed_list_options_are_sent() {
+        let mut config = DisplayConfigurationDto {
+            columns: None,
+            ..Default::default()
+        };
+        let saved = ListOptions::from(&config);
+        assert_eq!(
+            serde_json::to_value(saved.add_changes(&saved, section_patch("list", ""))).unwrap(),
+            json!({"displayMode": "list", "label": null})
+        );
+
+        config.columns = Some(vec!["Pages".into(), "Author".into(), "Pages".into()]);
+        config.show_actions = false;
+        let changed = ListOptions::from(&config);
+        assert_eq!(
+            serde_json::to_value(changed.add_changes(&saved, Default::default())).unwrap(),
+            json!({"columns": ["Pages", "Author"], "showActions": false})
+        );
+        assert_eq!(
+            serde_json::to_value(saved.add_changes(&changed, Default::default())).unwrap(),
+            json!({"columns": [], "showActions": true})
+        );
     }
 
     #[test]

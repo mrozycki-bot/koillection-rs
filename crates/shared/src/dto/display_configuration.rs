@@ -37,6 +37,16 @@ impl Default for DisplayConfigurationDto {
     }
 }
 
+impl DisplayConfigurationDto {
+    /// Names of the fields that the list shows as columns. Only a table has columns.
+    pub fn shown_columns(&self) -> &[String] {
+        match &self.columns {
+            Some(columns) if self.display_mode == "list" => columns,
+            _ => &[],
+        }
+    }
+}
+
 /// SPA DisplayConfiguration representation including its UUID `id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

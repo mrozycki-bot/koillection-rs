@@ -13,10 +13,19 @@ use crate::components::features::view_not_found;
 use crate::components::layout::SharedLayout;
 use crate::components::markdown::Markdown;
 use crate::formats::use_formats;
+use crate::pages::collection_detail::render_items_list;
+use crate::pages::collections::render_collections_list;
 use crate::router::Route;
 
 pub fn render_shared_not_found(err: &str) -> Html {
     view_not_found("shared-not-found", err)
+}
+
+fn collection_route(username: &str) -> impl Fn(String) -> Route + '_ {
+    |id| Route::SharedCollectionDetail {
+        username: username.to_string(),
+        id,
+    }
 }
 
 #[derive(Properties, PartialEq)]
@@ -87,6 +96,13 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
 
                     if prof.collections.is_empty() {
                         <div class="empty-state">{"No visible collections."}</div>
+                    } else if prof.collections_display_configuration.display_mode == "list" {
+                        { render_collections_list(
+                            &prof.collections,
+                            (&prof.collections_display_configuration).into(),
+                            collection_route(&props.username),
+                            None,
+                        ) }
                     } else {
                         <div class="grid-cards">
                             { for prof.collections.iter().map(|col| {
@@ -189,30 +205,46 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
 
                     if !d.children.is_empty() {
                         <h3 style="margin: 1rem 0 0.5rem;">{"Sub-collections"}</h3>
-                        <div class="grid-cards">
-                            { for d.children.iter().map(|child| {
-                                let uname = props.username.clone();
-                                let cid = child.id.clone();
-                                html! {
-                                    <Link<Route>
-                                        to={Route::SharedCollectionDetail { username: uname, id: cid }}
-                                        classes="card-link"
-                                    >
-                                        <div class="entity-card">
-                                            if let Some(ref img) = child.image {
-                                                <img loading="lazy" src={format!("/{img}")} alt={child.title.clone()} class="card-thumb" />
-                                            }
-                                            <div class="card-title">{ &child.title }</div>
-                                        </div>
-                                    </Link<Route>>
-                                }
-                            }) }
-                        </div>
+                        if d.collection.children_display_configuration.display_mode == "list" {
+                            { render_collections_list(
+                                &d.children,
+                                (&d.collection.children_display_configuration).into(),
+                                collection_route(&props.username),
+                                None,
+                            ) }
+                        } else {
+                            <div class="grid-cards">
+                                { for d.children.iter().map(|child| {
+                                    let uname = props.username.clone();
+                                    let cid = child.id.clone();
+                                    html! {
+                                        <Link<Route>
+                                            to={Route::SharedCollectionDetail { username: uname, id: cid }}
+                                            classes="card-link"
+                                        >
+                                            <div class="entity-card">
+                                                if let Some(ref img) = child.image {
+                                                    <img loading="lazy" src={format!("/{img}")} alt={child.title.clone()} class="card-thumb" />
+                                                }
+                                                <div class="card-title">{ &child.title }</div>
+                                            </div>
+                                        </Link<Route>>
+                                    }
+                                }) }
+                            </div>
+                        }
                     }
 
                     <h3 style="margin: 1rem 0 0.5rem;">{ format!("Items ({})", d.items.len()) }</h3>
                     if d.items.is_empty() {
                         <div class="empty-state">{"No visible items in this collection."}</div>
+                    } else if d.collection.items_display_configuration.display_mode == "list" {
+                        { render_items_list(
+                            &d.items,
+                            (&d.collection.items_display_configuration).into(),
+                            |id| Route::SharedItemDetail { username: props.username.clone(), id },
+                            None,
+                        ) }
                     } else {
                         <div class="grid-cards">
                             { for d.items.iter().map(|it| {

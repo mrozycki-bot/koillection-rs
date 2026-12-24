@@ -245,7 +245,11 @@ pub fn fetch_root_collections(
     get_page(
         url_with(
             "/api/collections?parent=null",
-            &[("sort", sort), ("direction", direction)],
+            &[
+                ("sort", sort),
+                ("direction", direction),
+                ("withColumns", Some("true")),
+            ],
         ),
         page,
         PAGE_SIZE,
@@ -273,7 +277,11 @@ pub fn fetch_collection_children(
     get_page(
         url_with(
             &format!("/api/collections/{id}/children"),
-            &[("sort", sort), ("direction", direction)],
+            &[
+                ("sort", sort),
+                ("direction", direction),
+                ("withColumns", Some("true")),
+            ],
         ),
         page,
         PAGE_SIZE,
@@ -289,11 +297,27 @@ pub fn fetch_collection_items(
     get_page(
         url_with(
             &format!("/api/collections/{id}/items"),
-            &[("sort", sort), ("direction", direction)],
+            &[
+                ("sort", sort),
+                ("direction", direction),
+                ("withColumns", Some("true")),
+            ],
         ),
         page,
         PAGE_SIZE,
     )
+}
+
+pub async fn fetch_root_available_columns() -> Result<Vec<String>, String> {
+    get_json("/api/collections/available-columns").await
+}
+
+pub async fn fetch_children_available_columns(id: &str) -> Result<Vec<String>, String> {
+    get_json(&format!("/api/collections/{id}/children/available-columns")).await
+}
+
+pub async fn fetch_items_available_columns(id: &str) -> Result<Vec<String>, String> {
+    get_json(&format!("/api/collections/{id}/items/available-columns")).await
 }
 
 pub async fn fetch_collection_breadcrumbs(id: &str) -> Result<Vec<BreadcrumbItem>, String> {

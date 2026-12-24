@@ -1,6 +1,7 @@
 pub mod advanced_search;
 pub mod cached_values;
 pub mod color_picker;
+pub mod column_values;
 pub mod configuration;
 pub mod datum_validation;
 pub mod error_logger;

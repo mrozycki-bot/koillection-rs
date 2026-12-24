@@ -1,8 +1,10 @@
-use koillection_shared::DatumDto;
+use koillection_shared::list_value::list_entries;
+use koillection_shared::{ColumnValueDto, DatumDto};
 use yew::prelude::*;
 
 use crate::components::markdown::Markdown;
 use crate::formats::{use_formats, Formats};
+use crate::logic::markdown::safe_url;
 
 #[derive(Properties, PartialEq)]
 pub struct DatumDisplayListProps {
@@ -47,7 +49,6 @@ fn render_datum_row(
     lightbox_img: &UseStateHandle<Option<String>>,
 ) -> Html {
     let label = d.label.as_deref().unwrap_or("");
-    let val = d.value.as_deref().unwrap_or("");
 
     match d.datum_type.as_str() {
         "blank-line" => html! {
@@ -101,127 +102,101 @@ fn render_datum_row(
                 </div>
             </div>
         },
-        "file" => html! {
+        _ => html! {
             <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
                 <div class="datum-label">{ label }</div>
-                <div class="datum-value">
-                    if let Some(ref file_path) = d.file {
-                        <a
-                            href={format!("/{file_path}")}
-                            download={d.original_filename.clone().unwrap_or_else(|| "download".to_string())}
-                            class="btn btn-secondary btn-sm"
-                        >
-                            { d.original_filename.as_deref().unwrap_or(file_path.as_str()) }
-                        </a>
-                    } else {
-                        <span class="text-muted">{"No file uploaded"}</span>
-                    }
-                </div>
+                { view_field_value(&d.into(), formats) }
             </div>
         },
+    }
+}
+
+/// Value of a field that is not an image, a video or a part of the layout.
+pub struct FieldValue<'a> {
+    datum_type: &'a str,
+    value: &'a str,
+    currency: Option<&'a str>,
+    file: Option<&'a str>,
+    original_filename: Option<&'a str>,
+}
+
+macro_rules! impl_from_field {
+    ($($dto:ty),+) => {
+        $(impl<'a> From<&'a $dto> for FieldValue<'a> {
+            fn from(field: &'a $dto) -> Self {
+                Self {
+                    datum_type: &field.datum_type,
+                    value: field.value.as_deref().unwrap_or_default(),
+                    currency: field.currency.as_deref(),
+                    file: field.file.as_deref(),
+                    original_filename: field.original_filename.as_deref(),
+                }
+            }
+        })+
+    };
+}
+
+impl_from_field!(DatumDto, ColumnValueDto);
+
+pub fn view_field_value(field: &FieldValue, formats: &Formats) -> Html {
+    let val = field.value;
+    let content = match field.datum_type {
+        "file" => match field.file {
+            Some(path) => html! {
+                <a
+                    href={format!("/{path}")}
+                    download={field.original_filename.unwrap_or("download").to_string()}
+                    class="btn btn-secondary btn-sm"
+                >
+                    { field.original_filename.unwrap_or(path) }
+                </a>
+            },
+            None => html! { <span class="text-muted">{"No file uploaded"}</span> },
+        },
+        _ if val.is_empty() && field.datum_type != "rating" && field.datum_type != "checkbox" => {
+            Html::default()
+        }
         "rating" => {
             let score = val.parse::<u8>().unwrap_or(0).min(10);
             let stars: String = (0..10).map(|i| if i < score { '★' } else { '☆' }).collect();
             html! {
-                <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
-                    <div class="datum-label">{ label }</div>
-                    <div class="datum-value">
-                        <span class="datum-stars">{ stars }</span>
-                        <span class="text-muted" style="margin-left: 0.4rem;">
-                            { format!("{score}/10") }
-                        </span>
-                    </div>
-                </div>
+                <>
+                    <span class="datum-stars">{ stars }</span>
+                    <span class="text-muted" style="margin-left: 0.4rem;">
+                        { format!("{score}/10") }
+                    </span>
+                </>
             }
         }
-        "price" => html! {
-            <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
-                <div class="datum-label">{ label }</div>
-                <div class="datum-value">
-                    if !val.is_empty() {
-                        <strong>{ formats.price(val, d.currency.as_deref()) }</strong>
-                    }
-                </div>
-            </div>
-        },
-        "date" => html! {
-            <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
-                <div class="datum-label">{ label }</div>
-                <div class="datum-value">{ formats.day(val) }</div>
-            </div>
-        },
+        "price" => html! { <strong>{ formats.price(val, field.currency) }</strong> },
+        "date" => html! { formats.day(val) },
         "checkbox" => {
             let checked = val == "1";
             html! {
-                <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
-                    <div class="datum-label">{ label }</div>
-                    <div class="datum-value">
-                        <span class={if checked { "badge badge-public" } else { "badge" }}>
-                            { if checked { "Yes ✓" } else { "No ✗" } }
-                        </span>
-                    </div>
-                </div>
+                <span class={if checked { "badge badge-public" } else { "badge" }}>
+                    { if checked { "Yes ✓" } else { "No ✗" } }
+                </span>
             }
         }
-        "link" => html! {
-            <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
-                <div class="datum-label">{ label }</div>
-                <div class="datum-value">
-                    if !val.is_empty() {
-                        <a href={val.to_string()} target="_blank" rel="noopener noreferrer">
-                            { val }
-                        </a>
-                    }
-                </div>
-            </div>
+        // Visitors see links that another user has entered
+        "link" => match safe_url(val) {
+            Some(url) => html! {
+                <a href={url.to_string()} target="_blank" rel="noopener noreferrer">{ val }</a>
+            },
+            None => html! { val },
         },
-        "country" => html! {
-            <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
-                <div class="datum-label">{ label }</div>
-                <div class="datum-value">
-                    if !val.is_empty() {
-                        <span class="badge">{ formats.country(val) }</span>
-                    }
-                </div>
-            </div>
-        },
+        "country" => html! { <span class="badge">{ formats.country(val) }</span> },
         "list" | "choice-list" => {
-            let items: Vec<String> =
-                serde_json::from_str::<Vec<String>>(val).unwrap_or_else(|_| {
-                    if val.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![val.to_string()]
-                    }
-                });
+            let entries = list_entries(val).unwrap_or_else(|| vec![val.to_string()]);
             html! {
-                <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
-                    <div class="datum-label">{ label }</div>
-                    <div class="datum-value datum-chips">
-                        { for items.iter().map(|item| html! {
-                            <span class="badge">{ item }</span>
-                        }) }
-                    </div>
+                <div class="datum-chips">
+                    { for entries.iter().map(|entry| html! { <span class="badge">{ entry }</span> }) }
                 </div>
             }
         }
-        "textarea" => html! {
-            <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
-                <div class="datum-label">{ label }</div>
-                <div class="datum-value" style="white-space: pre-wrap;">{ val }</div>
-            </div>
-        },
-        "markdown" => html! {
-            <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
-                <div class="datum-label">{ label }</div>
-                <div class="datum-value"><Markdown text={val.to_string()} /></div>
-            </div>
-        },
-        _ => html! {
-            <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
-                <div class="datum-label">{ label }</div>
-                <div class="datum-value">{ val }</div>
-            </div>
-        },
-    }
+        "textarea" => html! { <div style="white-space: pre-wrap;">{ val }</div> },
+        "markdown" => html! { <Markdown text={val.to_string()} /> },
+        _ => html! { val },
+    };
+    html! { <div class="datum-value">{ content }</div> }
 }

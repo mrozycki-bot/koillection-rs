@@ -10,15 +10,21 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::datum_display::DatumDisplayList;
+use crate::components::entry_table::{EntryRow, EntryTable};
 use crate::components::features::IfFeature;
 use crate::components::form_state::{list_or_warning, view_warnings};
 use crate::components::layout::AppLayout;
+use crate::components::list_options::{ListOptionsFields, OptionsOf};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
-use crate::logic::delete_texts::collection_impact_text;
-use crate::logic::display_settings::{section_patch, sorted_section_patch, SortedSectionSettings};
+use crate::logic::display_settings::{
+    section_patch, sorted_section_patch, ListOptions, SortedSectionSettings,
+};
 use crate::pages::collection_form::NewCollectionQuery;
-use crate::pages::collections::{render_collections_grid, render_collections_list};
+use crate::pages::collections::{
+    delete_collection_request, render_collections_grid, render_collections_list,
+};
+use crate::pages::item_detail::delete_item_request;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -48,6 +54,8 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
     let items_sort = use_state(String::new);
     let items_dir = use_state(|| "ASC".to_string());
     let items_label = use_state(String::new);
+    let children_options = use_state(ListOptions::default);
+    let items_options = use_state(ListOptions::default);
 
     {
         let id = props.id.clone();
@@ -65,6 +73,8 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
         let items_sort = items_sort.clone();
         let items_dir = items_dir.clone();
         let items_label = items_label.clone();
+        let children_options = children_options.clone();
+        let items_options = items_options.clone();
 
         use_effect_with((id, *reload_trigger), move |(col_id, _)| {
             let col_id = col_id.clone();
@@ -93,6 +103,9 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                 .clone()
                                 .unwrap_or_default(),
                         );
+
+                        children_options.set((&col.children_display_configuration).into());
+                        items_options.set((&col.items_display_configuration).into());
 
                         collection.set(Some(col));
                         error.set(None);
@@ -146,36 +159,13 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
             let Some(ref found) = *collection else {
                 return;
             };
-            let request = ConfirmRequest::delete(
-                "collection",
+            let navigator = navigator.clone();
+            let on_deleted = Callback::from(move |()| navigator.push(&Route::Collections));
+            confirm.set(Some(delete_collection_request(
+                &id,
                 &found.title,
-                "Everything inside it, at every level, is deleted too.",
-                {
-                    let id = id.clone();
-                    let navigator = navigator.clone();
-                    move || {
-                        let id = id.clone();
-                        let navigator = navigator.clone();
-                        async move {
-                            api::delete_collection(&id).await?;
-                            navigator.push(&Route::Collections);
-                            Ok(())
-                        }
-                    }
-                },
-            )
-            .with_count({
-                let id = id.clone();
-                move || {
-                    let id = id.clone();
-                    async move {
-                        Ok(collection_impact_text(
-                            &api::fetch_collection_delete_impact(&id).await?,
-                        ))
-                    }
-                }
-            });
-            confirm.set(Some(request));
+                on_deleted,
+            )));
         })
     };
 
@@ -188,6 +178,8 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
         let items_sort = items_sort.clone();
         let items_dir = items_dir.clone();
         let items_label = items_label.clone();
+        let children_options = children_options.clone();
+        let items_options = items_options.clone();
         let show_config = show_config.clone();
         let reload_trigger = reload_trigger.clone();
         let error = error.clone();
@@ -199,22 +191,27 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
             };
             let id = id.clone();
             let req = CollectionUpdateRequest {
-                children_display_configuration: Some(section_patch(
-                    &children_mode,
-                    &children_label,
+                children_display_configuration: Some(children_options.add_changes(
+                    &(&saved.children_display_configuration).into(),
+                    section_patch(&children_mode, &children_label),
                 )),
-                items_display_configuration: Some(sorted_section_patch(
-                    saved
-                        .items_display_configuration
-                        .sorting_property
-                        .as_deref(),
-                    &SortedSectionSettings {
-                        display_mode: &items_mode,
-                        sorting_property: &items_sort,
-                        sorting_direction: &items_dir,
-                        label: &items_label,
-                    },
-                )),
+                items_display_configuration: Some(
+                    items_options.add_changes(
+                        &(&saved.items_display_configuration).into(),
+                        sorted_section_patch(
+                            saved
+                                .items_display_configuration
+                                .sorting_property
+                                .as_deref(),
+                            &SortedSectionSettings {
+                                display_mode: &items_mode,
+                                sorting_property: &items_sort,
+                                sorting_direction: &items_dir,
+                                label: &items_label,
+                            },
+                        ),
+                    ),
+                ),
                 ..Default::default()
             };
             let show_config = show_config.clone();
@@ -231,6 +228,18 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
             });
         })
     };
+
+    let on_delete_row = |request: fn(&str, &str, Callback<()>) -> ConfirmRequest| {
+        let confirm = confirm.clone();
+        let reload_trigger = reload_trigger.clone();
+        Callback::from(move |row: EntryRow| {
+            let reload_trigger = reload_trigger.clone();
+            let on_deleted = Callback::from(move |()| reload_trigger.set(*reload_trigger + 1));
+            confirm.set(Some(request(&row.id, &row.name, on_deleted)));
+        })
+    };
+    let on_delete_child = on_delete_row(delete_collection_request);
+    let on_delete_item = on_delete_row(delete_item_request);
 
     let page_title = collection
         .as_ref()
@@ -427,6 +436,16 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                         </select>
                                     </div>
                                 </div>
+                                <ListOptionsFields
+                                    title="Subcollections List"
+                                    list={OptionsOf::Subcollections(col_id.clone())}
+                                    options={children_options}
+                                />
+                                <ListOptionsFields
+                                    title="Items List"
+                                    list={OptionsOf::Items(col_id.clone())}
+                                    options={items_options}
+                                />
                                 <button type="submit" class="btn btn-primary btn-sm">{"Save Display Settings"}</button>
                             </form>
                         }
@@ -442,7 +461,12 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                             </div>
                             { children.view("subcollections", Html::default(), |children| {
                                 if col.children_display_configuration.display_mode == "list" {
-                                    render_collections_list(children)
+                                    render_collections_list(
+                                        children,
+                                        (&col.children_display_configuration).into(),
+                                        |id| Route::CollectionDetail { id },
+                                        Some(on_delete_child),
+                                    )
                                 } else {
                                     render_collections_grid(children)
                                 }
@@ -463,9 +487,17 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                             },
                             |items| {
                                 if col.items_display_configuration.display_mode == "list" {
-                                    render_items_list(items)
+                                    render_items_list(
+                                        items,
+                                        (&col.items_display_configuration).into(),
+                                        |id| Route::ItemDetail { id },
+                                        Some(on_delete_item),
+                                    )
                                 } else {
-                                    render_items_grid(items)
+                                    render_items_grid(
+                                        items,
+                                        col.items_display_configuration.show_item_quantities,
+                                    )
                                 }
                             },
                         ) }
@@ -477,7 +509,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
     }
 }
 
-fn render_items_grid(items: &[ItemDto]) -> Html {
+fn render_items_grid(items: &[ItemDto], show_quantities: bool) -> Html {
     html! {
         <div class="entity-grid" data-testid="items-grid">
             { for items.iter().map(|item| {
@@ -501,7 +533,7 @@ fn render_items_grid(items: &[ItemDto]) -> Html {
                             <div class="entity-card-title">{ &item.name }</div>
                             <div class="entity-card-meta">
                                 <span class={badge_class}>{ &item.final_visibility }</span>
-                                if item.quantity > 1 {
+                                if show_quantities && item.quantity > 1 {
                                     <span>{ format!("×{}", item.quantity) }</span>
                                 }
                             </div>
@@ -513,35 +545,25 @@ fn render_items_grid(items: &[ItemDto]) -> Html {
     }
 }
 
-fn render_items_list(items: &[ItemDto]) -> Html {
+/// `on_delete` is `None` on pages for visitors.
+pub fn render_items_list(
+    items: &[ItemDto],
+    options: ListOptions,
+    route: impl Fn(String) -> Route,
+    on_delete: Option<Callback<EntryRow>>,
+) -> Html {
+    let rows: Vec<EntryRow> = items
+        .iter()
+        .map(|item| EntryRow::item(item, route(item.id.clone())))
+        .collect();
     html! {
-        <table class="entity-table" data-testid="items-list">
-            <thead>
-                <tr>
-                    <th>{"Name"}</th>
-                    <th>{"Quantity"}</th>
-                    <th>{"Visibility"}</th>
-                </tr>
-            </thead>
-            <tbody>
-                { for items.iter().map(|item| {
-                    let id = item.id.clone();
-                    let badge_class = format!("badge badge-{}", item.final_visibility);
-                    html! {
-                        <tr data-testid={format!("item-row-{id}")}>
-                            <td>
-                                <Link<Route> to={Route::ItemDetail { id }}>
-                                    { &item.name }
-                                </Link<Route>>
-                            </td>
-                            <td>{ item.quantity }</td>
-                            <td>
-                                <span class={badge_class}>{ &item.final_visibility }</span>
-                            </td>
-                        </tr>
-                    }
-                }) }
-            </tbody>
-        </table>
+        <EntryTable
+            name_heading="Name"
+            test_id="items-list"
+            row_test_id="item-row"
+            {options}
+            {rows}
+            {on_delete}
+        />
     }
 }

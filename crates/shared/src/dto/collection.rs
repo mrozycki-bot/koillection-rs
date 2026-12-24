@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::dto::datum::ColumnValueDto;
 use crate::dto::deserialize_nullable;
 use crate::dto::display_configuration::{DisplayConfigurationDto, DisplayConfigurationPatch};
 
@@ -23,6 +24,9 @@ pub struct CollectionDto {
     pub scraped_from_url: Option<String>,
     pub created_at: String,
     pub updated_at: Option<String>,
+    /// Only in lists of the web app that show columns, and never in the API of Legacy PHP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column_values: Option<Vec<ColumnValueDto>>,
 }
 
 /// Request payload for `POST /api/collections`.

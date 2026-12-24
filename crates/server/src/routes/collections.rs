@@ -26,13 +26,17 @@ use crate::models::collection::CollectionRow;
 use crate::models::display_configuration::DisplayConfigurationRow;
 use crate::models::item::ItemRow;
 use crate::routes::display_configurations::{
-    apply_display_configuration_patch, insert_display_configuration, DC_SELECT_COLUMNS,
+    apply_display_configuration_patch, display_configuration_or_default,
+    insert_display_configuration, DC_SELECT_COLUMNS,
 };
 use crate::routes::items::{push_item_order_clause, ITEM_SELECT_COLUMNS_ALIASED};
 use crate::services::cached_values::{
     recompute_user_collections_cached_values, CollectionCachedValues,
 };
 use crate::services::color_picker::ColorPicker;
+use crate::services::column_values::{
+    add_column_values, available_collection_columns, available_item_columns,
+};
 use crate::services::item_name_guesser::ItemNameGuesser;
 use crate::services::logging::{log_create, log_delete, CLASS_COLLECTION, CLASS_ITEM};
 use crate::services::source_address::{new_source_address, updated_source_address};
@@ -57,6 +61,9 @@ pub struct CollectionListQuery {
     pub page: Option<u64>,
     #[serde(alias = "itemsPerPage")]
     pub items_per_page: Option<u64>,
+    /// Adds the values of the columns that are chosen for this list. Not part of the Legacy API.
+    #[serde(default, rename = "withColumns")]
+    pub with_columns: bool,
 }
 
 impl CollectionListQuery {
@@ -76,6 +83,9 @@ pub struct CollectionItemsQuery {
     pub page: Option<u64>,
     #[serde(alias = "itemsPerPage")]
     pub items_per_page: Option<u64>,
+    /// Adds the values of the columns that are chosen for this list. Not part of the Legacy API.
+    #[serde(default, rename = "withColumns")]
+    pub with_columns: bool,
 }
 
 impl CollectionItemsQuery {
@@ -168,6 +178,42 @@ fn collection_order_clause(sort: Option<&str>, direction: Option<&str>) -> Strin
     }
 }
 
+/// The columns that the display configuration in `config_column` of a user's collection shows.
+async fn shown_columns_of_collection(
+    pool: &PgPool,
+    owner_id: &str,
+    collection_id: &str,
+    config_column: &str,
+) -> Result<Vec<String>, ApiError> {
+    let config_id: Option<String> = sqlx::query_scalar(&format!(
+        "SELECT {config_column} FROM koi_collection WHERE id = $1 AND owner_id = $2"
+    ))
+    .bind(collection_id)
+    .bind(owner_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
+    .flatten();
+    let config = display_configuration_or_default(pool, config_id.as_deref()).await?;
+    Ok(config.shown_columns().to_vec())
+}
+
+/// The display configuration of the user's root collections.
+pub async fn root_collections_configuration(
+    pool: &PgPool,
+    owner_id: &str,
+) -> Result<DisplayConfigurationDto, ApiError> {
+    let config_id: Option<String> = sqlx::query_scalar(
+        "SELECT collections_display_configuration_id FROM koi_user WHERE id = $1",
+    )
+    .bind(owner_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
+    .flatten();
+    display_configuration_or_default(pool, config_id.as_deref()).await
+}
+
 /// `GET /api/collections`
 pub async fn list_collections(
     State(state): State<AppState>,
@@ -232,7 +278,17 @@ pub async fn list_collections(
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let dtos = hydrate_collection_dtos(&state.pool, &rows).await?;
+    let mut dtos = hydrate_collection_dtos(&state.pool, &rows).await?;
+    // Only the root collections have a common display configuration
+    let only_roots = query
+        .parent
+        .as_deref()
+        .is_some_and(|p| p.is_empty() || p.eq_ignore_ascii_case("null"));
+    if query.with_columns && only_roots {
+        let config = root_collections_configuration(&state.pool, &owner_id).await?;
+        let columns = config.shown_columns();
+        add_column_values(&state.pool, &owner_id, &mut dtos, columns, None).await?;
+    }
 
     Ok(collection_response(
         format,
@@ -1015,7 +1071,17 @@ pub async fn list_collection_children(
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let dtos = hydrate_collection_dtos(&state.pool, &rows).await?;
+    let mut dtos = hydrate_collection_dtos(&state.pool, &rows).await?;
+    if query.with_columns {
+        let columns = shown_columns_of_collection(
+            &state.pool,
+            &owner_id,
+            &parent_id,
+            "children_display_configuration_id",
+        )
+        .await?;
+        add_column_values(&state.pool, &owner_id, &mut dtos, &columns, None).await?;
+    }
 
     Ok(collection_response(
         format,
@@ -1030,6 +1096,38 @@ pub async fn list_collection_children(
         },
         |c| collection_iri(&c.id),
     ))
+}
+
+/// `GET /api/collections/available-columns` (SPA helper: columns that the root collections can show)
+pub async fn list_root_available_columns(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<Vec<String>>, ApiError> {
+    let owner_id = auth.user.id.trim();
+    let columns = available_collection_columns(&state.pool, owner_id, None).await?;
+    Ok(Json(columns))
+}
+
+/// `GET /api/collections/{id}/children/available-columns` (SPA helper)
+pub async fn list_children_available_columns(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    let owner_id = auth.user.id.trim();
+    let columns = available_collection_columns(&state.pool, owner_id, Some(id.trim())).await?;
+    Ok(Json(columns))
+}
+
+/// `GET /api/collections/{id}/items/available-columns` (SPA helper)
+pub async fn list_items_available_columns(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    let owner_id = auth.user.id.trim();
+    let columns = available_item_columns(&state.pool, owner_id, id.trim()).await?;
+    Ok(Json(columns))
 }
 
 /// `GET /api/collections/{id}/parent`
@@ -1168,7 +1266,17 @@ pub async fn list_collection_items(
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let dtos: Vec<_> = rows.iter().map(ItemRow::to_dto).collect();
+    let mut dtos: Vec<_> = rows.iter().map(ItemRow::to_dto).collect();
+    if query.with_columns {
+        let columns = shown_columns_of_collection(
+            &state.pool,
+            &owner_id,
+            &collection_id,
+            "items_display_configuration_id",
+        )
+        .await?;
+        add_column_values(&state.pool, &owner_id, &mut dtos, &columns, None).await?;
+    }
 
     Ok(collection_response(
         format,

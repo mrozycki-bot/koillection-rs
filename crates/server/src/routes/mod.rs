@@ -109,6 +109,18 @@ pub fn build_router(state: AppState) -> Router {
             get(collections::list_collection_items),
         )
         .route(
+            "/api/collections/available-columns",
+            get(collections::list_root_available_columns),
+        )
+        .route(
+            "/api/collections/{id}/children/available-columns",
+            get(collections::list_children_available_columns),
+        )
+        .route(
+            "/api/collections/{id}/items/available-columns",
+            get(collections::list_items_available_columns),
+        )
+        .route(
             "/api/collections/{id}/image",
             post(collections::upload_collection_image),
         )

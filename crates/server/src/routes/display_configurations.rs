@@ -4,9 +4,10 @@ use axum::Json;
 use chrono::Utc;
 use http::StatusCode;
 use koillection_shared::{
-    ConstraintViolation, DisplayConfigurationPatch, DisplayConfigurationSpaDto,
-    RootDisplayConfigurationsResponse,
+    ConstraintViolation, DisplayConfigurationDto, DisplayConfigurationPatch,
+    DisplayConfigurationSpaDto, RootDisplayConfigurationsResponse,
 };
+use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -20,7 +21,7 @@ use crate::state::AppState;
 
 pub const DC_SELECT_COLUMNS: &str = "id, owner_id, label, display_mode, sorting_property, \
     sorting_type, sorting_direction, show_visibility, show_actions, show_number_of_children, \
-    show_number_of_items, show_item_quantities, columns, created_at, updated_at";
+    show_number_of_items, show_item_quantities, columns::text AS columns, created_at, updated_at";
 
 pub async fn fetch_display_configuration(
     pool: &PgPool,
@@ -32,6 +33,17 @@ pub async fn fetch_display_configuration(
         .fetch_optional(pool)
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))
+}
+
+pub async fn display_configuration_or_default(
+    pool: &PgPool,
+    id: Option<&str>,
+) -> Result<DisplayConfigurationDto, ApiError> {
+    let row = match id {
+        Some(id) => fetch_display_configuration(pool, id).await?,
+        None => None,
+    };
+    Ok(row.map(|row| row.to_dto()).unwrap_or_default())
 }
 
 pub async fn insert_display_configuration(
@@ -165,7 +177,8 @@ pub async fn apply_display_configuration_patch(
         .show_item_quantities
         .unwrap_or(existing.show_item_quantities);
     let columns = match &patch.columns {
-        Some(v) => sanitize_columns(v.clone()).map(sqlx::types::Json),
+        Some(v) => sanitize_columns(v.clone()).map(|c| Value::from(c).to_string()),
+        // Exactly as it is stored
         None => existing.columns,
     };
     let now = Utc::now().naive_utc();
@@ -175,7 +188,7 @@ pub async fn apply_display_configuration_patch(
          SET label = $1, display_mode = $2, sorting_property = $3, sorting_type = $4, \
              sorting_direction = $5, show_visibility = $6, show_actions = $7, \
              show_number_of_children = $8, show_number_of_items = $9, \
-             show_item_quantities = $10, columns = $11, updated_at = $12 \
+             show_item_quantities = $10, columns = $11::json, updated_at = $12 \
          WHERE id = $13 \
          RETURNING {DC_SELECT_COLUMNS}"
     );

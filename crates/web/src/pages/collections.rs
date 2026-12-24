@@ -5,10 +5,14 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::entry_table::{EntryRow, EntryTable};
 use crate::components::layout::AppLayout;
+use crate::components::list_options::{ListOptionsFields, OptionsOf};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
-use crate::logic::display_settings::{sorted_section_patch, SortedSectionSettings};
+use crate::logic::delete_texts::collection_impact_text;
+use crate::logic::display_settings::{sorted_section_patch, ListOptions, SortedSectionSettings};
 use crate::router::Route;
 
 #[function_component(CollectionsPage)]
@@ -19,12 +23,14 @@ pub fn collections_page() -> Html {
     let error = use_state(|| None::<String>);
     let show_config = use_state(|| false);
     let reload_trigger = use_state(|| 0u32);
+    let confirm = use_state(|| None::<ConfirmRequest>);
 
     // Config form fields
     let cfg_mode = use_state(|| "grid".to_string());
     let cfg_sort = use_state(String::new);
     let cfg_dir = use_state(|| "ASC".to_string());
     let cfg_label = use_state(String::new);
+    let cfg_options = use_state(ListOptions::default);
 
     {
         let collections = collections.clone();
@@ -35,6 +41,7 @@ pub fn collections_page() -> Html {
         let cfg_sort = cfg_sort.clone();
         let cfg_dir = cfg_dir.clone();
         let cfg_label = cfg_label.clone();
+        let cfg_options = cfg_options.clone();
 
         use_effect_with(*reload_trigger, move |_| {
             loading.set(true);
@@ -52,6 +59,7 @@ pub fn collections_page() -> Html {
                     cfg_sort.set(dc.sorting_property.clone().unwrap_or_default());
                     cfg_dir.set(dc.sorting_direction.clone());
                     cfg_label.set(dc.label.clone().unwrap_or_default());
+                    cfg_options.set(dc.into());
                 }
                 display_config.set(root_dc);
 
@@ -77,6 +85,7 @@ pub fn collections_page() -> Html {
         let cfg_sort = cfg_sort.clone();
         let cfg_dir = cfg_dir.clone();
         let cfg_label = cfg_label.clone();
+        let cfg_options = cfg_options.clone();
         let show_config = show_config.clone();
         let reload_trigger = reload_trigger.clone();
         let error = error.clone();
@@ -96,6 +105,7 @@ pub fn collections_page() -> Html {
                     label: &cfg_label,
                 },
             );
+            let patch = cfg_options.add_changes(&dc.into(), patch);
             let show_config = show_config.clone();
             let reload_trigger = reload_trigger.clone();
             let error = error.clone();
@@ -108,6 +118,18 @@ pub fn collections_page() -> Html {
                     Err(err) => error.set(Some(err)),
                 }
             });
+        })
+    };
+
+    let on_delete_row = {
+        let confirm = confirm.clone();
+        let reload_trigger = reload_trigger.clone();
+        Callback::from(move |row: EntryRow| {
+            let reload_trigger = reload_trigger.clone();
+            let on_deleted = Callback::from(move |()| reload_trigger.set(*reload_trigger + 1));
+            confirm.set(Some(delete_collection_request(
+                &row.id, &row.name, on_deleted,
+            )));
         })
     };
 
@@ -217,6 +239,11 @@ pub fn collections_page() -> Html {
                                 </select>
                             </div>
                         </div>
+                        <ListOptionsFields
+                            title="Collections List"
+                            list={OptionsOf::RootCollections}
+                            options={cfg_options}
+                        />
                         <button type="submit" class="btn btn-primary btn-sm">{"Save Display Settings"}</button>
                     </form>
                 }
@@ -232,12 +259,18 @@ pub fn collections_page() -> Html {
                             </div>
                         },
                         |collections| if mode == "list" {
-                    render_collections_list(collections)
+                            render_collections_list(
+                                collections,
+                                display_config.as_ref().map(ListOptions::from).unwrap_or_default(),
+                                |id| Route::CollectionDetail { id },
+                                Some(on_delete_row),
+                            )
                         } else {
-                    render_collections_grid(collections)
+                            render_collections_grid(collections)
                         },
                     ) }
                 }
+                <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }
@@ -276,33 +309,58 @@ pub fn render_collections_grid(collections: &[CollectionDto]) -> Html {
     }
 }
 
-pub fn render_collections_list(collections: &[CollectionDto]) -> Html {
+/// `on_delete` is `None` on pages for visitors.
+pub fn render_collections_list(
+    collections: &[CollectionDto],
+    options: ListOptions,
+    route: impl Fn(String) -> Route,
+    on_delete: Option<Callback<EntryRow>>,
+) -> Html {
+    let rows: Vec<EntryRow> = collections
+        .iter()
+        .map(|col| EntryRow::collection(col, route(col.id.clone())))
+        .collect();
     html! {
-        <table class="entity-table" data-testid="collections-list">
-            <thead>
-                <tr>
-                    <th>{"Title"}</th>
-                    <th>{"Visibility"}</th>
-                </tr>
-            </thead>
-            <tbody>
-                { for collections.iter().map(|col| {
-                    let id = col.id.clone();
-                    let badge_class = format!("badge badge-{}", col.final_visibility);
-                    html! {
-                        <tr data-testid={format!("collection-row-{id}")}>
-                            <td>
-                                <Link<Route> to={Route::CollectionDetail { id }}>
-                                    { &col.title }
-                                </Link<Route>>
-                            </td>
-                            <td>
-                                <span class={badge_class}>{ &col.final_visibility }</span>
-                            </td>
-                        </tr>
-                    }
-                }) }
-            </tbody>
-        </table>
+        <EntryTable
+            name_heading="Title"
+            test_id="collections-list"
+            row_test_id="collection-row"
+            {options}
+            {rows}
+            {on_delete}
+        />
     }
+}
+
+pub fn delete_collection_request(
+    id: &str,
+    title: &str,
+    on_deleted: Callback<()>,
+) -> ConfirmRequest {
+    let id = id.to_string();
+    ConfirmRequest::delete(
+        "collection",
+        title,
+        "Everything inside it, at every level, is deleted too.",
+        {
+            let id = id.clone();
+            move || {
+                let id = id.clone();
+                let on_deleted = on_deleted.clone();
+                async move {
+                    api::delete_collection(&id).await?;
+                    on_deleted.emit(());
+                    Ok(())
+                }
+            }
+        },
+    )
+    .with_count(move || {
+        let id = id.clone();
+        async move {
+            Ok(collection_impact_text(
+                &api::fetch_collection_delete_impact(&id).await?,
+            ))
+        }
+    })
 }

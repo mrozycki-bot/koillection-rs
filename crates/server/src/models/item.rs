@@ -78,6 +78,7 @@ impl ItemRow {
             tags: None,
             related_items: None,
             all_related_items: None,
+            column_values: None,
         }
     }
 }

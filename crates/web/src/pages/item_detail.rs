@@ -86,26 +86,11 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                 return;
             };
             let col_id = extract_id_from_iri(&found.collection).to_string();
-            let request = ConfirmRequest::delete(
-                "item",
-                &found.name,
-                "Its data, images, files and loans are deleted too.",
-                {
-                    let id = id.clone();
-                    let navigator = navigator.clone();
-                    move || {
-                        let id = id.clone();
-                        let col_id = col_id.clone();
-                        let navigator = navigator.clone();
-                        async move {
-                            api::delete_item(&id).await?;
-                            navigator.push(&Route::CollectionDetail { id: col_id });
-                            Ok(())
-                        }
-                    }
-                },
-            );
-            confirm.set(Some(request));
+            let navigator = navigator.clone();
+            let on_deleted = Callback::from(move |()| {
+                navigator.push(&Route::CollectionDetail { id: col_id.clone() });
+            });
+            confirm.set(Some(delete_item_request(&id, &found.name, on_deleted)));
         })
     };
 
@@ -132,6 +117,24 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
             </div>
         </AppLayout>
     }
+}
+
+pub fn delete_item_request(id: &str, name: &str, on_deleted: Callback<()>) -> ConfirmRequest {
+    let id = id.to_string();
+    ConfirmRequest::delete(
+        "item",
+        name,
+        "Its data, images, files and loans are deleted too.",
+        move || {
+            let id = id.clone();
+            let on_deleted = on_deleted.clone();
+            async move {
+                api::delete_item(&id).await?;
+                on_deleted.emit(());
+                Ok(())
+            }
+        },
+    )
 }
 
 fn render_item_content(

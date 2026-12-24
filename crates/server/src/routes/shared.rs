@@ -3,9 +3,10 @@ use std::collections::{HashMap, HashSet};
 use axum::extract::{Path, State};
 use axum::Json;
 use koillection_shared::{
-    AlbumDto, BreadcrumbItem, CollectionDto, Feature, ItemDto, SharedAlbumDetailDto,
-    SharedCollectionDetailDto, SharedFeaturesDto, SharedItemDetailDto, SharedProfileDto,
-    SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, TagDto, WishDto, WishlistDto,
+    AlbumDto, BreadcrumbItem, CollectionDto, DisplayConfigurationDto, Feature, ItemDto,
+    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedFeaturesDto, SharedItemDetailDto,
+    SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, TagDto, WishDto,
+    WishlistDto,
 };
 use serde_json::{Map, Value};
 use sqlx::PgPool;
@@ -20,13 +21,16 @@ use crate::models::tag::TagRow;
 use crate::models::user::UserRow;
 use crate::models::wishlist::{WishRow, WishlistRow};
 use crate::routes::albums::ALBUM_SELECT_COLUMNS;
-use crate::routes::collections::{hydrate_collection_dtos, COLLECTION_SELECT_COLUMNS};
+use crate::routes::collections::{
+    hydrate_collection_dtos, root_collections_configuration, COLLECTION_SELECT_COLUMNS,
+};
 use crate::routes::data::DATUM_SELECT_COLUMNS;
 use crate::routes::items::{ITEM_SELECT_COLUMNS, ITEM_SELECT_COLUMNS_ALIASED};
 use crate::routes::photos::PHOTO_SELECT_COLUMNS;
 use crate::routes::tags::{TAG_SELECT_COLUMNS, TAG_SELECT_COLUMNS_ALIASED};
 use crate::routes::wishes::WISH_SELECT_COLUMNS;
 use crate::routes::wishlists::WISHLIST_SELECT_COLUMNS;
+use crate::services::column_values::{add_column_values, columns_in_use, ListEntry};
 use crate::services::features::require_feature;
 use crate::state::AppState;
 
@@ -103,9 +107,36 @@ async fn public_collections(
 ) -> Result<Vec<CollectionDto>, ApiError> {
     let mut collections = hydrate_collection_dtos(pool, rows).await?;
     for collection in &mut collections {
-        collection.scraped_from_url = None;
+        hide_private_settings(collection);
     }
     Ok(collections)
+}
+
+fn hide_private_settings(collection: &mut CollectionDto) {
+    collection.scraped_from_url = None;
+    hide_field_names(&mut collection.children_display_configuration);
+    hide_field_names(&mut collection.items_display_configuration);
+}
+
+/// Removes the names of fields, which can be private.
+fn hide_field_names(config: &mut DisplayConfigurationDto) {
+    config.columns = Some(Vec::new());
+    config.sorting_property = None;
+    config.sorting_type = None;
+}
+
+/// Adds the values that a visitor may see to the entries. `config` gets the columns to show.
+async fn add_public_columns<T: ListEntry>(
+    pool: &PgPool,
+    owner_id: &str,
+    entries: &mut [T],
+    columns: &[String],
+    visibilities: &[String],
+    config: &mut DisplayConfigurationDto,
+) -> Result<(), ApiError> {
+    add_column_values(pool, owner_id, entries, columns, Some(visibilities)).await?;
+    config.columns = Some(columns_in_use(columns, entries));
+    Ok(())
 }
 
 /// Resolves the target shared user by `username`, enforcing the `koi_user.visibility` gate.
@@ -314,7 +345,19 @@ pub async fn get_shared_profile(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let collections: Vec<CollectionDto> = public_collections(&state.pool, &root_cols).await?;
+    let mut collections = public_collections(&state.pool, &root_cols).await?;
+    let mut config = root_collections_configuration(&state.pool, &owner_id).await?;
+    let columns = config.shown_columns().to_vec();
+    hide_field_names(&mut config);
+    add_public_columns(
+        &state.pool,
+        &owner_id,
+        &mut collections,
+        &columns,
+        &vis,
+        &mut config,
+    )
+    .await?;
 
     let collections_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*)::bigint FROM koi_collection WHERE owner_id = $1 AND final_visibility = ANY($2)",
@@ -381,6 +424,7 @@ pub async fn get_shared_profile(
         tags_feature_enabled: user.tags_feature_enabled,
         signs_feature_enabled: user.signs_feature_enabled,
         albums_feature_enabled: user.albums_feature_enabled,
+        collections_display_configuration: config,
         collections,
         collections_count: collections_count.max(0) as u64,
         items_count: items_count.max(0) as u64,
@@ -456,11 +500,20 @@ pub async fn get_shared_collection(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
     .ok_or_else(|| ApiError::not_found("Not Found"))?;
 
-    let collection = public_collections(&state.pool, &[col_row])
+    let mut collection = hydrate_collection_dtos(&state.pool, &[col_row])
         .await?
         .into_iter()
         .next()
         .ok_or_else(|| ApiError::not_found("Not Found"))?;
+    let child_columns = collection
+        .children_display_configuration
+        .shown_columns()
+        .to_vec();
+    let item_columns = collection
+        .items_display_configuration
+        .shown_columns()
+        .to_vec();
+    hide_private_settings(&mut collection);
 
     let child_rows: Vec<CollectionRow> = sqlx::query_as(&format!(
         "SELECT {COLLECTION_SELECT_COLUMNS} FROM koi_collection \
@@ -474,7 +527,16 @@ pub async fn get_shared_collection(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let children = public_collections(&state.pool, &child_rows).await?;
+    let mut children = public_collections(&state.pool, &child_rows).await?;
+    add_public_columns(
+        &state.pool,
+        &owner_id,
+        &mut children,
+        &child_columns,
+        &vis,
+        &mut collection.children_display_configuration,
+    )
+    .await?;
 
     let item_rows: Vec<ItemRow> = sqlx::query_as(&format!(
         "SELECT {ITEM_SELECT_COLUMNS} FROM koi_item \
@@ -487,6 +549,17 @@ pub async fn get_shared_collection(
     .fetch_all(&state.pool)
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let mut items: Vec<ItemDto> = item_rows.iter().map(public_item).collect();
+    add_public_columns(
+        &state.pool,
+        &owner_id,
+        &mut items,
+        &item_columns,
+        &vis,
+        &mut collection.items_display_configuration,
+    )
+    .await?;
 
     let data_rows: Vec<DatumRow> = sqlx::query_as(&format!(
         "SELECT {DATUM_SELECT_COLUMNS} FROM koi_datum \
@@ -507,7 +580,7 @@ pub async fn get_shared_collection(
         collection,
         breadcrumbs,
         children,
-        items: item_rows.iter().map(public_item).collect(),
+        items,
         data: data_rows.iter().map(DatumRow::to_dto).collect(),
     }))
 }

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::dto::datum::ColumnValueDto;
 use crate::dto::deserialize_nullable;
 
 /// Item API resource matching Legacy API Platform `item:read` (`skip_null_values: false`).
@@ -28,6 +29,9 @@ pub struct ItemDto {
     pub related_items: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_related_items: Option<Vec<ItemDto>>,
+    /// Only in lists of the web app that show columns, and never in the API of Legacy PHP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column_values: Option<Vec<ColumnValueDto>>,
 }
 
 /// Request payload for `POST /api/items`.

@@ -467,6 +467,23 @@ body {
   color: var(--text-muted);
 }
 
+/* Wide tables scroll on their own, not the page */
+.table-scroll {
+  overflow-x: auto;
+}
+
+.entity-table .datum-value {
+  width: max-content;
+  max-width: 20rem;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.table-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
 .entity-table a {
   color: var(--primary);
   text-decoration: none;
@@ -608,6 +625,32 @@ body {
   background: var(--surface);
   border: 1px dashed var(--border);
   border-radius: var(--radius);
+}
+
+.list-options {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.list-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-right: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.list-options ul {
+  list-style: none;
+}
+
+.list-options li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0;
 }
 
 .config-panel {

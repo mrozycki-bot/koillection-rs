@@ -303,6 +303,23 @@ impl DatumType {
         }
     }
 
+    /// Types that can be a column of a list (`DatumTypeEnum::TEXT_TYPES`).
+    pub const AVAILABLE_AS_COLUMN: [&'static str; 13] = [
+        "text",
+        "textarea",
+        "markdown",
+        "country",
+        "date",
+        "rating",
+        "number",
+        "price",
+        "link",
+        "file",
+        "list",
+        "choice-list",
+        "checkbox",
+    ];
+
     /// Datum types searchable by quick search & autocomplete (`DatumTypeEnum::AVAILABLE_FOR_SEARCH`).
     pub const AVAILABLE_FOR_SEARCH: [&'static str; 5] =
         ["text", "list", "choice-list", "textarea", "markdown"];
