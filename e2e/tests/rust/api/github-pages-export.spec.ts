@@ -349,7 +349,7 @@ test.describe('@api-github-export GitHub Pages export', () => {
 
     expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
     expect([...repo.files().keys()]).toContain('index.html');
-    expect([...repo.files().keys()]).not.toContain('old.html');
+    expect([...repo.files().keys()]).toContain('old.html');
     expect(repo.content()).toContain('Dune');
   });
 
@@ -617,9 +617,35 @@ test.describe('@api-github-export GitHub Pages export', () => {
     expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
     expectUploadsUntouched();
     expect(repo.files().get('docs/index.html')).toBe('100644');
-    expect([...repo.files().values()]).not.toContain('120000');
+    expect(repo.files().get('docs/assets')).toBeUndefined();
+    expect(repo.files().get('docs/assets/style.css')).toBe('100644');
+    // A link that the site does not need stays a link
+    expect(repo.files().get('docs/deep/link')).toBe('120000');
     // Files outside the target folder stay
     expect([...repo.files().keys()]).toContain('old.html');
+  });
+
+  test('an automatic export deletes only files of earlier exports @api-github-export', async () => {
+    const foreign = ['.github/workflows/ci.yml', 'CNAME', 'README.md', 'src/main.rs'];
+    const repo = new RemoteRepo('site', (dir) => {
+      for (const file of foreign) {
+        fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+        fs.writeFileSync(path.join(dir, file), 'keep');
+      }
+    });
+    allowKey(await generateKey());
+    await configure(repo, { automatic: true });
+    const page = `items/${itemId}/index.html`;
+
+    expect(await renameItem('Dune 2')).toMatchObject({ lastExportStatus: 'success' });
+    expect([...repo.files().keys()]).toEqual(expect.arrayContaining([...foreign, page]));
+
+    const removeItem = async () => {
+      expect((await client.delete(`/api/items/${itemId}`)).status()).toBe(204);
+    };
+    expect(await exportAfter(removeItem)).toMatchObject({ lastExportStatus: 'success' });
+    expect([...repo.files().keys()]).toEqual(expect.arrayContaining(foreign));
+    expect([...repo.files().keys()]).not.toContain(page);
   });
 
   test('a manual export publishes only the private content that was confirmed @api-github-export', async () => {

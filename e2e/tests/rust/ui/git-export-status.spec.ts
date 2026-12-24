@@ -41,6 +41,7 @@ test('the export page explains metadata and lists skipped files @ui-git-export-s
   await app.expectLoggedIn();
   await page.goto('/tools/github-pages');
   await expect(page.getByTestId('gh-metadata-note')).toContainText('GPS position');
+  await expect(page.getByTestId('gh-existing-files-note')).toContainText('overwritten');
   const status = page.getByTestId('gh-status-card');
   await expect(status).toContainText('9 files written');
   await expect(page.getByTestId('gh-skipped-files')).toHaveCount(0);

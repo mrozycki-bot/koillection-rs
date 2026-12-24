@@ -8,6 +8,7 @@ mod git_target;
 pub mod host_key;
 mod image_metadata;
 pub mod site_builder;
+mod site_sync;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -901,6 +902,7 @@ pub async fn execute_export_for_user(
             target_subdir: row.target_subdir.clone(),
             auth,
             commit_message: commit_msg,
+            last_export_commit: row.last_export_commit.clone(),
         };
 
         // Read as late as possible, so that a change by an admin also applies to waiting exports.

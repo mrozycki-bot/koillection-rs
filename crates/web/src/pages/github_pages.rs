@@ -714,6 +714,9 @@ pub fn github_pages_export_page() -> Html {
                                             })
                                         }
                                     />
+                                    <small class="text-muted" data-testid="gh-existing-files-note">
+                                        {"Files that are already in this folder stay, unless a file of the exported site has the same path: that one is overwritten. Exports delete only files that an earlier export created. If you change the folder or the branch, delete the site in the old place yourself."}
+                                    </small>
                                 </div>
 
                                 <div class="form-group">

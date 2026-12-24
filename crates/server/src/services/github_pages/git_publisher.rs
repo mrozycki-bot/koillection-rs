@@ -8,6 +8,9 @@ use super::git_runner::{fetch_host_key, run_ssh_keygen, GitError, GitRunner, Run
 use super::git_server_rules::GitServerRules;
 use super::git_target::{CheckedTarget, GitTarget, Protocol};
 use super::host_key::{is_github, HostKey};
+use super::site_sync::{previously_exported, sync_site};
+
+const AUTHOR_EMAIL: &str = "koillection-export@localhost";
 
 #[derive(Debug, Clone)]
 pub enum GitAuth {
@@ -22,6 +25,8 @@ pub struct GitPublishOptions {
     pub target_subdir: String,
     pub auth: GitAuth,
     pub commit_message: String,
+    /// The commit of the last successful export, if any
+    pub last_export_commit: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -323,7 +328,7 @@ async fn publish_to_remote(
     if branch_exists {
         // Do not add `-c core.symlinks=false` here: git would then keep the symlink mode of
         // any repository link that the export replaces with a regular file, and commit the
-        // page's HTML as a link target. `resolve_dest_dir` and `sync_directory` handle links.
+        // page's HTML as a link target. `resolve_dest_dir` and `sync_site` handle links.
         runner
             .git_transfer(
                 work_dir.path(),
@@ -357,18 +362,27 @@ async fn publish_to_remote(
         .git(&repo_dir, &["config", "user.name", "Koillection Export"])
         .await?;
     runner
-        .git(
-            &repo_dir,
-            &["config", "user.email", "koillection-export@localhost"],
-        )
+        .git(&repo_dir, &["config", "user.email", AUTHOR_EMAIL])
         .await?;
 
     // Sync generated site files into destination directory
     let dest_dir = resolve_dest_dir(&repo_dir, &target_subdir)?;
-    sync_directory(site_dir, &dest_dir, target_subdir.is_empty())?;
+    let head_is_last_export = match &options.last_export_commit {
+        Some(last) if branch_exists => {
+            let head = runner
+                .git(&repo_dir, &["log", "-1", "--format=%H %ae"])
+                .await?;
+            head.trim() == format!("{last} {AUTHOR_EMAIL}")
+        }
+        _ => false,
+    };
+    let previous = previously_exported(&repo_dir, &dest_dir, head_is_last_export)?;
+    sync_site(site_dir, &dest_dir, &previous)?;
 
-    // Stage everything (including deletions)
-    runner.git_transfer(&repo_dir, &["add", "-A"]).await?;
+    // Stage everything, including deletions and pages that a `.gitignore` of the user matches
+    runner
+        .git_transfer(&repo_dir, &["add", "--all", "--force"])
+        .await?;
 
     let status = runner
         .git_transfer(&repo_dir, &["status", "--porcelain"])
@@ -450,65 +464,6 @@ fn resolve_dest_dir(repo_dir: &Path, target_subdir: &str) -> Result<PathBuf, Str
         fs::create_dir(dir).map_err(|e| format!("Failed to create destination directory: {e}"))?;
     }
     Ok(dest)
-}
-
-/// Replaces the contents of `dest` with `src`, preserving `.git` when `preserve_git_dir` is true.
-///
-/// `dest` must be a real directory returned by `resolve_dest_dir`. Symlinks inside it are unlinked,
-/// never followed.
-fn sync_directory(src: &Path, dest: &Path, preserve_git_dir: bool) -> Result<(), String> {
-    let entries =
-        fs::read_dir(dest).map_err(|e| format!("Failed to read destination directory: {e}"))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("Failed to read destination directory: {e}"))?;
-        if preserve_git_dir && entry.file_name() == ".git" {
-            continue;
-        }
-        let path = entry.path();
-        // `DirEntry::file_type` describes the entry itself, not what a symlink points to.
-        let file_type = entry
-            .file_type()
-            .map_err(|e| format!("Failed to inspect old file: {e}"))?;
-        if file_type.is_dir() {
-            fs::remove_dir_all(&path).map_err(|e| format!("Failed to clean old directory: {e}"))?;
-        } else {
-            fs::remove_file(&path).map_err(|e| format!("Failed to clean old file: {e}"))?;
-        }
-    }
-
-    copy_dir_contents(src, dest)
-}
-
-/// Copies `src` into the emptied directory `dest`. Every entry must be new: an existing file or
-/// link at a destination path is an error, so nothing is ever written through a link.
-fn copy_dir_contents(src: &Path, dest: &Path) -> Result<(), String> {
-    let entries = fs::read_dir(src).map_err(|e| format!("Failed to read source directory: {e}"))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("Failed to read source directory: {e}"))?;
-        let from = entry.path();
-        let to = dest.join(entry.file_name());
-        let file_type = entry
-            .file_type()
-            .map_err(|e| format!("Failed to inspect source file: {e}"))?;
-        if file_type.is_dir() {
-            fs::create_dir(&to).map_err(|e| format!("Failed to create directory: {e}"))?;
-            copy_dir_contents(&from, &to)?;
-        } else {
-            copy_new_file(&from, &to).map_err(|e| format!("Failed to copy file: {e}"))?;
-        }
-    }
-    Ok(())
-}
-
-fn copy_new_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    let mut input = fs::File::open(from)?;
-    // `create_new` (O_EXCL) fails on any existing path, including a dangling symlink.
-    let mut output = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(to)?;
-    std::io::copy(&mut input, &mut output)?;
-    output.set_permissions(input.metadata()?.permissions())
 }
 
 #[cfg(test)]
@@ -606,6 +561,7 @@ mod tests {
                     target_subdir: target_subdir.to_string(),
                     auth: GitAuth::Pat("dummy-token".to_string()),
                     commit_message: "Export".to_string(),
+                    last_export_commit: None,
                 };
                 Self { tmp, opts }
             }
@@ -699,7 +655,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn unlinks_symlinks_nested_in_destination_without_following_them() {
+        async fn replaces_only_symlinks_at_site_paths_without_following_them() {
             for subdir in ["docs", ""] {
                 let f = Fixture::new(subdir, |seed, outside| {
                     let dest = seed.join(subdir);
@@ -718,7 +674,14 @@ mod tests {
 
                 let tree = f.remote_tree();
                 let prefix = if subdir.is_empty() { "" } else { "docs/" };
-                assert!(!tree.contains("linkdir"), "{tree}");
+                // Links that the site does not need stay links.
+                for path in ["linkdir", "deep/linkdir"] {
+                    let link = tree
+                        .lines()
+                        .find(|l| l.ends_with(&format!("\t{prefix}{path}")))
+                        .unwrap_or_else(|| panic!("{path} missing: {tree}"));
+                    assert!(link.starts_with("120000 "), "{link}");
+                }
                 for path in ["index.html", "assets/style.css"] {
                     let line = tree
                         .lines()
@@ -733,26 +696,6 @@ mod tests {
                     assert!(link.starts_with("120000 "), "{link}");
                 }
             }
-        }
-
-        #[test]
-        fn copying_never_writes_through_an_existing_link() {
-            let tmp = tempfile::tempdir().unwrap();
-            let (src, dest) = (tmp.path().join("src"), tmp.path().join("dest"));
-            fs::create_dir(&src).unwrap();
-            fs::create_dir(&dest).unwrap();
-            fs::write(src.join("page"), "new").unwrap();
-            fs::write(tmp.path().join("sentinel"), "keep").unwrap();
-            for target in ["sentinel", "missing"] {
-                symlink(tmp.path().join(target), dest.join("page")).unwrap();
-                assert!(copy_dir_contents(&src, &dest).is_err());
-                fs::remove_file(dest.join("page")).unwrap();
-            }
-            assert_eq!(
-                fs::read_to_string(tmp.path().join("sentinel")).unwrap(),
-                "keep"
-            );
-            assert!(!tmp.path().join("missing").exists());
         }
     }
 
@@ -848,6 +791,7 @@ mod tests {
             target_subdir: String::new(),
             auth: GitAuth::Pat(TOKEN.to_string()),
             commit_message: "Export".to_string(),
+            last_export_commit: None,
         };
         let all_local = GitServerRules::from_dto(&GitExportServersDto {
             local: LocalGitServers::All,
@@ -988,6 +932,7 @@ mod tests {
             target_subdir: String::new(),
             auth: GitAuth::Pat(TOKEN.to_string()),
             commit_message: "Export".to_string(),
+            last_export_commit: None,
         };
         let remote = Remote::check(&url, &options.auth, &loopback_rules(), None)
             .await
@@ -1084,6 +1029,7 @@ mod tests {
             target_subdir: String::new(),
             auth: GitAuth::Pat("dummy-token".to_string()),
             commit_message: "Export v1".to_string(),
+            last_export_commit: None,
         };
 
         let first = publish_to_directory(&site_dir, &opts)
@@ -1106,6 +1052,122 @@ mod tests {
             .expect("third publish");
         assert!(third.pushed_changes);
         assert_ne!(third.commit_sha, first.commit_sha);
+    }
+
+    /// The files on the export branch, without the list of exported files.
+    fn published_files(bare_repo: &Path) -> Vec<String> {
+        test_git(bare_repo, &["ls-tree", "-r", "--name-only", "gh-pages"])
+            .lines()
+            .filter(|file| !file.ends_with(super::super::site_sync::LIST_FILE))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// A repository with the given files on its export branch, and options to export to it.
+    fn seeded_repo(root: &Path, files: &[(&str, &str)]) -> (PathBuf, GitPublishOptions) {
+        let seed = root.join("seed");
+        test_git(root, &["init", "--bare", "remote.git"]);
+        test_git(root, &["init", "seed"]);
+        for (file, content) in files {
+            let path = seed.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+        test_git(&seed, &["add", "--all", "--force"]);
+        let author = format!("user.email={AUTHOR_EMAIL}");
+        test_git(&seed, &["-c", &author, "commit", "-m", "seed"]);
+        let push = ["push", "../remote.git", "HEAD:refs/heads/gh-pages"];
+        test_git(&seed, &push);
+
+        let bare_repo = root.join("remote.git");
+        let options = GitPublishOptions {
+            repo_url: bare_repo.to_string_lossy().to_string(),
+            branch: "gh-pages".to_string(),
+            target_subdir: String::new(),
+            auth: GitAuth::Pat("dummy-token".to_string()),
+            commit_message: "Export".to_string(),
+            last_export_commit: None,
+        };
+        (bare_repo, options)
+    }
+
+    #[tokio::test]
+    async fn keeps_files_that_no_export_created() {
+        for (subdir, prefix) in [("", ""), ("docs", "docs/")] {
+            let tmp = tempfile::tempdir().unwrap();
+            let foreign = [
+                ".github/workflows/ci.yml",
+                ".gitignore",
+                "CNAME",
+                "README.md",
+                "docs/CNAME",
+                "docs/manual.md",
+                "src/main.rs",
+            ];
+            // The site is published although the user's rules ignore its files.
+            let (bare_repo, mut options) = seeded_repo(tmp.path(), &foreign.map(|f| (f, "*\n")));
+            options.target_subdir = subdir.to_string();
+            let site = tmp.path().join("site");
+            fs::create_dir(&site).unwrap();
+            for page in ["index.html", "old.html"] {
+                fs::write(site.join(page), page).unwrap();
+            }
+            let expected = |pages: &[&str]| {
+                let mut files: Vec<String> = foreign.iter().map(|f| f.to_string()).collect();
+                files.extend(pages.iter().map(|page| format!("{prefix}{page}")));
+                files.sort();
+                files
+            };
+
+            publish_to_directory(&site, &options).await.unwrap();
+            let files = published_files(&bare_repo);
+            assert_eq!(files, expected(&["index.html", "old.html"]));
+
+            fs::remove_file(site.join("old.html")).unwrap();
+            publish_to_directory(&site, &options).await.unwrap();
+            assert_eq!(published_files(&bare_repo), expected(&["index.html"]));
+        }
+    }
+
+    #[tokio::test]
+    async fn cleans_up_an_export_without_a_list_only_if_it_is_the_last_commit() {
+        let page = "<footer class=\"footer\">Generated by Koillection &middot; 2026-01-02 03:04 UTC</footer>";
+        for known in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (bare_repo, mut options) =
+                seeded_repo(tmp.path(), &[("index.html", page), ("old.html", page)]);
+            let head = test_git(&bare_repo, &["rev-parse", "gh-pages"]);
+            options.last_export_commit = known.then(|| head.trim().to_string());
+            let site = tmp.path().join("site");
+            fs::create_dir(&site).unwrap();
+            fs::write(site.join("index.html"), "new").unwrap();
+
+            publish_to_directory(&site, &options).await.unwrap();
+            let expected: &[&str] = if known {
+                &["index.html"]
+            } else {
+                &["index.html", "old.html"]
+            };
+            assert_eq!(published_files(&bare_repo), expected);
+        }
+
+        // The same commit by someone else
+        let tmp = tempfile::tempdir().unwrap();
+        let (bare_repo, mut options) =
+            seeded_repo(tmp.path(), &[("index.html", page), ("old.html", page)]);
+        let seed = tmp.path().join("seed");
+        test_git(&seed, &["commit", "--allow-empty", "-m", "by hand"]);
+        test_git(
+            &seed,
+            &["push", "../remote.git", "HEAD:refs/heads/gh-pages"],
+        );
+        let head = test_git(&bare_repo, &["rev-parse", "gh-pages"]);
+        options.last_export_commit = Some(head.trim().to_string());
+        let site = tmp.path().join("site");
+        fs::create_dir(&site).unwrap();
+        fs::write(site.join("index.html"), "new").unwrap();
+        publish_to_directory(&site, &options).await.unwrap();
+        assert_eq!(published_files(&bare_repo), ["index.html", "old.html"]);
     }
 
     #[tokio::test]
