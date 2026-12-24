@@ -7,6 +7,7 @@ use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::formats::use_formats;
 use crate::logic::delete_texts::album_impact_text;
 use crate::router::Route;
 
@@ -17,6 +18,7 @@ pub struct AlbumDetailProps {
 
 #[function_component(AlbumDetailPage)]
 pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
+    let formats = use_formats();
     let navigator = use_navigator().expect("Navigator must be available");
     let album = use_state(|| None::<AlbumDto>);
     let children = use_paged_list::<AlbumDto>();
@@ -252,7 +254,7 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                                                         <div class="card-meta">{ place }</div>
                                                     }
                                                     if let Some(ref taken) = photo.taken_at {
-                                                        <div class="card-meta">{ taken }</div>
+                                                        <div class="card-meta">{ formats.day(taken) }</div>
                                                     }
                                                     if let Some(ref comment) = photo.comment {
                                                         <p class="card-meta">{ comment }</p>

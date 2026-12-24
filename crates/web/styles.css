@@ -649,6 +649,38 @@ body {
   word-break: break-word;
 }
 
+.markdown > * {
+  margin: 0.5rem 0;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: 1.5rem;
+}
+
+.markdown blockquote {
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--border);
+  color: var(--text-muted);
+}
+
+.markdown pre {
+  overflow-x: auto;
+}
+
+/* HTML is shown as text */
+.markdown .markdown-source {
+  white-space: pre-wrap;
+}
+
 .datum-section-heading {
   margin-top: 0.75rem;
   padding-bottom: 0.25rem;

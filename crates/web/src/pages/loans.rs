@@ -8,10 +8,12 @@ use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::components::paged_list::{title_with_count, use_paged_list};
+use crate::formats::use_formats;
 use crate::router::Route;
 
 #[function_component(LoansPage)]
 pub fn loans_page() -> Html {
+    let formats = use_formats();
     let active = use_paged_list::<LoanDto>();
     let returned = use_paged_list::<LoanDto>();
     let error = use_state(|| None::<String>);
@@ -117,7 +119,7 @@ pub fn loans_page() -> Html {
                                         html! {
                                             <tr data-testid="loan-row-active">
                                                 <td>{ &loan.lent_to }</td>
-                                                <td>{ &loan.lent_at }</td>
+                                                <td>{ formats.day(&loan.lent_at) }</td>
                                                 <td>
                                                     if let Some(iid) = item_id {
                                                         <Link<Route> to={Route::ItemDetail { id: iid }}>
@@ -182,8 +184,14 @@ pub fn loans_page() -> Html {
                                         html! {
                                             <tr data-testid="loan-row-returned">
                                                 <td>{ &loan.lent_to }</td>
-                                                <td>{ &loan.lent_at }</td>
-                                                <td>{ loan.returned_at.as_deref().unwrap_or("—") }</td>
+                                                <td>{ formats.day(&loan.lent_at) }</td>
+                                                // The button stores the current time, but the API also takes a day
+                                                <td>
+                                                    { loan.returned_at.as_deref().map_or_else(
+                                                        || "—".to_string(),
+                                                        |date| formats.day_or_timestamp(date),
+                                                    ) }
+                                                </td>
                                                 <td>
                                                     <button
                                                         type="button"

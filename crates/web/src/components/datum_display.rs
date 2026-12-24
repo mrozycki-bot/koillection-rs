@@ -1,6 +1,9 @@
 use koillection_shared::DatumDto;
 use yew::prelude::*;
 
+use crate::components::markdown::Markdown;
+use crate::formats::{use_formats, Formats};
+
 #[derive(Properties, PartialEq)]
 pub struct DatumDisplayListProps {
     pub data: Vec<DatumDto>,
@@ -9,6 +12,7 @@ pub struct DatumDisplayListProps {
 #[function_component(DatumDisplayList)]
 pub fn datum_display_list(props: &DatumDisplayListProps) -> Html {
     let lightbox_img = use_state(|| None::<String>);
+    let formats = use_formats();
 
     if props.data.is_empty() {
         return Html::default();
@@ -18,7 +22,7 @@ pub fn datum_display_list(props: &DatumDisplayListProps) -> Html {
         <div class="card datum-list-card" data-testid="datum-list">
             <h3 style="margin-bottom: 0.75rem;">{"Additional Data"}</h3>
             <div class="datum-list">
-                { for props.data.iter().map(|d| render_datum_row(d, &lightbox_img)) }
+                { for props.data.iter().map(|d| render_datum_row(d, &formats, &lightbox_img)) }
             </div>
 
             if let Some(ref img_url) = *lightbox_img {
@@ -37,7 +41,11 @@ pub fn datum_display_list(props: &DatumDisplayListProps) -> Html {
     }
 }
 
-fn render_datum_row(d: &DatumDto, lightbox_img: &UseStateHandle<Option<String>>) -> Html {
+fn render_datum_row(
+    d: &DatumDto,
+    formats: &Formats,
+    lightbox_img: &UseStateHandle<Option<String>>,
+) -> Html {
     let label = d.label.as_deref().unwrap_or("");
     let val = d.value.as_deref().unwrap_or("");
 
@@ -126,18 +134,22 @@ fn render_datum_row(d: &DatumDto, lightbox_img: &UseStateHandle<Option<String>>)
                 </div>
             }
         }
-        "price" => {
-            let formatted = match d.currency.as_deref().filter(|c| !c.is_empty()) {
-                Some(curr) => format!("{val} {curr}"),
-                None => val.to_string(),
-            };
-            html! {
-                <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
-                    <div class="datum-label">{ label }</div>
-                    <div class="datum-value"><strong>{ formatted }</strong></div>
+        "price" => html! {
+            <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
+                <div class="datum-label">{ label }</div>
+                <div class="datum-value">
+                    if !val.is_empty() {
+                        <strong>{ formats.price(val, d.currency.as_deref()) }</strong>
+                    }
                 </div>
-            }
-        }
+            </div>
+        },
+        "date" => html! {
+            <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
+                <div class="datum-label">{ label }</div>
+                <div class="datum-value">{ formats.day(val) }</div>
+            </div>
+        },
         "checkbox" => {
             let checked = val == "1";
             html! {
@@ -167,7 +179,9 @@ fn render_datum_row(d: &DatumDto, lightbox_img: &UseStateHandle<Option<String>>)
             <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
                 <div class="datum-label">{ label }</div>
                 <div class="datum-value">
-                    <span class="badge">{ val }</span>
+                    if !val.is_empty() {
+                        <span class="badge">{ formats.country(val) }</span>
+                    }
                 </div>
             </div>
         },
@@ -200,9 +214,7 @@ fn render_datum_row(d: &DatumDto, lightbox_img: &UseStateHandle<Option<String>>)
         "markdown" => html! {
             <div class="datum-row" data-testid={format!("datum-{}", d.id)}>
                 <div class="datum-label">{ label }</div>
-                <div class="datum-value datum-markdown">
-                    { render_simple_markdown(val) }
-                </div>
+                <div class="datum-value"><Markdown text={val.to_string()} /></div>
             </div>
         },
         _ => html! {
@@ -211,29 +223,5 @@ fn render_datum_row(d: &DatumDto, lightbox_img: &UseStateHandle<Option<String>>)
                 <div class="datum-value">{ val }</div>
             </div>
         },
-    }
-}
-
-/// Safe, dependency-free Markdown line renderer (headings, bullet lists, paragraphs).
-fn render_simple_markdown(src: &str) -> Html {
-    html! {
-        <>
-            { for src.lines().map(|line| {
-                let trimmed = line.trim();
-                if let Some(h) = trimmed.strip_prefix("### ") {
-                    html! { <h5>{ h }</h5> }
-                } else if let Some(h) = trimmed.strip_prefix("## ") {
-                    html! { <h4>{ h }</h4> }
-                } else if let Some(h) = trimmed.strip_prefix("# ") {
-                    html! { <h3>{ h }</h3> }
-                } else if let Some(item) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
-                    html! { <div class="md-li">{ format!("• {item}") }</div> }
-                } else if trimmed.is_empty() {
-                    html! { <br /> }
-                } else {
-                    html! { <p>{ line }</p> }
-                }
-            }) }
-        </>
     }
 }

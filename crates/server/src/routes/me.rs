@@ -3,7 +3,7 @@ use axum::response::IntoResponse;
 use axum::Json;
 use chrono::Utc;
 use http::{HeaderMap, StatusCode};
-use koillection_shared::{ConstraintViolation, MeDto, MeUpdateRequest, Visibility};
+use koillection_shared::{ConstraintViolation, MeDto, MeUpdateRequest, Visibility, DATE_FORMATS};
 use regex::Regex;
 
 use crate::api::client_address::ClientAddress;
@@ -197,6 +197,17 @@ pub async fn update_me(
         None => auth.user.search_results_display_mode.clone(),
     };
 
+    let date_format = match payload.date_format.as_deref().map(str::trim) {
+        Some(f) if !f.is_empty() => {
+            // The stored one may be older than this check, and clients may send it back
+            if !DATE_FORMATS.contains(&f) && f != auth.user.date_format {
+                violations.push(violation("dateFormat", "Invalid date format."));
+            }
+            f.to_string()
+        }
+        _ => auth.user.date_format.clone(),
+    };
+
     if !violations.is_empty() {
         let detail = violations
             .iter()
@@ -260,13 +271,6 @@ pub async fn update_me(
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
         .unwrap_or_else(|| auth.user.timezone.clone());
-    let date_format = payload
-        .date_format
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .unwrap_or_else(|| auth.user.date_format.clone());
 
     let new_password_hash = match new_password {
         Some(pw) => Some(

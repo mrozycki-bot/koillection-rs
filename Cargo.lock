@@ -1949,6 +1949,7 @@ dependencies = [
  "gloo-timers 0.3.0",
  "js-sys",
  "koillection-shared",
+ "pulldown-cmark",
  "serde",
  "serde_json",
  "wasm-bindgen-futures",
@@ -2630,6 +2631,17 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags",
+ "memchr",
+ "unicase",
 ]
 
 [[package]]

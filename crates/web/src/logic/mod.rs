@@ -4,6 +4,7 @@
 pub mod account_changes;
 pub mod cancel;
 pub mod changes;
+pub mod countries;
 pub mod datum_draft;
 pub mod datum_value;
 pub mod delete_texts;
@@ -13,6 +14,7 @@ pub mod git_server_lists;
 pub mod github_pages_labels;
 pub mod import_messages;
 pub mod item_changes;
+pub mod markdown;
 pub mod new_visibility;
 pub mod paging;
 pub mod search_builder;

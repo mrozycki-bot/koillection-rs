@@ -6,12 +6,14 @@ use crate::api;
 use crate::components::features::IfFeature;
 use crate::components::layout::AppLayout;
 use crate::components::paged_list::use_numbered_list;
+use crate::formats::use_formats;
 use crate::logic::format::short_class_label;
 
 const LOGS_PER_PAGE: usize = 50;
 
 #[function_component(HistoryPage)]
 pub fn history_page() -> Html {
+    let formats = use_formats();
     let filter_type = use_state(String::new);
     let filter_class = use_state(String::new);
     let logs = use_numbered_list(
@@ -98,7 +100,7 @@ pub fn history_page() -> Html {
                                         let action = entry.log_type.as_deref().unwrap_or("event");
                                         html! {
                                             <tr data-testid="history-row">
-                                                <td>{ &entry.logged_at }</td>
+                                                <td>{ formats.timestamp(&entry.logged_at) }</td>
                                                 <td>
                                                     <span class="badge">{ action }</span>
                                                 </td>

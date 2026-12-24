@@ -19,11 +19,13 @@ use crate::components::form_state::{
 };
 use crate::components::host_key_card::{HostKeyCard, UnconfirmedHostKey};
 use crate::components::layout::AppLayout;
+use crate::formats::use_formats;
 use crate::logic::github_pages_labels::{sends_token_unencrypted, status_label, warning_label};
 use crate::router::Route;
 
 #[function_component(GitHubPagesExportPage)]
 pub fn github_pages_export_page() -> Html {
+    let formats = use_formats();
     let loading = use_state(|| true);
     let load_error = use_state(|| Option::<String>::None);
     let load_attempt = use_state(|| 0u32);
@@ -1355,7 +1357,7 @@ pub fn github_pages_export_page() -> Html {
                                     <strong>{ status_label(cfg.last_export_status.as_deref()) }</strong>
                                 </dd>
                                 <dt class="text-muted">{"Last Export"}</dt>
-                                <dd>{ cfg.last_export_at.as_deref().unwrap_or("—") }</dd>
+                                <dd>{ formats.timestamp(cfg.last_export_at.as_deref().unwrap_or("—")) }</dd>
                                 <dt class="text-muted">{"Commit SHA"}</dt>
                                 <dd style="font-family:monospace;">
                                     { cfg.last_export_commit.as_deref().unwrap_or("—") }

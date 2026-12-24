@@ -12,10 +12,12 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::formats::use_formats;
 use crate::router::Route;
 
 #[function_component(InventoriesPage)]
 pub fn inventories_page() -> Html {
+    let formats = use_formats();
     let inventories = use_state(Vec::<InventoryDto>::new);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -112,7 +114,7 @@ pub fn inventories_page() -> Html {
                                                 </Link<Route>>
                                             </td>
                                             <td>{ format!("{checked} / {total}") }</td>
-                                            <td>{ &inv.created_at }</td>
+                                            <td>{ formats.timestamp_day(&inv.created_at) }</td>
                                             <td>
                                                 <button
                                                     type="button"

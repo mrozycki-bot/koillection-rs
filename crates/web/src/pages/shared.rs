@@ -11,6 +11,8 @@ use crate::api;
 use crate::components::datum_display::DatumDisplayList;
 use crate::components::features::view_not_found;
 use crate::components::layout::SharedLayout;
+use crate::components::markdown::Markdown;
+use crate::formats::use_formats;
 use crate::router::Route;
 
 pub fn render_shared_not_found(err: &str) -> Html {
@@ -346,10 +348,10 @@ fn render_shared_item_body(username: &str, d: &SharedItemDetailDto) -> Html {
                             { d.item.quantity }
                         </p>
                         if let Some(ref desc) = d.item.description {
-                            <p style="margin-top:0.75rem;">
-                                <strong>{"Description: "}</strong>
-                                { desc }
-                            </p>
+                            <div style="margin-top:0.75rem;" data-testid="item-description">
+                                <strong>{"Description:"}</strong>
+                                <Markdown text={desc.clone()} />
+                            </div>
                         }
                         if !d.tags.is_empty() {
                             <div style="margin-top:1rem;">
@@ -720,6 +722,7 @@ pub fn shared_wishlists_page(props: &SharedUsernameProps) -> Html {
 
 #[function_component(SharedWishlistDetailPage)]
 pub fn shared_wishlist_detail_page(props: &SharedResourceProps) -> Html {
+    let formats = use_formats();
     let detail = use_state(|| None::<SharedWishlistDetailDto>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -802,7 +805,12 @@ pub fn shared_wishlist_detail_page(props: &SharedResourceProps) -> Html {
                                     { for d.wishes.iter().map(|w| html! {
                                         <tr>
                                             <td>{ &w.name }</td>
-                                            <td>{ w.price.as_deref().unwrap_or("—") }</td>
+                                            <td>
+                                                { w.price.as_deref().map_or_else(
+                                                    || "—".to_string(),
+                                                    |price| formats.price(price, w.currency.as_deref()),
+                                                ) }
+                                            </td>
                                             <td>{ w.comment.as_deref().unwrap_or("—") }</td>
                                         </tr>
                                     }) }

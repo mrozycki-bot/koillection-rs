@@ -3,6 +3,7 @@ mod app;
 mod auth;
 mod branding;
 mod components;
+mod formats;
 mod i18n;
 mod logic;
 mod pages;

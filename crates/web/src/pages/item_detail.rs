@@ -8,6 +8,7 @@ use crate::components::datum_display::DatumDisplayList;
 use crate::components::features::IfFeature;
 use crate::components::form_state::{list_or_warning, view_warnings};
 use crate::components::layout::AppLayout;
+use crate::components::markdown::Markdown;
 use crate::components::page_task::spawn_page_task;
 use crate::router::Route;
 
@@ -213,10 +214,10 @@ fn render_item_content(
                             { it.quantity }
                         </p>
                         if let Some(ref desc) = it.description {
-                            <p style="margin-top: 0.75rem;" data-testid="item-description">
-                                <strong>{"Description: "}</strong>
-                                { desc }
-                            </p>
+                            <div style="margin-top: 0.75rem;" data-testid="item-description">
+                                <strong>{"Description:"}</strong>
+                                <Markdown text={desc.clone()} />
+                            </div>
                         }
                         <IfFeature feature={Feature::Tags}>
                             if !tags.is_empty() {

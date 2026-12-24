@@ -218,6 +218,11 @@ docker cp "${PHP_CID}:/app/public/config/jwt/private.pem" "${TMP_DIR}/jwt/privat
 docker cp "${PHP_CID}:/app/public/config/jwt/public.pem" "${TMP_DIR}/jwt/public.pem"
 "${COMPOSE[@]}" --profile legacy-php stop koillection-legacy
 
+# A date format that earlier versions of koillection-rs offered, and one of Legacy PHP
+docker exec "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection \
+    -c "UPDATE koi_user SET date_format = 'd.m.Y' WHERE username = 'special0'" \
+    -c "UPDATE koi_user SET date_format = 'm/d/Y' WHERE username = 'special1'"
+
 echo "=== [Drop-In Test] 4/7: Booting koillection-rs against the exact Legacy PHP DB, /uploads & JWT keys ==="
 "${COMPOSE[@]}" --profile rust-yew build koillection-rust
 "${COMPOSE[@]}" --profile rust-yew up -d --no-start koillection-rust
@@ -235,6 +240,14 @@ if [ "${RUST_TOTALS}" != "${PHP_TOTALS}" ]; then
     exit 1
 fi
 echo "PASS: Price totals of Legacy PHP are unchanged after the first start."
+
+DATE_FORMATS="$(docker exec "${PG_CID}" psql -At -U postgres -d koillection \
+    -c "SELECT string_agg(date_format, ' ' ORDER BY username) FROM koi_user WHERE username IN ('special0', 'special1')")"
+if [ "${DATE_FORMATS}" != "d-m-Y m/d/Y" ]; then
+    echo "ERROR: The date formats after the first start are ${DATE_FORMATS}, expected d-m-Y m/d/Y"
+    exit 1
+fi
+echo "PASS: Only the date format that Legacy PHP does not know was changed."
 
 # 1. Authenticate using existing Legacy PHP password hash & Legacy PHP encrypted JWT keypair
 RUST_TOKEN="$(curl -sf -X POST http://localhost:8082/api/authentication_token \

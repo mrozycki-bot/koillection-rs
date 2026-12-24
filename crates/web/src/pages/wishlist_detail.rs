@@ -13,6 +13,7 @@ use crate::components::form_state::{list_or_warning, view_warnings};
 use crate::components::layout::AppLayout;
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::formats::use_formats;
 use crate::logic::delete_texts::wishlist_impact_text;
 use crate::router::Route;
 
@@ -23,6 +24,7 @@ pub struct WishlistDetailProps {
 
 #[function_component(WishlistDetailPage)]
 pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
+    let formats = use_formats();
     let navigator = use_navigator().expect("Navigator must be available");
     let wishlist = use_state(|| None::<WishlistDto>);
     let children = use_paged_list::<WishlistDto>();
@@ -411,10 +413,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                                                 <div class="wish-title" data-testid="wish-name">{ &wish.name }</div>
                                                 if let Some(ref price) = wish.price {
                                                     <div class="wish-price">
-                                                        { price }
-                                                        if let Some(ref cur) = wish.currency {
-                                                            { format!(" {cur}") }
-                                                        }
+                                                        { formats.price(price, wish.currency.as_deref()) }
                                                     </div>
                                                 }
                                                 if let Some(ref url) = wish.url {

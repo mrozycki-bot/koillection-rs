@@ -1,4 +1,4 @@
-use koillection_shared::{MeDto, MeUpdateRequest};
+use koillection_shared::{MeDto, MeUpdateRequest, DATE_FORMATS};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
@@ -9,6 +9,7 @@ use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::form_state::{unlisted_option, use_edited, use_load, Edited};
 use crate::components::layout::AppLayout;
 use crate::logic::account_changes::me_changes;
+use crate::logic::format::format_day;
 
 const CURRENCIES: [&str; 10] = [
     "EUR", "USD", "GBP", "CAD", "AUD", "CHF", "JPY", "PLN", "SEK", "BRL",
@@ -29,12 +30,15 @@ const TIMEZONES: [&str; 12] = [
     "Australia/Sydney",
 ];
 
-const DATE_FORMATS: [(&str, &str); 4] = [
-    ("Y-m-d", "YYYY-MM-DD (2026-01-31)"),
-    ("d/m/Y", "DD/MM/YYYY (31/01/2026)"),
-    ("m/d/Y", "MM/DD/YYYY (01/31/2026)"),
-    ("d.m.Y", "DD.MM.YYYY (31.01.2026)"),
-];
+/// For example `DD/MM/YYYY (31/01/2026)`.
+fn date_format_label(format: &str) -> String {
+    let pattern = format
+        .replace('Y', "YYYY")
+        .replace('m', "MM")
+        .replace('d', "DD");
+    let example = format_day("2026-01-31", format).unwrap_or_default();
+    format!("{pattern} ({example})")
+}
 
 fn format_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
@@ -342,10 +346,12 @@ fn profile_form(props: &ProfileFormProps) -> Html {
                             data-testid="profile-date-format-select"
                             onchange={on_select(|me, value| me.date_format = value)}
                         >
-                            { for DATE_FORMATS.iter().map(|(fmt, label)| html! {
-                                <option value={*fmt} selected={draft.date_format == *fmt}>{ *label }</option>
+                            { for DATE_FORMATS.iter().map(|format| html! {
+                                <option value={*format} selected={draft.date_format == *format}>
+                                    { date_format_label(format) }
+                                </option>
                             }) }
-                            { unlisted_option(draft.date_format.as_str(), DATE_FORMATS.iter().map(|(format, _)| *format), &draft.date_format) }
+                            { unlisted_option(draft.date_format.as_str(), DATE_FORMATS.iter().copied(), &draft.date_format) }
                         </select>
                     </div>
                     <div class="form-group">

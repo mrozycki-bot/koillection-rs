@@ -7,6 +7,7 @@ use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::api;
+use crate::components::country_select::CountrySelect;
 use crate::components::features::IfFeature;
 use crate::components::form_state::{
     list_or_warning, unlisted_option, use_edited, use_load, view_warnings, Edited, UNLISTED_ENTRY,
@@ -436,6 +437,16 @@ fn render_value_input(
                 </div>
             </div>
         },
+        "country" => html! {
+            <div class="form-group">
+                <label>{"Value"}</label>
+                <CountrySelect
+                    value={draft.value.clone()}
+                    test_id={format!("datum-value-{idx}")}
+                    onchange={on_change(drafts, key, selected_value, set_value)}
+                />
+            </div>
+        },
         "list" => render_list_input(idx, draft, drafts),
         "choice-list" => render_choices(idx, draft, drafts, choice_lists),
         "image" | "sign" | "file" | "video" => {
@@ -490,7 +501,6 @@ fn render_value_input(
                 _ => "text",
             };
             let placeholder = match other {
-                "country" => "2-letter ISO code (e.g. US, FR)",
                 "link" => "https://example.com",
                 _ => "",
             };

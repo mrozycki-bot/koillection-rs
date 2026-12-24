@@ -77,6 +77,8 @@ impl UserRow {
             avatar: self.avatar.clone(),
             theme: self.theme.clone(),
             locale: self.locale.clone(),
+            timezone: self.timezone.clone(),
+            date_format: self.date_format.clone(),
             currency: self.currency.clone(),
             visibility: self.visibility.clone(),
             features,

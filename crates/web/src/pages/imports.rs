@@ -12,6 +12,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::formats::use_formats;
 use crate::logic::import_messages::import_messages;
 use crate::router::Route;
 
@@ -618,6 +619,7 @@ pub fn import_preview_page(props: &CollectionImportDraftProps) -> Html {
 /// Step 4: Import jobs status tracker with automatic polling while any job is pending/processing.
 #[function_component(ImportsPage)]
 pub fn imports_page() -> Html {
+    let formats = use_formats();
     let jobs = use_state(Vec::<ImportJobDto>::new);
     let loading = use_state(|| true);
     let error = use_state(|| Option::<String>::None);
@@ -723,7 +725,7 @@ pub fn imports_page() -> Html {
                                         </td>
                                         <td>{ format!("{} / {}", job.processed_rows, job.total_rows) }</td>
                                         <td>{ job.imported_items }</td>
-                                        <td>{ &job.created_at }</td>
+                                        <td>{ formats.timestamp(&job.created_at) }</td>
                                     </tr>
                                     if !messages.is_empty() {
                                         <tr>

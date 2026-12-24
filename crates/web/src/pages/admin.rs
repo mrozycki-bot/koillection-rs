@@ -13,6 +13,7 @@ use crate::branding::BrandingContext;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::form_state::{use_edited, use_load, use_page_open};
 use crate::components::layout::AppLayout;
+use crate::formats::use_formats;
 use crate::logic::account_changes::{
     configuration_changes, disk_space_mib, roles_with_admin, UserInput,
 };
@@ -209,6 +210,7 @@ pub fn admin_dashboard_page() -> Html {
 
 #[function_component(AdminUsersPage)]
 pub fn admin_users_page() -> Html {
+    let formats = use_formats();
     let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
     let users = use_state(Vec::<AdminUserDto>::new);
     let loading = use_state(|| true);
@@ -310,7 +312,7 @@ pub fn admin_users_page() -> Html {
                                                         format_bytes(u.disk_space_allowed.max(0) as u64)
                                                     ) }
                                                 </td>
-                                                <td>{ u.last_date_of_activity.as_deref().unwrap_or("-") }</td>
+                                                <td>{ formats.day(u.last_date_of_activity.as_deref().unwrap_or("-")) }</td>
                                                 <td>
                                                     <div class="action-group">
                                                         <Link<Route>
@@ -1003,6 +1005,7 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
 
 #[function_component(AdminErrorsPage)]
 pub fn admin_errors_page() -> Html {
+    let formats = use_formats();
     let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
     let errors = use_state(Vec::<AdminErrorDto>::new);
     let loading = use_state(|| true);
@@ -1063,7 +1066,7 @@ pub fn admin_errors_page() -> Html {
                                             <td><span class="badge">{ &e.level_name }</span></td>
                                             <td>{ &e.message }</td>
                                             <td>{ e.count }</td>
-                                            <td>{ &e.last_occurrence_at }</td>
+                                            <td>{ formats.timestamp(&e.last_occurrence_at) }</td>
                                             <td>
                                                 <Link<Route>
                                                     to={Route::AdminErrorDetail { id: e.id.clone() }}
@@ -1091,6 +1094,7 @@ pub struct AdminErrorDetailProps {
 
 #[function_component(AdminErrorDetailPage)]
 pub fn admin_error_detail_page(props: &AdminErrorDetailProps) -> Html {
+    let formats = use_formats();
     let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
     let entry = use_state(|| Option::<AdminErrorDto>::None);
     let loading = use_state(|| true);
@@ -1137,8 +1141,8 @@ pub fn admin_error_detail_page(props: &AdminErrorDetailProps) -> Html {
                             <p><strong>{"Level: "}</strong>{ format!("{} ({})", item.level_name, item.level) }</p>
                             <p><strong>{"Message: "}</strong>{ &item.message }</p>
                             <p><strong>{"Occurrences: "}</strong>{ item.count }</p>
-                            <p><strong>{"First Seen: "}</strong>{ &item.created_at }</p>
-                            <p><strong>{"Last Seen: "}</strong>{ &item.last_occurrence_at }</p>
+                            <p><strong>{"First Seen: "}</strong>{ formats.timestamp(&item.created_at) }</p>
+                            <p><strong>{"Last Seen: "}</strong>{ formats.timestamp(&item.last_occurrence_at) }</p>
                             <h3 style="margin-top: 1rem;">{"Trace"}</h3>
                             <pre style="overflow-x: auto; padding: 0.75rem; background: var(--surface-alt); border-radius: 6px;">
                                 { serde_json::to_string_pretty(&item.trace).unwrap_or_default() }
