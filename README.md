@@ -74,6 +74,10 @@ Over HTTPS, the login cookie is marked `Secure`, and responses contain `Strict-T
 - `always` treats every request as HTTPS. Logging in over plain HTTP then fails, because browsers drop the cookie.
 - `never` treats every request as plain HTTP.
 
+### How long a login lasts
+
+A login in the web app lasts one month, or 24 hours if "Stay signed in" on the login page is not ticked. It is ticked by default, as in Legacy PHP. Without it, the login also stays when the browser is closed, so sign out on shared computers. A new password and disabling the user end all logins. Tokens for API clients last 24 hours.
+
 ### Limit for failed logins
 
 After 5 wrong passwords within a minute for the same username or email from the same address, or 25 from the same address in total, the server answers with status 429 until the oldest of these failures is a minute old. The right password is refused then, too. A successful login resets the first limit. The current password that is needed to change a password or email has the same limits. IPv6 addresses count as one when their first 56 bits are equal. The failures are kept in memory, so a restart forgets them.

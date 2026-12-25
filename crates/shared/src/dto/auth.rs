@@ -17,9 +17,13 @@ pub struct AuthTokenResponse {
 
 /// SPA login request (`POST /api/auth/login`, accepts username or email).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LoginRequest {
     pub login: String,
     pub password: String,
+    /// Makes the login last a month instead of 24 hours.
+    #[serde(default)]
+    pub stay_signed_in: bool,
 }
 
 /// First-connection admin bootstrap request (`POST /api/auth/first-connection`).

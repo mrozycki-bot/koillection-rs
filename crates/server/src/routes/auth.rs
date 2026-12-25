@@ -15,7 +15,7 @@ use crate::api::content_negotiation::MergePatchJson;
 use crate::api::error::ApiError;
 use crate::auth::cookie::LoginCookies;
 use crate::auth::extractor::{AuthUser, OptionalAuthUser};
-use crate::auth::jwt::JwtManager;
+use crate::auth::jwt::{JwtManager, LoginLifetime, LoginToken};
 use crate::auth::login_limit::Account;
 use crate::auth::password::{
     hash_password, password_problem, verify_password, HASH_OF_UNKNOWN_USER,
@@ -26,7 +26,11 @@ use crate::state::AppState;
 
 /// Issues a token for `user`, bound to their current password. All tokens are issued here, so a
 /// disabled user cannot get one.
-pub(crate) fn issue_token(jwt: &JwtManager, user: &UserRow) -> Result<String, ApiError> {
+pub(crate) fn issue_token(
+    jwt: &JwtManager,
+    user: &UserRow,
+    lifetime: LoginLifetime,
+) -> Result<LoginToken, ApiError> {
     if !user.enabled {
         return Err(ApiError::forbidden("This account is disabled."));
     }
@@ -35,6 +39,7 @@ pub(crate) fn issue_token(jwt: &JwtManager, user: &UserRow) -> Result<String, Ap
         &user.username,
         user.effective_roles(),
         &user.password,
+        lifetime,
     )
     .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))
 }
@@ -77,9 +82,12 @@ pub async fn authentication_token(
     };
     attempt.succeeded();
 
-    let token = issue_token(&state.jwt, &user)?;
+    let login = issue_token(&state.jwt, &user, LoginLifetime::Day)?;
 
-    Ok((StatusCode::OK, Json(AuthTokenResponse { token })))
+    Ok((
+        StatusCode::OK,
+        Json(AuthTokenResponse { token: login.token }),
+    ))
 }
 
 /// `POST /api/auth/login`
@@ -127,13 +135,18 @@ pub async fn spa_login(
         tracing::warn!(error = %err, user_id = %user.id, "Failed to update last_date_of_activity");
     }
 
-    let token = issue_token(&state.jwt, &user)?;
+    let lifetime = if payload.stay_signed_in {
+        LoginLifetime::Month
+    } else {
+        LoginLifetime::Day
+    };
+    let login = issue_token(&state.jwt, &user, lifetime)?;
 
     Ok((
         StatusCode::OK,
-        cookies.issue(&token),
+        cookies.issue(&login),
         Json(AuthSessionResponse {
-            token,
+            token: login.token,
             user: user.to_summary(effective_features(&state.pool, &user).await?),
         }),
     ))
@@ -255,20 +268,20 @@ pub async fn first_connection(
         .await
         .map_err(|err| ApiError::internal(format!("Failed to commit transaction: {err}")))?;
 
-    let token = issue_token(&state.jwt, &user)?;
+    let login = issue_token(&state.jwt, &user, LoginLifetime::Day)?;
 
     Ok((
         StatusCode::CREATED,
-        cookies.issue(&token),
+        cookies.issue(&login),
         Json(AuthSessionResponse {
-            token,
+            token: login.token,
             user: user.to_summary(effective_features(&state.pool, &user).await?),
         }),
     ))
 }
 
 /// `POST /api/auth/refresh`
-/// Issues a fresh JWT for a user authenticated with a token of this server.
+/// Issues a fresh JWT for a user authenticated with a token of this server, with the same lifetime.
 pub async fn refresh(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -279,13 +292,13 @@ pub async fn refresh(
         return Err(ApiError::unauthorized("Invalid JWT Token"));
     }
 
-    let token = issue_token(&state.jwt, &auth.user)?;
+    let login = issue_token(&state.jwt, &auth.user, LoginLifetime::of(&auth.claims))?;
 
     Ok((
         StatusCode::OK,
-        cookies.issue(&token),
+        cookies.issue(&login),
         Json(AuthSessionResponse {
-            token,
+            token: login.token,
             user: auth
                 .user
                 .to_summary(effective_features(&state.pool, &auth.user).await?),
@@ -385,12 +398,12 @@ mod tests {
         let jwt = JwtManager::from_private_key(&key).expect("jwt manager");
         let mut user = test_user("alice");
 
-        let token = issue_token(&jwt, &user).expect("issue token");
-        let claims = jwt.verify(&token).expect("verify token");
+        let login = issue_token(&jwt, &user, LoginLifetime::Day).expect("issue token");
+        let claims = jwt.verify(&login.token).expect("verify token");
         assert_eq!(claims.pwf, Some(password_fingerprint(&user.password)));
 
         user.enabled = false;
-        let err = issue_token(&jwt, &user).expect_err("disabled user");
+        let err = issue_token(&jwt, &user, LoginLifetime::Day).expect_err("disabled user");
         assert_eq!(err.status, StatusCode::FORBIDDEN);
     }
 

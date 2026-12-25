@@ -11,14 +11,12 @@ use http::header::{HeaderValue, COOKIE, SET_COOKIE};
 use http::request::Parts;
 use http::HeaderMap;
 
+use crate::auth::jwt::LoginToken;
 use crate::state::AppState;
 
 const PLAIN_COOKIE: &str = "koi_token";
 /// Browsers accept the `__Host-` prefix only with `Secure`, `Path=/` and no `Domain`.
 const SECURE_COOKIE: &str = "__Host-koi_token";
-
-/// As long as the token inside is valid.
-const MAX_AGE_SECONDS: u32 = 86_400;
 
 /// Creates the `Set-Cookie` headers that fit how the browser reached the server.
 #[derive(Debug, Clone, Copy)]
@@ -27,13 +25,15 @@ pub struct LoginCookies {
 }
 
 impl LoginCookies {
-    /// Headers that sign the browser in with `token`.
-    pub fn issue(self, token: &str) -> HeaderMap {
+    /// Headers that sign the browser in with `login`, for as long as its token is valid.
+    pub fn issue(self, login: &LoginToken) -> HeaderMap {
+        let token = &login.token;
+        let max_age = login.lifetime.seconds();
         if self.https {
-            set_cookies([secure_cookie(token, MAX_AGE_SECONDS)])
+            set_cookies([secure_cookie(token, max_age)])
         } else {
             // A left over secure cookie would be preferred to the new one
-            set_cookies([plain_cookie(token, MAX_AGE_SECONDS), secure_cookie("", 0)])
+            set_cookies([plain_cookie(token, max_age), secure_cookie("", 0)])
         }
     }
 
@@ -92,6 +92,7 @@ fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::jwt::LoginLifetime;
 
     fn lines(headers: &HeaderMap) -> Vec<&str> {
         headers
@@ -99,6 +100,13 @@ mod tests {
             .iter()
             .map(|value| value.to_str().expect("text"))
             .collect()
+    }
+
+    fn login(lifetime: LoginLifetime) -> LoginToken {
+        LoginToken {
+            token: "abc".to_string(),
+            lifetime,
+        }
     }
 
     fn request(cookies: &[&'static str]) -> HeaderMap {
@@ -110,16 +118,16 @@ mod tests {
 
     #[test]
     fn https_gets_a_secure_cookie() {
-        let headers = LoginCookies { https: true }.issue("abc");
+        let headers = LoginCookies { https: true }.issue(&login(LoginLifetime::Month));
         assert_eq!(
             lines(&headers),
-            ["__Host-koi_token=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400; Secure"]
+            ["__Host-koi_token=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=2628000; Secure"]
         );
     }
 
     #[test]
     fn plain_http_gets_a_cookie_that_browsers_accept_there() {
-        let headers = LoginCookies { https: false }.issue("abc");
+        let headers = LoginCookies { https: false }.issue(&login(LoginLifetime::Day));
         assert_eq!(
             lines(&headers),
             [

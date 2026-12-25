@@ -13,6 +13,7 @@ use crate::api::content_negotiation::MergePatchJson;
 use crate::api::error::ApiError;
 use crate::auth::cookie::LoginCookies;
 use crate::auth::extractor::AuthUser;
+use crate::auth::jwt::LoginLifetime;
 use crate::auth::login_limit::Account;
 use crate::auth::password::{hash_password, password_problem, verify_password};
 use crate::models::user::{format_utc_datetime, UserRow};
@@ -400,8 +401,8 @@ pub async fn update_me(
     // The new password ended every login of this user; keep the one that made the change
     let mut headers = HeaderMap::new();
     if new_password_hash.is_some() {
-        let token = issue_token(&state.jwt, &updated)?;
-        headers = cookies.issue(&token);
+        let login = issue_token(&state.jwt, &updated, LoginLifetime::of(&auth.claims))?;
+        headers = cookies.issue(&login);
     }
 
     let dto = build_me_dto(&state, &updated).await?;

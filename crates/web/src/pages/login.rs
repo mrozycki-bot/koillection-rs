@@ -14,6 +14,7 @@ pub fn login_page() -> Html {
 
     let login = use_state(String::new);
     let password = use_state(String::new);
+    let stay_signed_in = use_state(|| true);
     let error = use_state(|| Option::<String>::None);
     let submitting = use_state(|| false);
 
@@ -43,9 +44,18 @@ pub fn login_page() -> Html {
         })
     };
 
+    let on_stay_signed_in_change = {
+        let stay_signed_in = stay_signed_in.clone();
+        Callback::from(move |e: Event| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            stay_signed_in.set(input.checked());
+        })
+    };
+
     let on_submit = {
         let login = login.clone();
         let password = password.clone();
+        let stay_signed_in = stay_signed_in.clone();
         let error = error.clone();
         let submitting = submitting.clone();
         let auth = auth.clone();
@@ -58,6 +68,7 @@ pub fn login_page() -> Html {
             let req = LoginRequest {
                 login: (*login).clone(),
                 password: (*password).clone(),
+                stay_signed_in: *stay_signed_in,
             };
             let error = error.clone();
             let submitting = submitting.clone();
@@ -112,6 +123,17 @@ pub fn login_page() -> Html {
                             oninput={on_password_input}
                             data-testid="login-password"
                         />
+                    </div>
+                    <div class="form-group">
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={*stay_signed_in}
+                                onchange={on_stay_signed_in_change}
+                                data-testid="login-stay-signed-in"
+                            />
+                            {"Stay signed in"}
+                        </label>
                     </div>
                     <button
                         type="submit"

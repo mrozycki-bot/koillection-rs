@@ -12,8 +12,41 @@ use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
 use rsa::RsaPrivateKey;
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_TTL_SECONDS: i64 = 86_400; // 24 hours
 const PASSWORD_FINGERPRINT_BYTES: usize = 16;
+
+/// How long a login lasts, both the token and the cookie that holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginLifetime {
+    /// 24 hours: API clients, and the web app without "Stay signed in"
+    Day,
+    /// As long as "Remember me" in Legacy PHP
+    Month,
+}
+
+impl LoginLifetime {
+    pub fn seconds(self) -> u32 {
+        match self {
+            Self::Day => 86_400,
+            Self::Month => 2_628_000,
+        }
+    }
+
+    /// The lifetime that was chosen for the login of an existing token, for one that replaces it.
+    pub fn of(claims: &JwtClaims) -> Self {
+        if claims.exp.saturating_sub(claims.iat) > i64::from(Self::Day.seconds()) {
+            Self::Month
+        } else {
+            Self::Day
+        }
+    }
+}
+
+/// A new token with its lifetime.
+#[derive(Debug)]
+pub struct LoginToken {
+    pub token: String,
+    pub lifetime: LoginLifetime,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JwtClaims {
@@ -41,7 +74,6 @@ pub fn password_fingerprint(password_hash: &str) -> String {
 pub struct JwtManager {
     encoding_key: EncodingKey,
     decoding_key: DecodingKey,
-    ttl_seconds: i64,
 }
 
 impl JwtManager {
@@ -129,7 +161,6 @@ impl JwtManager {
         Ok(Self {
             encoding_key,
             decoding_key,
-            ttl_seconds: DEFAULT_TTL_SECONDS,
         })
     }
 
@@ -141,19 +172,21 @@ impl JwtManager {
         username: &str,
         roles: Vec<String>,
         password_hash: &str,
-    ) -> Result<String> {
+        lifetime: LoginLifetime,
+    ) -> Result<LoginToken> {
         let now = Utc::now().timestamp();
         let claims = JwtClaims {
             sub: Some(user_id.to_string()),
             username: username.to_string(),
             roles,
             iat: now,
-            exp: now + self.ttl_seconds,
+            exp: now + i64::from(lifetime.seconds()),
             pwf: Some(password_fingerprint(password_hash)),
         };
         let header = Header::new(Algorithm::RS256);
-        jsonwebtoken::encode(&header, &claims, &self.encoding_key)
-            .context("Failed to sign RS256 JWT")
+        let token = jsonwebtoken::encode(&header, &claims, &self.encoding_key)
+            .context("Failed to sign RS256 JWT")?;
+        Ok(LoginToken { token, lifetime })
     }
 
     pub fn verify(&self, token: &str) -> Result<JwtClaims> {
@@ -209,8 +242,10 @@ mod tests {
                 "alice",
                 vec!["ROLE_ADMIN".to_string(), "ROLE_USER".to_string()],
                 "$2y$10$stored-hash",
+                LoginLifetime::Day,
             )
-            .expect("sign jwt");
+            .expect("sign jwt")
+            .token;
         assert_eq!(token.split('.').count(), 3);
 
         let claims = manager2.verify(&token).expect("verify jwt");
@@ -225,6 +260,30 @@ mod tests {
         // 5. Tampered token must fail
         let tampered = format!("{token}x");
         assert!(manager2.verify(&tampered).is_err());
+    }
+
+    #[test]
+    fn a_token_keeps_the_lifetime_that_was_chosen() {
+        let key = RsaPrivateKey::new(&mut OsRng, 2048).expect("generate rsa key");
+        let manager = JwtManager::from_private_key(&key).expect("jwt manager");
+        for (lifetime, seconds) in [
+            (LoginLifetime::Day, 86_400),
+            (LoginLifetime::Month, 2_628_000),
+        ] {
+            let login = manager
+                .sign(
+                    "user-1",
+                    "alice",
+                    Vec::new(),
+                    "$2y$10$stored-hash",
+                    lifetime,
+                )
+                .expect("sign");
+            let claims = manager.verify(&login.token).expect("verify");
+            assert_eq!(claims.exp - claims.iat, seconds);
+            assert_eq!(login.lifetime, lifetime);
+            assert_eq!(LoginLifetime::of(&claims), lifetime);
+        }
     }
 
     #[test]
@@ -275,8 +334,10 @@ mod tests {
                 "dropin_admin",
                 vec!["ROLE_ADMIN".to_string()],
                 "$2y$10$stored-hash",
+                LoginLifetime::Day,
             )
-            .expect("sign");
+            .expect("sign")
+            .token;
         let claims = manager.verify(&token).expect("verify");
         assert_eq!(claims.username, "dropin_admin");
     }
