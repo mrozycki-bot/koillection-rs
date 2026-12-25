@@ -1,83 +1,139 @@
-use koillection_shared::Feature;
-use web_sys::HtmlSelectElement;
+use gloo_timers::future::TimeoutFuture;
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
+use yew_router::prelude::*;
 
 use crate::api;
-use crate::components::features::IfFeature;
+use crate::auth::AuthContext;
 use crate::components::layout::AppLayout;
-use crate::components::paged_list::use_numbered_list;
+use crate::components::page_task::spawn_page_task;
+use crate::components::paged_list::use_numbered_list_at;
 use crate::formats::use_formats;
 use crate::logic::format::short_class_label;
+use crate::logic::history_filter::{toggle, HistoryFilter, HistoryQuery, CLASSES, TYPES};
+use crate::router::Route;
 
 const LOGS_PER_PAGE: usize = 50;
+const TYPING_PAUSE_MS: u32 = 300;
 
 #[function_component(HistoryPage)]
 pub fn history_page() -> Html {
     let formats = use_formats();
-    let filter_type = use_state(String::new);
-    let filter_class = use_state(String::new);
-    let logs = use_numbered_list(
-        ((*filter_type).clone(), (*filter_class).clone()),
-        LOGS_PER_PAGE,
-        |(log_type, class): (String, String), page| {
-            api::fetch_logs(&log_type, &class, page, LOGS_PER_PAGE)
-        },
-    );
+    let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
+    let navigator = use_navigator().expect("Navigator must be available");
+    let query = use_location()
+        .and_then(|location| location.query::<HistoryQuery>().ok())
+        .unwrap_or_default();
+    let filter = query.filter();
+
+    // Failures are impossible, because the query has only texts
+    let open = {
+        let navigator = navigator.clone();
+        Callback::from(move |query: HistoryQuery| {
+            let _ = navigator.push_with_query(&Route::History, &query);
+        })
+    };
+    let correct = Callback::from(move |query: HistoryQuery| {
+        let _ = navigator.replace_with_query(&Route::History, &query);
+    });
+
+    let logs = {
+        let filter_of_page = filter.clone();
+        let filter_of_last = filter.clone();
+        use_numbered_list_at(
+            filter.clone(),
+            query.page(),
+            LOGS_PER_PAGE,
+            open.reform(move |page| HistoryQuery::new(&filter_of_page, page)),
+            correct.reform(move |page| HistoryQuery::new(&filter_of_last, page)),
+            |filter, page| api::fetch_logs(&filter, page, LOGS_PER_PAGE),
+        )
+    };
+
+    let typed = use_state_eq(|| filter.term.clone());
+    {
+        // Another address, for example after "Back"
+        let typed = typed.clone();
+        use_effect_with(filter.term.clone(), move |term| {
+            if typed.trim() != term {
+                typed.set(term.clone());
+            }
+        });
+    }
+    {
+        // Also starts again when another filter changes, so that it never brings back the old one
+        let changed = HistoryFilter {
+            term: typed.trim().to_string(),
+            ..filter.clone()
+        };
+        use_effect_with((changed, filter.clone()), move |(changed, filter)| {
+            let changed = (changed != filter).then(|| changed.clone());
+            spawn_page_task(async move {
+                if let Some(changed) = changed {
+                    TimeoutFuture::new(TYPING_PAUSE_MS).await;
+                    // Not one entry in the history of the browser for every pause
+                    correct.emit(HistoryQuery::new(&changed, 1));
+                }
+            })
+        });
+    }
+    let on_term = {
+        let typed = typed.clone();
+        Callback::from(move |e: InputEvent| {
+            typed.set(e.target_unchecked_into::<HtmlInputElement>().value());
+        })
+    };
+
+    let checkbox = |label: &'static str, test_id: String, checked: bool, changed: HistoryFilter| {
+        let onchange = open.reform(move |_: Event| HistoryQuery::new(&changed, 1));
+        html! {
+            <label>
+                <input type="checkbox" data-testid={test_id} {checked} {onchange} />
+                { label }
+            </label>
+        }
+    };
 
     html! {
         <AppLayout title="History">
             <div data-testid="history-page">
                 <div class="page-header">
                     <h2>{"History"}</h2>
-                    <div class="page-actions" style="display:flex;gap:0.5rem;">
-                        <select
-                            data-testid="history-type-filter"
-                            value={(*filter_type).clone()}
-                            onchange={{
-                                let filter_type = filter_type.clone();
-                                Callback::from(move |e: Event| {
-                                    let sel: HtmlSelectElement = e.target_unchecked_into();
-                                    filter_type.set(sel.value());
-                                })
-                            }}
-                        >
-                            <option value="">{"All actions"}</option>
-                            <option value="create">{"Create"}</option>
-                            <option value="delete">{"Delete"}</option>
-                        </select>
-
-                        <select
-                            data-testid="history-class-filter"
-                            value={(*filter_class).clone()}
-                            onchange={{
-                                let filter_class = filter_class.clone();
-                                Callback::from(move |e: Event| {
-                                    let sel: HtmlSelectElement = e.target_unchecked_into();
-                                    filter_class.set(sel.value());
-                                })
-                            }}
-                        >
-                            <option value="">{"All entities"}</option>
-                            <option value="collection">{"Collection"}</option>
-                            <option value="item">{"Item"}</option>
-                            <IfFeature feature={Feature::Tags}>
-                                <option value="tag">{"Tag"}</option>
-                                <option value="tag_category">{"Tag Category"}</option>
-                            </IfFeature>
-                            <IfFeature feature={Feature::Wishlists}>
-                                <option value="wishlist">{"Wishlist"}</option>
-                                <option value="wish">{"Wish"}</option>
-                            </IfFeature>
-                            <IfFeature feature={Feature::Albums}>
-                                <option value="album">{"Album"}</option>
-                                <option value="photo">{"Photo"}</option>
-                            </IfFeature>
-                            <option value="inventory">{"Inventory"}</option>
-                            <option value="template">{"Template"}</option>
-                            <option value="choice_list">{"Choice List"}</option>
-                        </select>
-                    </div>
                 </div>
+
+                <div class="form-group" style="max-width:360px;">
+                    <input
+                        type="search"
+                        placeholder="Filter by name"
+                        aria-label="Filter by name"
+                        data-testid="history-term"
+                        value={(*typed).clone()}
+                        oninput={on_term}
+                    />
+                </div>
+                <fieldset class="list-options">
+                    <legend>{"Types"}</legend>
+                    { for CLASSES.iter().filter_map(|(value, label, feature)| {
+                        let checked = filter.classes.contains(value);
+                        // A chosen type stays visible, because otherwise nobody could remove it
+                        let offered = feature.is_none_or(|feature| auth.has_feature(feature));
+                        if !offered && !checked {
+                            return None;
+                        }
+                        let mut changed = filter.clone();
+                        toggle(&mut changed.classes, value);
+                        Some(checkbox(label, format!("history-class-{value}"), checked, changed))
+                    }) }
+                </fieldset>
+                <fieldset class="list-options">
+                    <legend>{"Actions"}</legend>
+                    { for TYPES.iter().map(|(value, label)| {
+                        let mut changed = filter.clone();
+                        toggle(&mut changed.types, value);
+                        let checked = filter.types.contains(value);
+                        checkbox(label, format!("history-type-{value}"), checked, changed)
+                    }) }
+                </fieldset>
 
                 { logs.view(
                     "history",

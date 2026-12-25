@@ -2,8 +2,8 @@ use axum::extract::{Path, Query, RawQuery, State};
 use axum::response::Response;
 use http::StatusCode;
 use koillection_shared::log_iri;
-use serde::Deserialize;
 use sqlx::{Postgres, QueryBuilder};
+use url::form_urlencoded;
 
 use crate::api::content_negotiation::{
     collection_response, item_response, PageMeta, PaginationParams, ResponseFormat,
@@ -11,6 +11,7 @@ use crate::api::content_negotiation::{
 use crate::api::error::ApiError;
 use crate::auth::extractor::AuthUser;
 use crate::models::log::LogRow;
+use crate::services::like_pattern::contains_pattern;
 use crate::services::logging::{
     CLASS_ALBUM, CLASS_CHOICE_LIST, CLASS_COLLECTION, CLASS_INVENTORY, CLASS_ITEM, CLASS_PHOTO,
     CLASS_TAG, CLASS_TAG_CATEGORY, CLASS_TEMPLATE, CLASS_WISH, CLASS_WISHLIST,
@@ -20,22 +21,60 @@ use crate::state::AppState;
 pub const LOG_SELECT_COLUMNS: &str =
     "id, owner_id, type, logged_at, object_id, object_label, object_class, object_deleted";
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct LogListQuery {
-    #[serde(rename = "type")]
-    pub log_type: Option<String>,
-    #[serde(alias = "objectClass", alias = "object_class")]
-    pub object_class: Option<String>,
-    pub page: Option<u64>,
-    #[serde(alias = "itemsPerPage")]
-    pub items_per_page: Option<u64>,
+/// Filters of `GET /api/logs`. An empty list does not filter.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct LogFilters {
+    types: Vec<String>,
+    classes: Vec<String>,
+    /// Text that the label of the object contains.
+    label: String,
 }
 
-impl LogListQuery {
-    fn pagination(&self) -> PaginationParams {
-        PaginationParams {
-            page: self.page,
-            items_per_page: self.items_per_page,
+impl LogFilters {
+    /// Reads `type`, `objectClass` and `objectLabel`. The first two can also be lists, such as
+    /// `type[]=create&type[]=delete`. Like in PHP, the last value of a repeated `type` wins.
+    fn from_query(query: &str) -> Self {
+        let mut filters = Self::default();
+        for (name, value) in form_urlencoded::parse(query.as_bytes()) {
+            let (name, is_list) = match name.strip_suffix("[]") {
+                Some(name) => (name, true),
+                None => (name.as_ref(), false),
+            };
+            let (values, value) = match name {
+                "type" => (&mut filters.types, normalize_log_type_filter(&value)),
+                "objectClass" | "object_class" => {
+                    (&mut filters.classes, normalize_object_class_filter(&value))
+                }
+                "objectLabel" | "object_label" => {
+                    filters.label = value.trim().to_string();
+                    continue;
+                }
+                _ => continue,
+            };
+            if !is_list {
+                values.clear();
+            }
+            values.extend(value);
+        }
+        filters
+    }
+
+    fn push_to<'a>(&'a self, qb: &mut QueryBuilder<'a, Postgres>) {
+        if !self.types.is_empty() {
+            qb.push(" AND type = ANY(");
+            qb.push_bind(&self.types);
+            qb.push(")");
+        }
+        if !self.classes.is_empty() {
+            qb.push(" AND object_class = ANY(");
+            qb.push_bind(&self.classes);
+            qb.push(")");
+        }
+        if !self.label.is_empty() {
+            // Like PHP: without regard to case, but accents matter, because labels are not normalized
+            qb.push(" AND LOWER(object_label) LIKE LOWER(");
+            qb.push_bind(contains_pattern(&self.label));
+            qb.push(")");
         }
     }
 }
@@ -83,30 +122,15 @@ pub async fn list_logs(
     auth: AuthUser,
     format: ResponseFormat,
     RawQuery(raw_query): RawQuery,
-    Query(query): Query<LogListQuery>,
+    Query(pagination): Query<PaginationParams>,
 ) -> Result<Response, ApiError> {
     let owner_id = auth.user.id.trim().to_string();
-    let pagination = query.pagination();
-    let log_type = query
-        .log_type
-        .as_deref()
-        .and_then(normalize_log_type_filter);
-    let object_class = query
-        .object_class
-        .as_deref()
-        .and_then(normalize_object_class_filter);
+    let filters = LogFilters::from_query(raw_query.as_deref().unwrap_or_default());
 
     let mut count_qb: QueryBuilder<'_, Postgres> =
         QueryBuilder::new("SELECT COUNT(*)::bigint FROM koi_log WHERE owner_id = ");
     count_qb.push_bind(&owner_id);
-    if let Some(ref t) = log_type {
-        count_qb.push(" AND type = ");
-        count_qb.push_bind(t);
-    }
-    if let Some(ref cls) = object_class {
-        count_qb.push(" AND object_class = ");
-        count_qb.push_bind(cls);
-    }
+    filters.push_to(&mut count_qb);
 
     let total: i64 = count_qb
         .build_query_scalar()
@@ -118,14 +142,7 @@ pub async fn list_logs(
         "SELECT {LOG_SELECT_COLUMNS} FROM koi_log WHERE owner_id = "
     ));
     qb.push_bind(&owner_id);
-    if let Some(ref t) = log_type {
-        qb.push(" AND type = ");
-        qb.push_bind(t);
-    }
-    if let Some(ref cls) = object_class {
-        qb.push(" AND object_class = ");
-        qb.push_bind(cls);
-    }
+    filters.push_to(&mut qb);
     qb.push(" ORDER BY logged_at DESC, id DESC LIMIT ");
     qb.push_bind(pagination.items_per_page() as i64);
     qb.push(" OFFSET ");
@@ -201,6 +218,29 @@ mod tests {
             Some(r"App\Entity\Inventory")
         );
         assert_eq!(normalize_object_class_filter("   "), None);
+    }
+
+    #[test]
+    fn reads_single_values_and_lists() {
+        let filters = |query| LogFilters::from_query(query);
+        let expected = |types: &[&str], classes: &[&str], label: &str| LogFilters {
+            types: types.iter().map(ToString::to_string).collect(),
+            classes: classes.iter().map(ToString::to_string).collect(),
+            label: label.to_string(),
+        };
+        assert_eq!(filters("page=2&type="), expected(&[], &[], ""));
+        assert_eq!(
+            filters("type=create&objectClass=App%5CEntity%5CItem"),
+            expected(&["create"], &[CLASS_ITEM], "")
+        );
+        assert_eq!(
+            filters("type[]=create&type%5B%5D=delete&objectClass[]=item&objectClass[]=tag"),
+            expected(&["create", "delete"], &[CLASS_ITEM, CLASS_TAG], "")
+        );
+        assert_eq!(
+            filters("type=create&type=delete&objectLabel=+100%25+"),
+            expected(&["delete"], &[], "100%")
+        );
     }
 
     #[test]

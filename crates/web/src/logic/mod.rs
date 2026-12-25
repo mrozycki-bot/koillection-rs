@@ -13,6 +13,7 @@ pub mod display_settings;
 pub mod format;
 pub mod git_server_lists;
 pub mod github_pages_labels;
+pub mod history_filter;
 pub mod import_messages;
 pub mod item_changes;
 pub mod markdown;

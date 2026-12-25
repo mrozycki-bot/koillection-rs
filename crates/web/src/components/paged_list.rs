@@ -179,38 +179,57 @@ where
     // With the filters that it was chosen for
     let chosen = use_state(|| (filters.clone(), 1));
     let page = if chosen.0 == filters { chosen.1 } else { 1 };
+    let on_page = {
+        let filters = filters.clone();
+        Callback::from(move |page| chosen.set((filters.clone(), page)))
+    };
+    use_numbered_list_at(filters, page, page_size, on_page.clone(), on_page, fetch)
+}
+
+/// Like [`use_numbered_list`], but the caller keeps the number of the page, for example in the
+/// address. `on_page` is called when the user chooses a page, and `on_last_page` with the last page
+/// when `page` does not exist.
+#[hook]
+pub fn use_numbered_list_at<T, D, F>(
+    filters: D,
+    page: usize,
+    page_size: usize,
+    on_page: Callback<usize>,
+    on_last_page: Callback<usize>,
+    fetch: impl Fn(D, usize) -> F + 'static,
+) -> NumberedList<T>
+where
+    T: 'static,
+    D: Clone + PartialEq + 'static,
+    F: Future<Output = Result<Page<T>, String>> + 'static,
+{
     let state = use_state(|| LoadState::Loading);
     let reload = use_state(|| 0u32);
     {
-        let chosen = chosen.clone();
         let state = state.clone();
-        use_effect_with(
-            (filters.clone(), page, *reload),
-            move |(filters, page, _)| {
-                let filters = filters.clone();
-                let page = *page;
-                state.set(LoadState::Loading);
-                let loading = fetch(filters.clone(), page);
-                spawn_page_task(async move {
-                    let result = loading.await;
-                    if let Ok(loaded) = &result {
-                        // The page is gone, for example because its only entry was deleted
-                        let last = last_page(loaded.total, page_size);
-                        if page > last {
-                            chosen.set((filters, last));
-                            return;
-                        }
+        use_effect_with((filters, page, *reload), move |(filters, page, _)| {
+            let page = *page;
+            state.set(LoadState::Loading);
+            let loading = fetch(filters.clone(), page);
+            spawn_page_task(async move {
+                let result = loading.await;
+                if let Ok(loaded) = &result {
+                    // The page is gone, for example because its only entry was deleted
+                    let last = last_page(loaded.total, page_size);
+                    if page > last {
+                        on_last_page.emit(last);
+                        return;
                     }
-                    state.set(result.into());
-                })
-            },
-        );
+                }
+                state.set(result.into());
+            })
+        });
     }
     NumberedList {
         page,
         page_size,
         state,
-        on_page: Callback::from(move |page| chosen.set((filters.clone(), page))),
+        on_page,
         on_reload: Callback::from(move |()| reload.set(*reload + 1)),
     }
 }

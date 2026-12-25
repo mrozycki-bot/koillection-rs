@@ -455,9 +455,10 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
     expect(seen.sort()).toEqual(numbers(0, 51));
 
     // The filter has a single page, so page 2 must not stay selected
-    await page.getByTestId('history-type-filter').selectOption('delete');
+    await page.getByTestId('history-type-delete').check();
     await expect(page.getByText('No history entries found.')).toBeVisible();
-    await page.getByTestId('history-type-filter').selectOption('create');
+    await page.getByTestId('history-type-delete').uncheck();
+    await page.getByTestId('history-type-create').check();
     await expect(rows).toHaveCount(50);
     await expect(page.getByTestId('page-1')).toHaveAttribute('aria-current', 'page');
   });

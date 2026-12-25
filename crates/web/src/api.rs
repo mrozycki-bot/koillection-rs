@@ -39,6 +39,7 @@ use serde::Serialize;
 use web_sys::{File, FormData};
 use yew::Callback;
 
+use crate::logic::history_filter::HistoryFilter;
 use crate::logic::paging::{fetch_all_pages, Page, PAGE_SIZE};
 
 /// Where earlier versions kept the token. The login now lives only in the `HttpOnly` cookie.
@@ -868,16 +869,20 @@ pub async fn check_inventory_item(
 // --- History / Logs ---
 
 pub fn fetch_logs(
-    log_type: &str,
-    object_class: &str,
+    filter: &HistoryFilter,
     page: usize,
     page_size: usize,
 ) -> impl Future<Output = Result<Page<LogDto>, String>> {
-    let filters = [
-        ("type", Some(log_type)),
-        ("objectClass", Some(object_class)),
-    ];
-    get_page(url_with("/api/logs", &filters), page, page_size)
+    let types = filter.types.iter().map(|value| ("type[]", Some(*value)));
+    let classes = filter
+        .classes
+        .iter()
+        .map(|value| ("objectClass[]", Some(*value)));
+    let parameters: Vec<_> = types
+        .chain(classes)
+        .chain([("objectLabel", Some(filter.term.as_str()))])
+        .collect();
+    get_page(url_with("/api/logs", &parameters), page, page_size)
 }
 
 // --- Public / Internal Shared Views ---
