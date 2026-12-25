@@ -8,6 +8,7 @@ use koillection_shared::{
     ConstraintViolation, FirstConnectionRequest, LoginRequest,
 };
 use regex::Regex;
+use sqlx::PgExecutor;
 use uuid::Uuid;
 
 use crate::api::client_address::ClientAddress;
@@ -152,6 +153,19 @@ pub async fn spa_login(
     ))
 }
 
+async fn refuse_if_users_exist(executor: impl PgExecutor<'_>) -> Result<(), ApiError> {
+    let has_users: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM koi_user)")
+        .fetch_one(executor)
+        .await
+        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    if has_users {
+        return Err(ApiError::forbidden(
+            "First connection setup is no longer available.",
+        ));
+    }
+    Ok(())
+}
+
 /// `POST /api/auth/first-connection`
 /// Allowed ONLY when 0 users exist. Creates initial `ROLE_ADMIN` user + 3 root `DisplayConfiguration`s.
 pub async fn first_connection(
@@ -169,27 +183,25 @@ pub async fn first_connection(
         return Err(ApiError::unprocessable(detail, violations));
     }
 
+    // Before hashing, so that visitors cannot keep the server busy with it
+    refuse_if_users_exist(&state.pool).await?;
+    let password_hash = hash_password(&payload.password)
+        .await
+        .map_err(|err| ApiError::internal(format!("Password hashing error: {err}")))?;
+
     let mut tx = state
         .pool
         .begin()
         .await
         .map_err(|err| ApiError::internal(format!("Failed to start transaction: {err}")))?;
 
-    let existing_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM koi_user")
-        .fetch_one(&mut *tx)
+    // Nobody else can add a user until the transaction ends. The table is empty, so there are no
+    // rows to lock
+    sqlx::query("LOCK TABLE koi_user IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
         .await
-        .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    if existing_count > 0 {
-        return Err(ApiError::forbidden(
-            "First connection setup is no longer available.",
-        ));
-    }
-
-    // After the check above, so that visitors cannot keep the server busy with hashing
-    let password_hash = hash_password(&payload.password)
-        .await
-        .map_err(|err| ApiError::internal(format!("Password hashing error: {err}")))?;
+        .map_err(|err| ApiError::internal(format!("Failed to lock users: {err}")))?;
+    refuse_if_users_exist(&mut *tx).await?;
 
     let user_id = Uuid::now_v7().to_string();
     let col_dc_id = Uuid::now_v7().to_string();
