@@ -11,6 +11,7 @@ use crate::api;
 use crate::components::collection_totals::{view_card_counter, view_counters, PriceTotals};
 use crate::components::datum_display::DatumDisplayList;
 use crate::components::features::view_not_found;
+use crate::components::item_links::ItemLinks;
 use crate::components::layout::SharedLayout;
 use crate::components::markdown::Markdown;
 use crate::components::name_filter::{use_name_filter, view_no_match};
@@ -388,7 +389,12 @@ pub fn shared_collection_items_page(props: &SharedResourceProps) -> Html {
     }
 }
 
-fn render_shared_item_body(username: &str, d: &SharedItemDetailDto) -> Html {
+/// `item_route` leads to the previous and the next item.
+fn render_shared_item_body(
+    username: &str,
+    d: &SharedItemDetailDto,
+    item_route: Callback<String, Route>,
+) -> Html {
     let display_img = d
         .item
         .image_large_thumbnail
@@ -483,6 +489,8 @@ fn render_shared_item_body(username: &str, d: &SharedItemDetailDto) -> Html {
                     </div>
                 </div>
             }
+
+            <ItemLinks neighbours={d.neighbours.clone()} route={item_route} />
         </div>
     }
 }
@@ -521,6 +529,14 @@ pub fn shared_item_detail_page(props: &SharedResourceProps) -> Html {
         });
     }
 
+    let item_route = {
+        let username = props.username.clone();
+        Callback::from(move |id| Route::SharedItemDetail {
+            username: username.clone(),
+            id,
+        })
+    };
+
     let page_title = detail
         .as_ref()
         .map(|d| d.item.name.clone())
@@ -533,7 +549,7 @@ pub fn shared_item_detail_page(props: &SharedResourceProps) -> Html {
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else if let Some(ref d) = *detail {
-                { render_shared_item_body(&props.username, d) }
+                { render_shared_item_body(&props.username, d, item_route) }
             }
         </SharedLayout>
     }
@@ -719,6 +735,16 @@ pub fn shared_tag_item_detail_page(props: &SharedTagItemProps) -> Html {
         });
     }
 
+    let item_route = {
+        let username = props.username.clone();
+        let tag_id = props.tag_id.clone();
+        Callback::from(move |item_id| Route::SharedTagItemDetail {
+            username: username.clone(),
+            tag_id: tag_id.clone(),
+            item_id,
+        })
+    };
+
     let page_title = detail
         .as_ref()
         .map(|d| d.item.name.clone())
@@ -731,7 +757,7 @@ pub fn shared_tag_item_detail_page(props: &SharedTagItemProps) -> Html {
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else if let Some(ref d) = *detail {
-                { render_shared_item_body(&props.username, d) }
+                { render_shared_item_body(&props.username, d, item_route) }
             }
         </SharedLayout>
     }

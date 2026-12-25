@@ -782,6 +782,7 @@ pub async fn list_tag_items(
         &mut select_qb,
         query.sort.as_deref(),
         query.direction.as_deref(),
+        None,
     );
     select_qb.push(" LIMIT ");
     select_qb.push_bind(pagination.items_per_page() as i64);

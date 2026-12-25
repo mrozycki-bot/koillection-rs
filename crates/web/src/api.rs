@@ -18,9 +18,9 @@ use koillection_shared::{
     GitHubPagesConfigDto, GitHubPagesVisibilityCheckRequest, GitHubPagesVisibilityCheckResponse,
     GuessItemNameResponse, HydraCollection, ImportDraftDto, ImportExecuteRequest, ImportJobDto,
     ImportMappingRequest, ImportPreviewDto, InventoryCheckRequest, InventoryCreateRequest,
-    InventoryDto, ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemUpdateRequest,
-    LoanCreateRequest, LoanDto, LogDto, LoginRequest, MeDto, MeUpdateRequest, PhotoCreateRequest,
-    PhotoDto, PhotoUpdateRequest, PrintableListDto, PublicConfigDto,
+    InventoryDto, ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemNeighboursDto,
+    ItemUpdateRequest, LoanCreateRequest, LoanDto, LogDto, LoginRequest, MeDto, MeUpdateRequest,
+    PhotoCreateRequest, PhotoDto, PhotoUpdateRequest, PrintableListDto, PublicConfigDto,
     RootDisplayConfigurationsResponse, ScrapeRequest, ScrapeResultDto, ScraperCreateRequest,
     ScraperDto, ScraperUpdateRequest, SearchCreateRequest, SearchDto, SearchExecuteRequest,
     SearchExecuteResponse, SearchResultsDto, SearchSection, SearchUpdateRequest,
@@ -619,6 +619,10 @@ pub async fn fetch_item_tags(item_id: &str) -> Result<Vec<TagDto>, String> {
 
 pub async fn fetch_item_related_items(item_id: &str) -> Result<Vec<ItemDto>, String> {
     get_all_pages(&format!("/api/items/{item_id}/related_items")).await
+}
+
+pub async fn fetch_item_neighbours(item_id: &str) -> Result<ItemNeighboursDto, String> {
+    get_json(&format!("/api/items/{item_id}/neighbours")).await
 }
 
 pub async fn fetch_item_all_related_items(item_id: &str) -> Result<Vec<ItemDto>, String> {

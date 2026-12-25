@@ -8,8 +8,8 @@ use chrono::Utc;
 use http::StatusCode;
 use koillection_shared::{
     collection_iri, extract_id_from_iri, item_iri, tag_iri, ConstraintViolation,
-    ItemAutocompleteItem, ItemCreateRequest, ItemUpdateRequest, ReservedLabel, SearchNormalizer,
-    SortingDirection, Visibility,
+    ItemAutocompleteItem, ItemCreateRequest, ItemNeighboursDto, ItemUpdateRequest, ReservedLabel,
+    SearchNormalizer, SortingDirection, Visibility,
 };
 use serde::Deserialize;
 use sqlx::{Postgres, QueryBuilder, Transaction};
@@ -29,6 +29,7 @@ use crate::routes::collections::{
 use crate::routes::tags::{AutocompleteQuery, TAG_SELECT_COLUMNS_ALIASED};
 use crate::services::advanced_search::NUMBER_PATTERN;
 use crate::services::cached_values::recompute_user_collections_cached_values;
+use crate::services::item_list::{item_neighbours, ItemList};
 use crate::services::logging::{log_create, log_delete, CLASS_ITEM};
 use crate::services::source_address::{new_source_address, updated_source_address};
 use crate::services::upload::{save_item_image, unlink_upload};
@@ -47,10 +48,15 @@ pub const ITEM_SELECT_COLUMNS_ALIASED: &str = "i.id, i.collection_id, i.owner_id
 /// Appends item ordering to a `QueryBuilder` whose `koi_item` table is aliased as `i`.
 /// Supports built-in columns (`name`, `createdAt`, `koi-quantity`) as well as arbitrary
 /// custom `Datum` labels (sorting numerically for numeric/price/rating values and lexicographically otherwise).
+///
+/// The order never leaves two items equal, because the links between items depend on it.
+/// `visibilities` limits the fields to those that a visitor may see, so that the order does not
+/// tell anything about other values; `None` is for the owner.
 pub fn push_item_order_clause(
     qb: &mut QueryBuilder<'_, Postgres>,
     sort: Option<&str>,
     direction: Option<&str>,
+    visibilities: Option<&[String]>,
 ) {
     let dir = direction
         .and_then(|d| SortingDirection::from_str(d).ok())
@@ -78,6 +84,10 @@ pub fn push_item_order_clause(
                   FROM koi_datum d WHERE d.item_id = i.id AND d.label = "
             ));
             qb.push_bind(custom_label.to_string());
+            if let Some(visibilities) = visibilities {
+                qb.push(" AND d.final_visibility = ANY(");
+                qb.push_bind(visibilities.to_vec()).push(")");
+            }
             qb.push(format!(
                 " ORDER BY d.position ASC NULLS LAST, d.id ASC LIMIT 1) {dir} NULLS LAST, LOWER(i.name) ASC, i.id ASC"
             ));
@@ -152,6 +162,7 @@ pub async fn list_items(
         &mut select_qb,
         query.sort.as_deref(),
         query.direction.as_deref(),
+        None,
     );
     select_qb.push(" LIMIT ");
     select_qb.push_bind(pagination.items_per_page() as i64);
@@ -392,6 +403,31 @@ pub async fn get_item(
 
     let iri = item_iri(&dto.id);
     Ok(item_response(format, StatusCode::OK, "Item", &iri, &dto))
+}
+
+/// `GET /api/items/{id}/neighbours` (SPA helper): the previous and next item of the collection.
+pub async fn get_item_neighbours(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<ItemNeighboursDto>, ApiError> {
+    let owner_id = auth.user.id.trim();
+    let id = id.trim();
+    let collection_id: Option<String> =
+        sqlx::query_scalar("SELECT collection_id FROM koi_item WHERE id = $1 AND owner_id = $2")
+            .bind(id)
+            .bind(owner_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
+            .ok_or_else(|| ApiError::not_found("Not Found"))?;
+    let Some(collection_id) = collection_id else {
+        return Ok(Json(ItemNeighboursDto::default()));
+    };
+    let list = ItemList::Collection(&collection_id);
+    item_neighbours(&state.pool, owner_id, list, id, None)
+        .await
+        .map(Json)
 }
 
 /// `PUT /api/items/{id}` (merge semantics) & `PATCH /api/items/{id}`

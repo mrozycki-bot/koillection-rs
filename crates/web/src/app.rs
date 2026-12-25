@@ -181,7 +181,7 @@ fn view_page(route: Route) -> Html {
             html! { <SharedCollectionItemsPage {username} {id} /> }
         }
         Route::SharedItemDetail { username, id } => {
-            html! { <SharedItemDetailPage {username} {id} /> }
+            html! { <SharedItemDetailPage key={id} {username} id={id.clone()} /> }
         }
         Route::SharedTags { username } => html! { <SharedTagsPage {username} /> },
         Route::SharedTagDetail { username, id } => {
@@ -192,7 +192,7 @@ fn view_page(route: Route) -> Html {
             tag_id,
             item_id,
         } => {
-            html! { <SharedTagItemDetailPage {username} {tag_id} {item_id} /> }
+            html! { <SharedTagItemDetailPage key={item_id} {username} {tag_id} item_id={item_id.clone()} /> }
         }
         Route::SharedWishlists { username } => html! { <SharedWishlistsPage {username} /> },
         Route::SharedWishlistDetail { username, id } => {

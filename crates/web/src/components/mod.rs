@@ -7,6 +7,7 @@ pub mod entry_table;
 pub mod features;
 pub mod form_state;
 pub mod host_key_card;
+pub mod item_links;
 pub mod layout;
 pub mod list_options;
 pub mod markdown;

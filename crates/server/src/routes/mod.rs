@@ -161,6 +161,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/items/{id}/collection",
             get(items::get_item_collection),
         )
+        .route(
+            "/api/items/{id}/neighbours",
+            get(items::get_item_neighbours),
+        )
         .route("/api/items/{id}/image", post(items::upload_item_image))
         .route("/api/items/{id}/tags", get(items::list_item_tags))
         .route(

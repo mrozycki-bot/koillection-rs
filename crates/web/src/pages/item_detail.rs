@@ -1,4 +1,6 @@
-use koillection_shared::{extract_id_from_iri, DatumDto, Feature, ItemDto, TagDto};
+use koillection_shared::{
+    extract_id_from_iri, DatumDto, Feature, ItemDto, ItemNeighboursDto, TagDto,
+};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
@@ -7,6 +9,7 @@ use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::datum_display::DatumDisplayList;
 use crate::components::features::IfFeature;
 use crate::components::form_state::{list_or_warning, view_warnings};
+use crate::components::item_links::ItemLinks;
 use crate::components::layout::AppLayout;
 use crate::components::markdown::Markdown;
 use crate::components::page_task::spawn_page_task;
@@ -24,6 +27,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
     let data = use_state(Vec::<DatumDto>::new);
     let tags = use_state(Vec::<TagDto>::new);
     let related_items = use_state(Vec::<ItemDto>::new);
+    let neighbours = use_state(ItemNeighboursDto::default);
     let warnings = use_state(Vec::<String>::new);
     let tag_warnings = use_state(Vec::<String>::new);
     let loading = use_state(|| true);
@@ -37,6 +41,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
         let data = data.clone();
         let tags = tags.clone();
         let related_items = related_items.clone();
+        let neighbours = neighbours.clone();
         let warnings = warnings.clone();
         let tag_warnings = tag_warnings.clone();
         let loading = loading.clone();
@@ -61,6 +66,12 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                         tag_warnings.set(tags_failed);
                         let related = api::fetch_item_all_related_items(&item_id).await;
                         related_items.set(list_or_warning(related, "related items", &mut failed));
+                        match api::fetch_item_neighbours(&item_id).await {
+                            Ok(found) => neighbours.set(found),
+                            Err(err) => failed.push(format!(
+                                "The previous and next item could not be loaded: {err}"
+                            )),
+                        }
                         warnings.set(failed);
                     }
                     Err(err) => {
@@ -112,6 +123,10 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                     { view_warnings(&warnings) }
                     <IfFeature feature={Feature::Tags}>{ view_warnings(&tag_warnings) }</IfFeature>
                     { render_item_content(it, &data, &tags, &related_items, &lightbox_open, &on_delete) }
+                    <ItemLinks
+                        neighbours={(*neighbours).clone()}
+                        route={|id| Route::ItemDetail { id }}
+                    />
                 }
                 <ConfirmDialog request={confirm} />
             </div>

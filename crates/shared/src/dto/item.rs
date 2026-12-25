@@ -34,6 +34,19 @@ pub struct ItemDto {
     pub column_values: Option<Vec<ColumnValueDto>>,
 }
 
+/// The items before and after an item in a list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemNeighboursDto {
+    pub previous: Option<ItemLinkDto>,
+    pub next: Option<ItemLinkDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemLinkDto {
+    pub id: String,
+    pub name: String,
+}
+
 /// Request payload for `POST /api/items`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

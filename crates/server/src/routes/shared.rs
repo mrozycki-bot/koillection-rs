@@ -4,9 +4,9 @@ use axum::extract::{Path, State};
 use axum::Json;
 use koillection_shared::{
     AlbumDto, BreadcrumbItem, CollectionDto, DisplayConfigurationDto, Feature, ItemDto,
-    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedFeaturesDto, SharedItemDetailDto,
-    SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, TagDto, WishDto,
-    WishlistDto,
+    ItemNeighboursDto, SharedAlbumDetailDto, SharedCollectionDetailDto, SharedFeaturesDto,
+    SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto,
+    SignatureDto, TagDto, WishDto, WishlistDto,
 };
 use serde_json::{Map, Value};
 use sqlx::PgPool;
@@ -33,6 +33,7 @@ use crate::routes::wishlists::WISHLIST_SELECT_COLUMNS;
 use crate::services::collection_totals::{add_counters, collection_totals};
 use crate::services::column_values::{add_column_values, columns_in_use, ListEntry};
 use crate::services::features::require_feature;
+use crate::services::item_list::{item_neighbours, visible_items, ItemList};
 use crate::state::AppState;
 
 /// Pure visibility gate matching Legacy PHP `VisibilityFilter` on `User`:
@@ -528,17 +529,8 @@ pub async fn get_shared_collection(
     )
     .await?;
 
-    let item_rows: Vec<ItemRow> = sqlx::query_as(&format!(
-        "SELECT {ITEM_SELECT_COLUMNS} FROM koi_item \
-         WHERE collection_id = $1 AND owner_id = $2 AND final_visibility = ANY($3) \
-         ORDER BY LOWER(name) ASC, id ASC"
-    ))
-    .bind(&col_id)
-    .bind(&owner_id)
-    .bind(&vis)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    let list = ItemList::Collection(&col_id);
+    let item_rows = visible_items(&state.pool, &owner_id, list, &vis).await?;
 
     let mut items: Vec<ItemDto> = item_rows.iter().map(public_item).collect();
     add_public_columns(
@@ -603,25 +595,18 @@ pub async fn list_shared_collection_items(
         return Err(ApiError::not_found("Not Found"));
     }
 
-    let item_rows: Vec<ItemRow> = sqlx::query_as(&format!(
-        "SELECT {ITEM_SELECT_COLUMNS} FROM koi_item \
-         WHERE collection_id = $1 AND owner_id = $2 AND final_visibility = ANY($3) \
-         ORDER BY LOWER(name) ASC, id ASC"
-    ))
-    .bind(&col_id)
-    .bind(&owner_id)
-    .bind(&vis)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    let list = ItemList::Collection(&col_id);
+    let item_rows = visible_items(&state.pool, &owner_id, list, &vis).await?;
 
     Ok(Json(item_rows.iter().map(public_item).collect()))
 }
 
+/// `tag_id` is the tag through which the item was opened. Then the neighbours are items of the tag.
 async fn load_shared_item_detail(
     pool: &PgPool,
     owner: &UserRow,
     item_id: &str,
+    tag_id: Option<&str>,
     vis: &[String],
 ) -> Result<SharedItemDetailDto, ApiError> {
     let owner_id = owner.id.trim();
@@ -706,8 +691,23 @@ async fn load_shared_item_detail(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
+    let list = match (tag_id, col_id.as_deref()) {
+        (Some(tag_id), _) => Some(ItemList::Tag(tag_id)),
+        // Without a title the collection is hidden
+        (None, Some(col_id)) if collection_title.is_some() => Some(ItemList::Collection(col_id)),
+        _ => None,
+    };
+    let neighbours = match list {
+        // The page is useful without the links, and the error is logged
+        Some(list) => item_neighbours(pool, owner_id, list, item_id, Some(vis))
+            .await
+            .unwrap_or_default(),
+        None => ItemNeighboursDto::default(),
+    };
+
     Ok(SharedItemDetailDto {
         item: public_item(&item_row),
+        neighbours,
         collection_title,
         breadcrumbs,
         data: data_rows.iter().map(DatumRow::to_dto).collect(),
@@ -724,7 +724,7 @@ pub async fn get_shared_item(
 ) -> Result<Json<SharedItemDetailDto>, ApiError> {
     let (user, viewer_auth) = resolve_shared_user(&state.pool, &username, &viewer).await?;
     let vis = allowed_visibilities(viewer_auth);
-    let detail = load_shared_item_detail(&state.pool, &user, id.trim(), &vis).await?;
+    let detail = load_shared_item_detail(&state.pool, &user, id.trim(), None, &vis).await?;
     Ok(Json(detail))
 }
 
@@ -777,18 +777,8 @@ pub async fn get_shared_tag(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
     .ok_or_else(|| ApiError::not_found("Not Found"))?;
 
-    let item_rows: Vec<ItemRow> = sqlx::query_as(&format!(
-        "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i \
-         INNER JOIN koi_item_tag it ON it.item_id = i.id \
-         WHERE it.tag_id = $1 AND i.owner_id = $2 AND i.final_visibility = ANY($3) \
-         ORDER BY LOWER(i.name) ASC, i.id ASC"
-    ))
-    .bind(&tag_id)
-    .bind(&owner_id)
-    .bind(&vis)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    let list = ItemList::Tag(&tag_id);
+    let item_rows = visible_items(&state.pool, &owner_id, list, &vis).await?;
 
     Ok(Json(SharedTagDetailDto {
         tag: tag_row.to_dto(),
@@ -833,7 +823,14 @@ pub async fn get_shared_tag_item(
         return Err(ApiError::not_found("Not Found"));
     }
 
-    let detail = load_shared_item_detail(&state.pool, &user, item_id.trim(), &vis).await?;
+    let detail = load_shared_item_detail(
+        &state.pool,
+        &user,
+        item_id.trim(),
+        Some(tag_id.trim()),
+        &vis,
+    )
+    .await?;
     Ok(Json(detail))
 }
 

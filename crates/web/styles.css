@@ -564,6 +564,24 @@ body {
   cursor: pointer;
 }
 
+.item-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.item-links a {
+  max-width: 100%;
+}
+
+.item-links-name {
+  max-width: 30ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .lightbox-overlay {
   position: fixed;
   inset: 0;
