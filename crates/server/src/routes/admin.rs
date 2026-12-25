@@ -30,7 +30,7 @@ use crate::services::configuration::{
     CONFIG_ENABLE_METRICS, CONFIG_ENABLE_SCRAPING, CONFIG_GIT_EXPORT_SERVERS,
     CONFIG_THUMBNAILS_FORMAT,
 };
-use crate::services::export::build_all_images_zip;
+use crate::services::export::{list_all_files, stream_zip};
 use crate::services::github_pages::git_server_rules::GitServerRules;
 use crate::services::upload::user_used_disk_space;
 use crate::state::AppState;
@@ -968,7 +968,7 @@ pub async fn export_all_images(
     _admin: AdminUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let uploads_dir = state.config.uploads_dir.clone();
-    let zip_bytes = tokio::task::spawn_blocking(move || build_all_images_zip(&uploads_dir))
+    let files = tokio::task::spawn_blocking(move || list_all_files(&uploads_dir))
         .await
         .map_err(|err| ApiError::internal(format!("Task join error: {err}")))??;
 
@@ -986,7 +986,7 @@ pub async fn export_all_images(
                 format!("attachment; filename=\"{filename}\""),
             ),
         ],
-        zip_bytes,
+        stream_zip(files),
     ))
 }
 

@@ -11,7 +11,9 @@ use koillection_shared::{PrintableCollectionDto, PrintableItemDto, PrintableList
 use crate::api::error::ApiError;
 use crate::auth::extractor::AuthUser;
 use crate::models::user::UserRow;
-use crate::services::export::{build_csv_export, build_images_zip, render_printable_list_html};
+use crate::services::export::{
+    build_csv_export, list_user_files, render_printable_list_html, stream_zip,
+};
 use crate::state::AppState;
 
 /// `GET /api/exports/csv` and `GET /tools/export/csv`
@@ -65,7 +67,7 @@ pub async fn export_images(
     let owner_id = auth.user.id.trim().to_string();
     let uploads_dir = state.config.uploads_dir.clone();
 
-    let zip_bytes = tokio::task::spawn_blocking(move || build_images_zip(&uploads_dir, &owner_id))
+    let files = tokio::task::spawn_blocking(move || list_user_files(&uploads_dir, &owner_id))
         .await
         .map_err(|err| ApiError::internal(format!("Task join error: {err}")))??;
 
@@ -83,7 +85,7 @@ pub async fn export_images(
                 format!("attachment; filename=\"{filename}\""),
             ),
         ],
-        zip_bytes,
+        stream_zip(files),
     ))
 }
 
