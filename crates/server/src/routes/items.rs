@@ -83,9 +83,11 @@ pub fn push_item_sort_join(
         return;
     };
     let columns = sort_value_columns();
+    // `OFFSET 0` makes PostgreSQL look up the fields by item. Without statistics, for example after
+    // an import, it could read all fields with this label or visibility for every item.
     qb.push(format!(
         " LEFT JOIN LATERAL (SELECT {columns} \
-          FROM koi_datum d WHERE d.item_id = i.id AND d.label = "
+          FROM (SELECT * FROM koi_datum WHERE item_id = i.id OFFSET 0) d WHERE d.label = "
     ));
     qb.push_bind(label.to_string());
     if let Some(visibilities) = visibilities {

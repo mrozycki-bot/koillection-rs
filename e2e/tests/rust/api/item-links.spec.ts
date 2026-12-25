@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetDatabase, seedUser, closePool, getPool, SeededUser } from '../../../fixtures/shared/db';
+import { resetDatabase, seedUser, closePool, SeededUser } from '../../../fixtures/shared/db';
 import { insertMany, numbered } from '../../../fixtures/shared/bulk';
 import { ApiClient } from '../../../fixtures/shared/api-client';
 
@@ -249,8 +249,7 @@ test.describe('@api-item-links Previous and next item', () => {
       item_id: ids[i], label: 'Rank', type: 'number', value: String(i),
       visibility: 'public', final_visibility: 'public',
     }));
-    // PostgreSQL does this by itself some time after so many inserts
-    await getPool().query('ANALYZE koi_item, koi_datum');
+    // PostgreSQL has no statistics of these rows yet, as after an import
     const started = Date.now();
     for (const links of [ownerLinks, sharedLinks(visitor)]) {
       for (const i of [0, 5000, count - 1]) {
