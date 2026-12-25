@@ -610,7 +610,7 @@ pub async fn delete_unused_tags() -> Result<DeleteUnusedTagsResponse, String> {
 }
 
 pub async fn autocomplete_tags(q: &str) -> Result<Vec<TagAutocompleteItem>, String> {
-    get_json(&format!("/api/tags/autocomplete?q={q}")).await
+    get_json(&url_with("/api/tags/autocomplete", &[("q", Some(q))])).await
 }
 
 pub async fn fetch_item_tags(item_id: &str) -> Result<Vec<TagDto>, String> {
@@ -630,7 +630,7 @@ pub async fn fetch_item_all_related_items(item_id: &str) -> Result<Vec<ItemDto>,
 }
 
 pub async fn autocomplete_items(q: &str) -> Result<Vec<ItemAutocompleteItem>, String> {
-    get_json(&format!("/api/items/autocomplete?q={q}")).await
+    get_json(&url_with("/api/items/autocomplete", &[("q", Some(q))])).await
 }
 
 pub async fn batch_tag_collection(
@@ -994,8 +994,11 @@ pub async fn fetch_quick_search(
 }
 
 pub async fn fetch_search_autocomplete(term: &str) -> Result<AutocompleteResultDto, String> {
-    let encoded = encode_query_component(term);
-    get_json(&format!("/api/search/autocomplete?term={encoded}")).await
+    get_json(&url_with(
+        "/api/search/autocomplete",
+        &[("term", Some(term))],
+    ))
+    .await
 }
 
 pub async fn fetch_advanced_searches() -> Result<Vec<SearchDto>, String> {
@@ -1119,11 +1122,7 @@ pub async fn fetch_imports() -> Result<Vec<ImportJobDto>, String> {
 // --- Scrapers (Stage 10) ---
 
 pub async fn fetch_scrapers(scraper_type: Option<&str>) -> Result<Vec<ScraperDto>, String> {
-    let url = match scraper_type {
-        Some(t) if !t.is_empty() => format!("/api/scrapers?type={t}"),
-        _ => "/api/scrapers".to_string(),
-    };
-    get_json(&url).await
+    get_json(&url_with("/api/scrapers", &[("type", scraper_type)])).await
 }
 
 pub async fn fetch_scraper(id: &str) -> Result<ScraperDto, String> {
