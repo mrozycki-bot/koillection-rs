@@ -70,16 +70,15 @@ fn wishlist_order_clause(sort: Option<&str>, direction: Option<&str>) -> String 
         Some(ReservedLabel::NUMBER_OF_ITEMS) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'wishes')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'wishes')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'wishes')::bigint, 0)) {dir}, name ASC, id ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'wishes')::bigint, 0)) {dir}, name COLLATE koi_natural ASC, id ASC"
         ),
         Some(ReservedLabel::NUMBER_OF_CHILDREN) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'children')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'children')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, name ASC, id ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, name COLLATE koi_natural ASC, id ASC"
         ),
         Some("createdAt" | "created_at") => format!("created_at {dir}, id {dir}"),
-        Some("name") => format!("LOWER(name) {dir}, id {dir}"),
-        _ => format!("name {dir}, id {dir}"),
+        _ => format!("name COLLATE koi_natural {dir}, id {dir}"),
     }
 }
 
@@ -799,7 +798,7 @@ pub async fn list_wishlist_wishes(
     let sql = format!(
         "SELECT {WISH_SELECT_COLUMNS} FROM koi_wish \
          WHERE wishlist_id = $1 AND owner_id = $2 \
-         ORDER BY position ASC, name ASC, id ASC \
+         ORDER BY position ASC, name COLLATE koi_natural ASC, id ASC \
          LIMIT $3 OFFSET $4"
     );
 
@@ -1004,7 +1003,7 @@ pub async fn sort_wishlist_wishes(
 
     let existing_ids: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM koi_wish WHERE wishlist_id = $1 AND owner_id = $2 \
-         ORDER BY position ASC, name ASC, id ASC",
+         ORDER BY position ASC, name COLLATE koi_natural ASC, id ASC",
     )
     .bind(&trimmed_id)
     .bind(&owner_id)
@@ -1036,7 +1035,7 @@ pub async fn sort_wishlist_wishes(
     let rows: Vec<WishRow> = sqlx::query_as(&format!(
         "SELECT {WISH_SELECT_COLUMNS} FROM koi_wish \
          WHERE wishlist_id = $1 AND owner_id = $2 \
-         ORDER BY position ASC, name ASC, id ASC"
+         ORDER BY position ASC, name COLLATE koi_natural ASC, id ASC"
     ))
     .bind(&trimmed_id)
     .bind(&owner_id)

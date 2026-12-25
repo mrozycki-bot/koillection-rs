@@ -342,7 +342,7 @@ pub async fn get_shared_profile(
     let root_cols: Vec<CollectionRow> = sqlx::query_as(&format!(
         "SELECT {COLLECTION_SELECT_COLUMNS} FROM koi_collection \
          WHERE owner_id = $1 AND parent_id IS NULL AND final_visibility = ANY($2) \
-         ORDER BY LOWER(title) ASC, id ASC"
+         ORDER BY title COLLATE koi_natural ASC, id ASC"
     ))
     .bind(&owner_id)
     .bind(&vis)
@@ -456,7 +456,7 @@ pub async fn list_shared_collections(
     let rows: Vec<CollectionRow> = sqlx::query_as(&format!(
         "SELECT {COLLECTION_SELECT_COLUMNS} FROM koi_collection \
          WHERE owner_id = $1 AND parent_id IS NULL AND final_visibility = ANY($2) \
-         ORDER BY LOWER(title) ASC, id ASC"
+         ORDER BY title COLLATE koi_natural ASC, id ASC"
     ))
     .bind(&owner_id)
     .bind(&vis)
@@ -509,7 +509,7 @@ pub async fn get_shared_collection(
     let child_rows: Vec<CollectionRow> = sqlx::query_as(&format!(
         "SELECT {COLLECTION_SELECT_COLUMNS} FROM koi_collection \
          WHERE parent_id = $1 AND owner_id = $2 AND final_visibility = ANY($3) \
-         ORDER BY LOWER(title) ASC, id ASC"
+         ORDER BY title COLLATE koi_natural ASC, id ASC"
     ))
     .bind(&col_id)
     .bind(&owner_id)
@@ -663,7 +663,7 @@ async fn load_shared_item_detail(
             "SELECT {TAG_SELECT_COLUMNS_ALIASED} FROM koi_tag t \
              INNER JOIN koi_item_tag it ON it.tag_id = t.id \
              WHERE it.item_id = $1 AND t.owner_id = $2 AND t.visibility = ANY($3) \
-             ORDER BY LOWER(t.label) ASC, t.id ASC"
+             ORDER BY t.label COLLATE koi_natural ASC, t.id ASC"
         ))
         .bind(item_id)
         .bind(owner_id)
@@ -682,7 +682,7 @@ async fn load_shared_item_detail(
              UNION \
              SELECT item_id FROM koi_item_related_item WHERE related_item_id = $1 \
          ) \
-         ORDER BY LOWER(i.name) ASC, i.id ASC"
+         ORDER BY i.name COLLATE koi_natural ASC, i.id ASC"
     ))
     .bind(item_id)
     .bind(owner_id)
@@ -742,7 +742,7 @@ pub async fn list_shared_tags(
     let rows: Vec<TagRow> = sqlx::query_as(&format!(
         "SELECT {TAG_SELECT_COLUMNS} FROM koi_tag \
          WHERE owner_id = $1 AND visibility = ANY($2) \
-         ORDER BY LOWER(label) ASC, id ASC"
+         ORDER BY label COLLATE koi_natural ASC, id ASC"
     ))
     .bind(&owner_id)
     .bind(&vis)
@@ -848,7 +848,7 @@ pub async fn list_shared_wishlists(
     let rows: Vec<WishlistRow> = sqlx::query_as(&format!(
         "SELECT {WISHLIST_SELECT_COLUMNS} FROM koi_wishlist \
          WHERE owner_id = $1 AND parent_id IS NULL AND final_visibility = ANY($2) \
-         ORDER BY LOWER(name) ASC, id ASC"
+         ORDER BY name COLLATE koi_natural ASC, id ASC"
     ))
     .bind(&owner_id)
     .bind(&vis)
@@ -886,7 +886,7 @@ pub async fn get_shared_wishlist(
     let child_rows: Vec<WishlistRow> = sqlx::query_as(&format!(
         "SELECT {WISHLIST_SELECT_COLUMNS} FROM koi_wishlist \
          WHERE parent_id = $1 AND owner_id = $2 AND final_visibility = ANY($3) \
-         ORDER BY LOWER(name) ASC, id ASC"
+         ORDER BY name COLLATE koi_natural ASC, id ASC"
     ))
     .bind(&wl_id)
     .bind(&owner_id)
@@ -898,7 +898,7 @@ pub async fn get_shared_wishlist(
     let wish_rows: Vec<WishRow> = sqlx::query_as(&format!(
         "SELECT {WISH_SELECT_COLUMNS} FROM koi_wish \
          WHERE wishlist_id = $1 AND owner_id = $2 AND final_visibility = ANY($3) \
-         ORDER BY position ASC, LOWER(name) ASC, id ASC"
+         ORDER BY position ASC, name COLLATE koi_natural ASC, id ASC"
     ))
     .bind(&wl_id)
     .bind(&owner_id)
@@ -932,7 +932,7 @@ pub async fn list_shared_albums(
     let rows: Vec<AlbumRow> = sqlx::query_as(&format!(
         "SELECT {ALBUM_SELECT_COLUMNS} FROM koi_album \
          WHERE owner_id = $1 AND parent_id IS NULL AND final_visibility = ANY($2) \
-         ORDER BY LOWER(title) ASC, id ASC"
+         ORDER BY title COLLATE koi_natural ASC, id ASC"
     ))
     .bind(&owner_id)
     .bind(&vis)
@@ -970,7 +970,7 @@ pub async fn get_shared_album(
     let child_rows: Vec<AlbumRow> = sqlx::query_as(&format!(
         "SELECT {ALBUM_SELECT_COLUMNS} FROM koi_album \
          WHERE parent_id = $1 AND owner_id = $2 AND final_visibility = ANY($3) \
-         ORDER BY LOWER(title) ASC, id ASC"
+         ORDER BY title COLLATE koi_natural ASC, id ASC"
     ))
     .bind(&album_id)
     .bind(&owner_id)
@@ -1033,7 +1033,7 @@ pub async fn list_shared_signatures(
          INNER JOIN koi_item i ON i.id = d.item_id \
          WHERE d.owner_id = $1 AND d.type = 'sign' \
            AND d.final_visibility = ANY($2) AND i.final_visibility = ANY($2) \
-         ORDER BY LOWER(i.name) ASC, d.id ASC",
+         ORDER BY i.name COLLATE koi_natural ASC, d.id ASC",
     )
     .bind(&owner_id)
     .bind(&vis)

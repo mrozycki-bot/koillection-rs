@@ -267,7 +267,7 @@ pub async fn create_inventory(
         .map_err(|err| ApiError::internal(format!("Failed to start transaction: {err}")))?;
 
     let col_rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
-        "SELECT id, parent_id, title FROM koi_collection WHERE owner_id = $1 ORDER BY LOWER(title) ASC, id ASC",
+        "SELECT id, parent_id, title FROM koi_collection WHERE owner_id = $1 ORDER BY title COLLATE koi_natural ASC, id ASC",
     )
     .bind(&owner_id)
     .fetch_all(&mut *tx)
@@ -275,7 +275,7 @@ pub async fn create_inventory(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     let item_rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT id, collection_id, name FROM koi_item WHERE owner_id = $1 ORDER BY LOWER(name) ASC, id ASC",
+        "SELECT id, collection_id, name FROM koi_item WHERE owner_id = $1 ORDER BY name COLLATE koi_natural ASC, id ASC",
     )
     .bind(&owner_id)
     .fetch_all(&mut *tx)

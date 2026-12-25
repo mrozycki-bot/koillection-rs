@@ -18,6 +18,8 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 
 The first start of a new version checks once whether search can find all names and field values, and corrects databases that come from Koillection before 1.9.1. There, search missed names with accents. The server can be used meanwhile, but until this is done, search may still miss some of them. The log says when it is complete.
 
+Names are sorted like in Legacy PHP: numbers in them count by value, so "Volume 2" comes before "Volume 10". For this, the first start of a new version adds the collation `koi_natural` to the database. It needs no special rights, and Legacy PHP does not notice it. PostgreSQL must be built with ICU, as the official images are. Without ICU the server works too, but sorts names alphabetically.
+
 ### Environment Variables
 
 | Variable | Default | Notes |

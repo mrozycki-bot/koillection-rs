@@ -145,7 +145,7 @@ pub async fn load_raw_rows(
     if !selection.collection_ids.is_empty() {
         raw.collections = sqlx::query_as(
             "SELECT id, parent_id, title, color, image, final_visibility \
-             FROM koi_collection WHERE owner_id = $1 ORDER BY title ASC, id ASC",
+             FROM koi_collection WHERE owner_id = $1 ORDER BY title COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -155,7 +155,7 @@ pub async fn load_raw_rows(
         raw.items = sqlx::query_as(
             "SELECT id, collection_id, name, quantity, description, image, \
              image_small_thumbnail, image_large_thumbnail, final_visibility \
-             FROM koi_item WHERE owner_id = $1 ORDER BY name ASC, id ASC",
+             FROM koi_item WHERE owner_id = $1 ORDER BY name COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -168,7 +168,7 @@ pub async fn load_raw_rows(
                  FROM koi_item_tag it \
                  INNER JOIN koi_tag t ON t.id = it.tag_id \
                  LEFT JOIN koi_tag_category tc ON tc.id = t.category_id \
-                 WHERE t.owner_id = $1 ORDER BY t.label ASC, t.id ASC",
+                 WHERE t.owner_id = $1 ORDER BY t.label COLLATE koi_natural ASC, t.id ASC",
             )
             .bind(owner_id)
             .fetch_all(&mut *conn)
@@ -181,7 +181,7 @@ pub async fn load_raw_rows(
              FROM koi_item_related_item r \
              INNER JOIN koi_item i ON i.id = r.item_id \
              INNER JOIN koi_item related ON related.id = r.related_item_id \
-             WHERE i.owner_id = $1 ORDER BY related.name ASC, related.id ASC",
+             WHERE i.owner_id = $1 ORDER BY related.name COLLATE koi_natural ASC, related.id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -203,7 +203,7 @@ pub async fn load_raw_rows(
     if wishlists_enabled && !selection.wishlist_ids.is_empty() {
         raw.wishlists = sqlx::query_as(
             "SELECT id, parent_id, name AS title, color, image, final_visibility \
-             FROM koi_wishlist WHERE owner_id = $1 ORDER BY name ASC, id ASC",
+             FROM koi_wishlist WHERE owner_id = $1 ORDER BY name COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -213,7 +213,7 @@ pub async fn load_raw_rows(
         raw.wishes = sqlx::query_as(
             "SELECT id, wishlist_id, name, url, price, currency, comment, image, \
              image_small_thumbnail, final_visibility \
-             FROM koi_wish WHERE owner_id = $1 ORDER BY position ASC, name ASC, id ASC",
+             FROM koi_wish WHERE owner_id = $1 ORDER BY position ASC, name COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -224,7 +224,7 @@ pub async fn load_raw_rows(
     if albums_enabled && !selection.album_ids.is_empty() {
         raw.albums = sqlx::query_as(
             "SELECT id, parent_id, title, color, image, final_visibility \
-             FROM koi_album WHERE owner_id = $1 ORDER BY title ASC, id ASC",
+             FROM koi_album WHERE owner_id = $1 ORDER BY title COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -234,7 +234,7 @@ pub async fn load_raw_rows(
         raw.photos = sqlx::query_as(
             "SELECT id, album_id, title, comment, place, image, image_small_thumbnail, \
              taken_at, final_visibility \
-             FROM koi_photo WHERE owner_id = $1 ORDER BY taken_at DESC NULLS LAST, title ASC, id ASC",
+             FROM koi_photo WHERE owner_id = $1 ORDER BY taken_at DESC NULLS LAST, title COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
@@ -300,10 +300,14 @@ pub fn assemble(raw: RawRows, selection: &ExportSelection) -> AssembledExport {
     }
 
     let mut tags_by_item: HashMap<String, Vec<ExportTag>> = HashMap::new();
+    let mut seen_labels: HashSet<String> = HashSet::new();
     for row in raw.tags {
         let item_id = row.item_id.trim().to_string();
         if !kept_items.contains(&item_id) || skip(&row.visibility) {
             continue;
+        }
+        if seen_labels.insert(row.label.clone()) {
+            out.dataset.tag_labels.push(row.label.clone());
         }
         tags_by_item.entry(item_id).or_default().push(ExportTag {
             id: row.id.trim().to_string(),
@@ -573,6 +577,7 @@ pub fn non_public_elements(
         root_collection_ids: _,
         collections,
         items,
+        tag_labels: _,
         root_wishlist_ids: _,
         wishlists,
         wishes,

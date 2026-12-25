@@ -1198,7 +1198,7 @@ pub async fn list_signatures(
          FROM koi_datum d \
          INNER JOIN koi_item i ON d.item_id = i.id \
          WHERE d.owner_id = $1 AND d.type = 'sign' \
-         ORDER BY i.name ASC, d.created_at DESC, d.id DESC",
+         ORDER BY i.name COLLATE koi_natural ASC, d.created_at DESC, d.id DESC",
     )
     .bind(&owner_id)
     .fetch_all(&state.pool)

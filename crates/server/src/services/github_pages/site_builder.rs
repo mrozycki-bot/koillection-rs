@@ -143,6 +143,8 @@ pub struct ExportDataset {
     pub root_collection_ids: Vec<String>,
     pub collections: Vec<ExportCollection>,
     pub items: Vec<ExportItem>,
+    /// The labels of all tags of the items, in the order in which lists show them.
+    pub tag_labels: Vec<String>,
     pub root_wishlist_ids: Vec<String>,
     pub wishlists: Vec<ExportWishlist>,
     pub wishes: Vec<ExportWish>,
@@ -796,15 +798,18 @@ pub fn build_static_site(
 
                     // Tag filter bar when interactive_js is enabled
                     if options.interactive_js {
-                        let mut tag_labels: Vec<String> = items
+                        let used: HashSet<&str> = items
                             .iter()
-                            .flat_map(|i| i.tags.iter().map(|t| t.label.clone()))
+                            .flat_map(|i| i.tags.iter().map(|t| t.label.as_str()))
                             .collect();
-                        tag_labels.sort();
-                        tag_labels.dedup();
+                        let tag_labels: Vec<&String> = dataset
+                            .tag_labels
+                            .iter()
+                            .filter(|label| used.contains(label.as_str()))
+                            .collect();
                         if !tag_labels.is_empty() {
                             body.push_str("<div class=\"tag-filter-bar\" data-tag-filter-bar><button type=\"button\" class=\"tag-chip active\" data-tag-filter=\"\">All</button>");
-                            for label in &tag_labels {
+                            for label in tag_labels {
                                 body.push_str(&format!(
                                     "<button type=\"button\" class=\"tag-chip\" data-tag-filter=\"{}\">{}</button>",
                                     esc(label),
@@ -2026,6 +2031,7 @@ mod tests {
                 related_item_ids: vec![],
                 visibility: "public".to_string(),
             }],
+            tag_labels: vec!["RPG".to_string()],
             ..Default::default()
         }
     }

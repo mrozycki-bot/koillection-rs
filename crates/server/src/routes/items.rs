@@ -76,7 +76,7 @@ pub fn push_item_sort_join(
               CASE WHEN d.type IN ('number', 'price', 'rating') AND d.value ~ '{NUMBER_PATTERN}' \
                    THEN LEFT(d.value, 16000)::numeric END AS number, \
               CASE WHEN d.type IN ('number', 'price', 'rating') AND d.value ~ '{NUMBER_PATTERN}' \
-                   THEN NULL ELSE LOWER(COALESCE(d.value, '')) END AS text \
+                   THEN NULL ELSE COALESCE(d.value, '') END COLLATE koi_natural AS text \
           FROM koi_datum d WHERE d.item_id = i.id AND d.label = "
     ));
     qb.push_bind(label.to_string());
@@ -106,14 +106,16 @@ pub fn push_item_order_clause(
     if sort_field(sort).is_some() {
         qb.push(format!(
             "sort_field.number {dir} NULLS LAST, sort_field.text {dir} NULLS LAST, \
-             LOWER(i.name) ASC, i.id ASC"
+             i.name COLLATE koi_natural ASC, i.id ASC"
         ));
         return;
     }
     qb.push(match sort.map(str::trim) {
-        Some(ReservedLabel::QUANTITY) => format!("i.quantity {dir}, i.name ASC, i.id ASC"),
+        Some(ReservedLabel::QUANTITY) => {
+            format!("i.quantity {dir}, i.name COLLATE koi_natural ASC, i.id ASC")
+        }
         Some("createdAt" | "created_at") => format!("i.created_at {dir}, i.id {dir}"),
-        _ => format!("LOWER(i.name) {dir}, i.id {dir}"),
+        _ => format!("i.name COLLATE koi_natural {dir}, i.id {dir}"),
     });
 }
 
@@ -413,7 +415,7 @@ pub async fn get_item(
                  WHERE (r.item_id = $1 AND r.related_item_id = i.id) \
                     OR (r.related_item_id = $1 AND r.item_id = i.id) \
                ) \
-             ORDER BY LOWER(i.name) ASC, i.id ASC"
+             ORDER BY i.name COLLATE koi_natural ASC, i.id ASC"
         );
         let rel_rows: Vec<ItemRow> = sqlx::query_as(&rel_sql)
             .bind(&trimmed_id)
@@ -1086,7 +1088,7 @@ pub async fn list_item_tags(
         select_qb.push_bind(pattern);
     }
 
-    select_qb.push(" ORDER BY LOWER(t.label) ASC, t.id ASC LIMIT ");
+    select_qb.push(" ORDER BY t.label COLLATE koi_natural ASC, t.id ASC LIMIT ");
     select_qb.push_bind(pagination.items_per_page() as i64);
     select_qb.push(" OFFSET ");
     select_qb.push_bind(pagination.offset() as i64);
@@ -1183,7 +1185,7 @@ pub async fn list_item_related_items(
         select_qb.push_bind(pattern);
     }
 
-    select_qb.push(" ORDER BY LOWER(i.name) ASC, i.id ASC LIMIT ");
+    select_qb.push(" ORDER BY i.name COLLATE koi_natural ASC, i.id ASC LIMIT ");
     select_qb.push_bind(pagination.items_per_page() as i64);
     select_qb.push(" OFFSET ");
     select_qb.push_bind(pagination.offset() as i64);
@@ -1253,7 +1255,7 @@ pub async fn list_item_all_related_items(
              WHERE (r.item_id = $1 AND r.related_item_id = i.id) \
                 OR (r.related_item_id = $1 AND r.item_id = i.id) \
            ) \
-         ORDER BY LOWER(i.name) ASC, i.id ASC LIMIT $3 OFFSET $4"
+         ORDER BY i.name COLLATE koi_natural ASC, i.id ASC LIMIT $3 OFFSET $4"
     );
     let rows: Vec<ItemRow> = sqlx::query_as(&select_sql)
         .bind(&item_id)
@@ -1307,7 +1309,7 @@ pub async fn autocomplete_items(
         sqlx::query_as(
             "SELECT id, name, collection_id FROM koi_item \
              WHERE owner_id = $1 AND normalized_name LIKE $2 \
-             ORDER BY LOWER(name) ASC, id ASC LIMIT 20",
+             ORDER BY name COLLATE koi_natural ASC, id ASC LIMIT 20",
         )
         .bind(&owner_id)
         .bind(&pattern)
@@ -1318,7 +1320,7 @@ pub async fn autocomplete_items(
         sqlx::query_as(
             "SELECT id, name, collection_id FROM koi_item \
              WHERE owner_id = $1 \
-             ORDER BY LOWER(name) ASC, id ASC LIMIT 20",
+             ORDER BY name COLLATE koi_natural ASC, id ASC LIMIT 20",
         )
         .bind(&owner_id)
         .fetch_all(&state.pool)

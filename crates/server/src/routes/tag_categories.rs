@@ -78,7 +78,7 @@ pub async fn list_tag_categories(
 
     let sql = format!(
         "SELECT {TAG_CATEGORY_SELECT_COLUMNS} FROM koi_tag_category \
-         WHERE owner_id = $1 ORDER BY LOWER(label) ASC, id ASC LIMIT $2 OFFSET $3"
+         WHERE owner_id = $1 ORDER BY label COLLATE koi_natural ASC, id ASC LIMIT $2 OFFSET $3"
     );
     let rows = sqlx::query_as::<_, TagCategoryRow>(&sql)
         .bind(&owner_id)
@@ -401,7 +401,7 @@ pub async fn list_tag_category_tags(
         select_qb.push_bind(pattern);
     }
 
-    select_qb.push(" ORDER BY LOWER(label) ASC, id ASC LIMIT ");
+    select_qb.push(" ORDER BY label COLLATE koi_natural ASC, id ASC LIMIT ");
     select_qb.push_bind(pagination.items_per_page() as i64);
     select_qb.push(" OFFSET ");
     select_qb.push_bind(pagination.offset() as i64);

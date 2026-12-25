@@ -153,7 +153,7 @@ pub async fn list_tags(
         }
     }
 
-    select_qb.push(" ORDER BY LOWER(label) ASC, id ASC LIMIT ");
+    select_qb.push(" ORDER BY label COLLATE koi_natural ASC, id ASC LIMIT ");
     select_qb.push_bind(pagination.items_per_page() as i64);
     select_qb.push(" OFFSET ");
     select_qb.push_bind(pagination.offset() as i64);
@@ -230,7 +230,7 @@ pub async fn list_tag_usage(
          LEFT JOIN koi_item_tag it ON it.tag_id = t.id \
          WHERE t.owner_id = $1 AND ($2 = '%%' OR t.normalized_label LIKE $2) \
          GROUP BY t.id, c.id \
-         ORDER BY item_count DESC, t.label ASC, t.id ASC LIMIT $3 OFFSET $4",
+         ORDER BY item_count DESC, t.label COLLATE koi_natural ASC, t.id ASC LIMIT $3 OFFSET $4",
     )
     .bind(owner_id)
     .bind(&label_pattern)
@@ -1014,7 +1014,7 @@ pub async fn autocomplete_tags(
              FROM koi_tag t \
              LEFT JOIN koi_tag_category c ON c.id = t.category_id \
              WHERE t.owner_id = $1 AND t.normalized_label LIKE $2 \
-             ORDER BY LOWER(t.label) ASC, t.id ASC LIMIT 20",
+             ORDER BY t.label COLLATE koi_natural ASC, t.id ASC LIMIT 20",
         )
         .bind(&owner_id)
         .bind(&pattern)
@@ -1027,7 +1027,7 @@ pub async fn autocomplete_tags(
              FROM koi_tag t \
              LEFT JOIN koi_tag_category c ON c.id = t.category_id \
              WHERE t.owner_id = $1 \
-             ORDER BY LOWER(t.label) ASC, t.id ASC LIMIT 20",
+             ORDER BY t.label COLLATE koi_natural ASC, t.id ASC LIMIT 20",
         )
         .bind(&owner_id)
         .fetch_all(&state.pool)

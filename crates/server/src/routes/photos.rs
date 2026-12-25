@@ -73,7 +73,7 @@ pub async fn list_photos(
 
     let sql = format!(
         "SELECT {PHOTO_SELECT_COLUMNS} FROM koi_photo WHERE owner_id = $1 \
-         ORDER BY taken_at DESC NULLS LAST, title ASC, id ASC LIMIT $2 OFFSET $3"
+         ORDER BY taken_at DESC NULLS LAST, title COLLATE koi_natural ASC, id ASC LIMIT $2 OFFSET $3"
     );
     let rows: Vec<PhotoRow> = sqlx::query_as(&sql)
         .bind(&owner_id)

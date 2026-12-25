@@ -96,7 +96,7 @@ pub fn build_advanced_search_query(
         sql.push_str(&expr);
     }
 
-    sql.push_str(" GROUP BY i.id ORDER BY LOWER(i.name) ASC, i.id ASC");
+    sql.push_str(" GROUP BY i.id ORDER BY i.name COLLATE koi_natural ASC, i.id ASC");
 
     Ok(BuiltSearchQuery { sql, params })
 }
@@ -740,10 +740,10 @@ mod tests {
         let built = build_advanced_search_query("owner-1", &blocks).unwrap();
         assert!(
             !built.sql.contains("SELECT DISTINCT"),
-            "PostgreSQL rejects SELECT DISTINCT with ORDER BY LOWER(i.name)"
+            "PostgreSQL rejects SELECT DISTINCT with ORDER BY i.name COLLATE koi_natural"
         );
         assert!(built
             .sql
-            .contains("GROUP BY i.id ORDER BY LOWER(i.name) ASC, i.id ASC"));
+            .contains("GROUP BY i.id ORDER BY i.name COLLATE koi_natural ASC, i.id ASC"));
     }
 }

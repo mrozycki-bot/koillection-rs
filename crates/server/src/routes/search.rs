@@ -409,7 +409,7 @@ async fn search_collections(
         .fetch(
             pool,
             COLLECTION_SELECT_COLUMNS,
-            "c.title ASC, c.id ASC",
+            "c.title COLLATE koi_natural ASC, c.id ASC",
             push_filter,
         )
         .await?;
@@ -479,7 +479,7 @@ async fn search_items(
         .fetch(
             pool,
             ITEM_SELECT_COLUMNS_ALIASED,
-            "i.name ASC, i.id ASC",
+            "i.name COLLATE koi_natural ASC, i.id ASC",
             push_filter,
         )
         .await?;
@@ -513,7 +513,12 @@ async fn search_tags(
         qb.push_bind(like_pattern.to_string());
     };
     let (rows, total): (Vec<TagRow>, u64) = page
-        .fetch(pool, TAG_SELECT_COLUMNS, "label ASC, id ASC", push_filter)
+        .fetch(
+            pool,
+            TAG_SELECT_COLUMNS,
+            "label COLLATE koi_natural ASC, id ASC",
+            push_filter,
+        )
         .await?;
 
     Ok((rows.into_iter().map(|r| r.to_dto()).collect(), total))
@@ -553,7 +558,12 @@ async fn search_albums(
         }
     };
     let (rows, total): (Vec<AlbumRow>, u64) = page
-        .fetch(pool, ALBUM_SELECT_COLUMNS, "title ASC, id ASC", push_filter)
+        .fetch(
+            pool,
+            ALBUM_SELECT_COLUMNS,
+            "title COLLATE koi_natural ASC, id ASC",
+            push_filter,
+        )
         .await?;
 
     Ok((rows.into_iter().map(|r| r.to_dto()).collect(), total))
@@ -596,7 +606,7 @@ async fn search_wishlists(
         .fetch(
             pool,
             WISHLIST_SELECT_COLUMNS,
-            "name ASC, id ASC",
+            "name COLLATE koi_natural ASC, id ASC",
             push_filter,
         )
         .await?;

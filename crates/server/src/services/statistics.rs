@@ -144,7 +144,7 @@ async fn fetch_collection_tree_rows(
         sqlx::query_as(
             "SELECT id, parent_id, title FROM koi_collection \
              WHERE owner_id = $1 AND final_visibility = ANY($2) \
-             ORDER BY LOWER(title) ASC, id ASC",
+             ORDER BY title COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
         .bind(vis)
@@ -154,7 +154,7 @@ async fn fetch_collection_tree_rows(
         sqlx::query_as(
             "SELECT id, parent_id, title FROM koi_collection \
              WHERE owner_id = $1 \
-             ORDER BY LOWER(title) ASC, id ASC",
+             ORDER BY title COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(pool)

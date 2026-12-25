@@ -104,7 +104,7 @@ pub async fn list_wishes(
 
     let sql = format!(
         "SELECT {WISH_SELECT_COLUMNS} FROM koi_wish WHERE owner_id = $1 \
-         ORDER BY position ASC, name ASC, id ASC LIMIT $2 OFFSET $3"
+         ORDER BY position ASC, name COLLATE koi_natural ASC, id ASC LIMIT $2 OFFSET $3"
     );
     let rows: Vec<WishRow> = sqlx::query_as(&sql)
         .bind(&owner_id)

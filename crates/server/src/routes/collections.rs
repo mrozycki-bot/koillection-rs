@@ -172,16 +172,15 @@ fn collection_order_clause(sort: Option<&str>, direction: Option<&str>) -> Strin
         Some(ReservedLabel::NUMBER_OF_ITEMS) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'items')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'items')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'items')::bigint, 0)) {dir}, title ASC, id ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'items')::bigint, 0)) {dir}, title COLLATE koi_natural ASC, id ASC"
         ),
         Some(ReservedLabel::NUMBER_OF_CHILDREN) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'children')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'children')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, title ASC, id ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, title COLLATE koi_natural ASC, id ASC"
         ),
         Some("createdAt" | "created_at") => format!("created_at {dir}, id {dir}"),
-        Some("title") => format!("LOWER(title) {dir}, id {dir}"),
-        _ => format!("title {dir}, id {dir}"),
+        _ => format!("title COLLATE koi_natural {dir}, id {dir}"),
     }
 }
 

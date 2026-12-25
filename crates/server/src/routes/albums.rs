@@ -71,16 +71,15 @@ fn album_order_clause(sort: Option<&str>, direction: Option<&str>) -> String {
         Some(ReservedLabel::NUMBER_OF_ITEMS) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'photos')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'photos')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'photos')::bigint, 0)) {dir}, title ASC, id ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'photos')::bigint, 0)) {dir}, title COLLATE koi_natural ASC, id ASC"
         ),
         Some(ReservedLabel::NUMBER_OF_CHILDREN) => format!(
             "(COALESCE((cached_values->'counters'->'publicCounters'->>'children')::bigint, 0) + \
               COALESCE((cached_values->'counters'->'internalCounters'->>'children')::bigint, 0) + \
-              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, title ASC, id ASC"
+              COALESCE((cached_values->'counters'->'privateCounters'->>'children')::bigint, 0)) {dir}, title COLLATE koi_natural ASC, id ASC"
         ),
         Some("createdAt" | "created_at") => format!("created_at {dir}, id {dir}"),
-        Some("title") => format!("LOWER(title) {dir}, id {dir}"),
-        _ => format!("title {dir}, id {dir}"),
+        _ => format!("title COLLATE koi_natural {dir}, id {dir}"),
     }
 }
 
@@ -755,7 +754,7 @@ pub async fn list_album_photos(
     let sql = format!(
         "SELECT {PHOTO_SELECT_COLUMNS} FROM koi_photo \
          WHERE album_id = $1 AND owner_id = $2 \
-         ORDER BY taken_at DESC NULLS LAST, title ASC, id ASC \
+         ORDER BY taken_at DESC NULLS LAST, title COLLATE koi_natural ASC, id ASC \
          LIMIT $3 OFFSET $4"
     );
 
