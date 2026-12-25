@@ -263,7 +263,18 @@ impl<'a> AssetCopier<'a> {
         small_thumb: Option<&str>,
         owner: &str,
     ) -> (Option<String>, Option<String>) {
+        let is_avif = |path: &&str| path.trim().to_ascii_lowercase().ends_with(".avif");
         match self.image_mode {
+            // AVIF images are not published. The original must not take the place of the thumbnail
+            // then, because the user chose not to publish originals.
+            ImageMode::ThumbnailsOnly
+                if small_thumb.or(large_thumb).is_some_and(|p| is_avif(&p)) =>
+            {
+                let chosen = small_thumb
+                    .and_then(|p| self.copy_path(p, owner))
+                    .or_else(|| large_thumb.and_then(|p| self.copy_path(p, owner)));
+                (chosen.clone(), chosen)
+            }
             ImageMode::ThumbnailsOnly => {
                 let chosen = small_thumb
                     .and_then(|p| self.copy_path(p, owner))
@@ -272,6 +283,9 @@ impl<'a> AssetCopier<'a> {
                 (chosen.clone(), chosen)
             }
             ImageMode::Full => {
+                // The original is published instead, so these are not reported as missing
+                let small_thumb = small_thumb.filter(|path| !is_avif(path));
+                let large_thumb = large_thumb.filter(|path| !is_avif(path));
                 let thumb = small_thumb
                     .and_then(|p| self.copy_path(p, owner))
                     .or_else(|| large_thumb.and_then(|p| self.copy_path(p, owner)))
@@ -2243,6 +2257,30 @@ mod tests {
         );
         let page = fs::read_to_string(out.join("items/item-1/index.html")).unwrap();
         assert!(!page.contains("beach.avif"));
+    }
+
+    #[test]
+    fn avif_thumbnails_are_never_replaced_by_the_original_in_thumbnails_only_mode() {
+        for (image_mode, published, skipped) in
+            [(ImageMode::Full, 1, 0), (ImageMode::ThumbnailsOnly, 0, 1)]
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            let uploads = tmp.path().join("uploads");
+            let out = tmp.path().join("out");
+            fs::create_dir_all(uploads.join("u1")).unwrap();
+            fs::write(uploads.join("u1/a.jpg"), test_images::jpeg(1)).unwrap();
+            let thumbnail = b"\0\0\0\x14ftypavif\0\0\0\0mif1";
+            fs::write(uploads.join("u1/a_small.avif"), thumbnail).unwrap();
+
+            let photo = (
+                Some("uploads/u1/a.jpg".to_string()),
+                Some("uploads/u1/a_small.avif".to_string()),
+            );
+            let stats = export(image_mode, &uploads, &out, photo, &[]);
+            assert_eq!(stats.assets, published);
+            assert_eq!(stats.skipped_files.len(), skipped);
+            assert_eq!(out.join("assets/media/u1_a.jpg").exists(), published == 1);
+        }
     }
 
     #[test]

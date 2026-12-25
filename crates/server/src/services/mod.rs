@@ -1,4 +1,5 @@
 pub mod advanced_search;
+pub mod avif;
 pub mod cached_values;
 pub mod collection_totals;
 pub mod color_picker;

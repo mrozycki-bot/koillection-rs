@@ -31,7 +31,7 @@ pub enum ImageDownloadError {
 }
 
 /// Downloads an image from an `http`, `https` or `//` address (`//` means `https`). PNG, JPEG,
-/// WebP and AVIF are accepted as far as this build can read them.
+/// WebP and AVIF are accepted.
 pub async fn download_image(
     raw_url: &str,
     limits: DownloadLimits,

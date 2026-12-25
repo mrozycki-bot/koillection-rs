@@ -48,7 +48,7 @@ The GitHub Pages export keeps files in the repository that it did not create, bu
 
 An export commits only files that changed, and makes no commit if there are none. The time in the footer of a page is therefore the time at which that page last changed. The first export after an update from a version that put the time of the last export on every page changes all pages once.
 
-The GitHub Pages export removes metadata such as the GPS position from published images. It does not publish images from which it cannot remove metadata (damaged files and formats other than JPEG, PNG, WebP and GIF, such as AVIF) and lists them on the export page. Other attachments, including videos, are published unchanged. **Exports made by a version without this protection contain the metadata of the original images.** The next export replaces them, but they stay in the git history of the repository.
+The GitHub Pages export removes metadata such as the GPS position from published images. It does not publish images from which it cannot remove metadata (damaged files and formats other than JPEG, PNG, WebP and GIF, such as AVIF) and lists them on the export page. If an admin chose AVIF as the format of thumbnails, exports with full images use the original in place of the thumbnail, and exports with thumbnails only have no image there. Other attachments, including videos, are published unchanged. **Exports made by a version without this protection contain the metadata of the original images.** The next export replaces them, but they stay in the git history of the repository.
 
 The GitHub Pages export includes the videos of items and collections. Older versions left them out, so **the next export publishes videos that were not public before, including metadata such as the place where a phone recorded them.** Files over the maximum file size, a setting on the export page, are left out and listed there, and so are files that are missing on the disk. The default is 100 MiB, because GitHub refuses larger files.
 
@@ -239,6 +239,8 @@ just nix-gc
 `test-rust-parallel` and `test-rust-dev` build the image, start their stacks, run the tests and remove everything again. They use no host ports and do not touch a stack started with `just rust-up`. Both accept Playwright arguments, for example `just test-rust-dev tests/rust/api/features.spec.ts`. The number of stacks is 4; set `E2E_STACKS` to change it. Docker needs about 8 GB of memory.
 
 The development image (`docker build --build-arg BUILD=dev`) keeps its build folders between builds and optimises less. Use `test-rust-parallel`, which tests the production image, before merging.
+
+Outside Docker and the Nix development shell, building the server needs the library [dav1d](https://code.videolan.org/videolan/dav1d) 1.3 or later and `pkg-config` (macOS: `brew install dav1d pkgconf`, Debian: `apt install libdav1d-dev pkg-config`), and on x86-64 also `nasm`. They are for AVIF images.
 
 The Docker recipes and the Nix development shell set their own `APP_SECRET`. When you start the server in another way, set one yourself, for example `APP_SECRET=local-development cargo run -p koillection-server`.
 

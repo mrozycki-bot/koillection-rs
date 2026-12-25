@@ -8,6 +8,11 @@ FROM rust:1-trixie AS toolchain
 
 WORKDIR /src
 
+# For AVIF images: dav1d decodes them, and the encoder rav1e needs nasm on x86-64
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends libdav1d-dev nasm && \
+    rm -rf /var/lib/apt/lists/*
+
 # Install wasm32 target and prebuilt Trunk binary (much faster than compiling from source)
 RUN rustup target add wasm32-unknown-unknown && \
     ARCH=$(uname -m) && \
@@ -96,7 +101,7 @@ FROM web-${BUILD} AS web
 FROM debian:trixie-slim AS runtime
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates curl git openssh-client && \
+    apt-get install -y --no-install-recommends ca-certificates curl git libdav1d7 openssh-client && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd --gid 1001 koillection && \
     useradd --no-create-home --shell /usr/sbin/nologin --uid 1001 --gid 1001 koillection

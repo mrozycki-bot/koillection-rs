@@ -67,8 +67,12 @@
           commonArgs = {
             inherit src;
             strictDeps = true;
-            nativeBuildInputs = [ pkgs.pkg-config ];
-            buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+            # For AVIF images: dav1d decodes them, and the encoder rav1e needs nasm on x86-64
+            nativeBuildInputs = [
+              pkgs.pkg-config
+              pkgs.nasm
+            ];
+            buildInputs = [ pkgs.dav1d ] ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
               pkgs.libiconv
             ];
           };
@@ -322,8 +326,10 @@
               pkgs.just
               pkgs.cargo-nextest
               pkgs.pkg-config
+              pkgs.nasm
               pkgs.postgresql
             ];
+            buildInputs = [ pkgs.dav1d ];
             # The server refuses to start without APP_SECRET. This value is for development only.
             shellHook = ''
               export APP_SECRET="''${APP_SECRET:-koillection-local-development}"

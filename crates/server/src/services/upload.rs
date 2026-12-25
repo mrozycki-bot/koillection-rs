@@ -2,6 +2,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use image::codecs::avif::AvifEncoder;
 use image::imageops::FilterType;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageFormat, ImageResult};
@@ -9,6 +10,7 @@ use rand::distributions::Alphanumeric;
 use rand::Rng;
 
 use crate::api::error::ApiError;
+use crate::services::avif;
 
 /// Exact extension allowlist matching Legacy PHP `ImageHandler::ALLOWED_EXTENSIONS`.
 pub const ALLOWED_EXTENSIONS: [&str; 24] = [
@@ -18,6 +20,11 @@ pub const ALLOWED_EXTENSIONS: [&str; 24] = [
 
 pub const IMAGE_MIME_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/avif"];
 pub const VIDEO_MIME_TYPES: [&str; 2] = ["video/mp4", "video/webm"];
+
+/// From 1 (slow) to 10. Both thumbnails of a photo take about 0.1 seconds together, instead of 1 second
+/// at speed 4, and are only about 10 percent larger.
+const AVIF_SPEED: u8 = 9;
+const AVIF_QUALITY: u8 = 80;
 
 /// Saves a raw uploaded file (for `file` or `video` datum uploads), checking disk quota
 /// and extension allowlist (`.bin` fallback). Returns the relative path `uploads/{user_id}/{20-char}.{ext}`.
@@ -180,6 +187,10 @@ pub fn read_exif_orientation(bytes: &[u8]) -> u32 {
 /// Decodes an image and turns or mirrors it as its EXIF orientation says, so that it looks like the
 /// original in a browser. Images that are encoded again lose their EXIF data.
 pub fn decode_image(bytes: &[u8]) -> ImageResult<DynamicImage> {
+    if image::guess_format(bytes)? == ImageFormat::Avif {
+        // AVIF images have an orientation of their own, and browsers ignore the one in the EXIF data
+        return avif::decode(bytes);
+    }
     let mut img = image::load_from_memory(bytes)?;
     let orientation = u8::try_from(read_exif_orientation(bytes))
         .ok()
@@ -378,7 +389,8 @@ pub fn resolve_output_format(ext: &str) -> (ImageFormat, &'static str) {
         "jpg" | "jpeg" => (ImageFormat::Jpeg, "jpeg"),
         "webp" => (ImageFormat::WebP, "webp"),
         "png" => (ImageFormat::Png, "png"),
-        // Fallback when AVIF or unknown format is requested without native encoder
+        "avif" => (ImageFormat::Avif, "avif"),
+        // GIF and unknown formats
         _ => (ImageFormat::WebP, "webp"),
     }
 }
@@ -387,6 +399,14 @@ fn encode_image(img: &DynamicImage, format: ImageFormat) -> Result<Vec<u8>, ApiE
     let mut buf = Cursor::new(Vec::new());
     let write_res = match format {
         ImageFormat::Jpeg => img.to_rgb8().write_to(&mut buf, ImageFormat::Jpeg),
+        ImageFormat::Avif => {
+            let encoder = AvifEncoder::new_with_speed_quality(&mut buf, AVIF_SPEED, AVIF_QUALITY);
+            if img.color().has_alpha() {
+                img.to_rgba8().write_with_encoder(encoder)
+            } else {
+                img.to_rgb8().write_with_encoder(encoder)
+            }
+        }
         _ => img.write_to(&mut buf, format),
     };
     write_res.map_err(|err| ApiError::internal(format!("Failed to encode image: {err}")))?;
@@ -432,9 +452,8 @@ mod tests {
 
     #[track_caller]
     fn assert_upright(uploads_dir: &Path, relative_path: &str, label: &str) {
-        let img = image::open(resolve_upload_disk_path(uploads_dir, relative_path))
-            .unwrap()
-            .to_rgb8();
+        let bytes = fs::read(resolve_upload_disk_path(uploads_dir, relative_path)).unwrap();
+        let img = decode_image(&bytes).unwrap().to_rgb8();
         let (width, height) = img.dimensions();
         for (corner, color) in CORNERS.iter().enumerate() {
             let x = width / 4 + (corner as u32 % 2) * width / 2;
@@ -491,6 +510,89 @@ mod tests {
                 assert_upright(dir.path(), &cover, &label);
             }
         }
+    }
+
+    #[test]
+    fn avif_images_get_thumbnails_and_covers_as_avif() {
+        let dir = tempdir().unwrap();
+        let read = |path: &str| fs::read(resolve_upload_disk_path(dir.path(), path)).unwrap();
+        let photo = DynamicImage::ImageRgb8(stored_photo(1, 640, 512));
+        let png = encode_image(&photo, ImageFormat::Png).unwrap();
+        let avif = encode_image(&photo, ImageFormat::Avif).unwrap();
+
+        // The thumbnails have the format of the image, or the configured one
+        for (bytes, mime, configured) in [
+            (&avif, "image/avif", None),
+            (&avif, "image/avif", Some("jpeg")),
+            (&png, "image/png", Some("avif")),
+        ] {
+            let thumbnail_format = match configured {
+                Some("jpeg") => ImageFormat::Jpeg,
+                _ => ImageFormat::Avif,
+            };
+            let extension = configured.unwrap_or("avif");
+            // Thumbnails are kept only if they are smaller than the original
+            let mut bytes = bytes.clone();
+            bytes.extend(b"\0\x01\x86\xA0free");
+            bytes.resize(bytes.len() + 100_000 - 8, 0);
+
+            let item = save_item_image(
+                dir.path(),
+                "user",
+                i64::MAX,
+                &bytes,
+                None,
+                Some(mime),
+                configured,
+            )
+            .unwrap();
+            assert_eq!(read(&item.image), bytes);
+            for (thumbnail, size) in [
+                (item.small_thumbnail, (300, 240)),
+                (item.large_thumbnail, (600, 480)),
+            ] {
+                let thumbnail = thumbnail.unwrap();
+                assert!(thumbnail.ends_with(&format!(".{extension}")), "{thumbnail}");
+                let content = read(&thumbnail);
+                assert_eq!(image::guess_format(&content).unwrap(), thumbnail_format);
+                let image = decode_image(&content).unwrap();
+                assert_eq!((image.width(), image.height()), size);
+                assert_upright(dir.path(), &thumbnail, extension);
+            }
+        }
+
+        let cover = save_collection_image(
+            dir.path(),
+            "user",
+            i64::MAX,
+            &avif,
+            None,
+            Some("image/avif"),
+        )
+        .unwrap();
+        assert!(cover.ends_with(".avif"));
+        assert_eq!(avif::dimensions(&read(&cover)).unwrap(), (200, 200));
+        assert_upright(dir.path(), &cover, "cover");
+    }
+
+    #[test]
+    fn damaged_avif_images_are_refused_and_leave_no_files_behind() {
+        let dir = tempdir().unwrap();
+        let photo = DynamicImage::ImageRgb8(stored_photo(1, 640, 512));
+        let avif = encode_image(&photo, ImageFormat::Avif).unwrap();
+        let damaged = &avif[..avif.len() - 20];
+
+        let mime = Some("image/avif");
+        let item = save_item_image(dir.path(), "user", i64::MAX, damaged, None, mime, None);
+        let cover = save_collection_image(dir.path(), "user", i64::MAX, damaged, None, mime);
+        for error in [
+            item.map(|_| ()).unwrap_err(),
+            cover.map(|_| ()).unwrap_err(),
+        ] {
+            assert_eq!(error.status, http::StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(error.detail, "Invalid or unsupported image file.");
+        }
+        assert_eq!(user_used_disk_space(dir.path(), "user"), 0);
     }
 
     fn with_exif(mut encoder: impl ImageEncoder, photo: &RgbImage, orientation: u16) {

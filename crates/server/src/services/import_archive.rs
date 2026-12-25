@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use image::ImageFormat;
 use zip::ZipArchive;
 
+use crate::services::avif;
 use crate::services::upload::generate_random_stem;
 
 /// Maximum image width or height allowed inside an import archive (`ImportArchiveReader::MAX_DIMENSION`).
@@ -186,10 +187,11 @@ pub fn validate_image_bytes(bytes: &[u8]) -> Result<&'static str, &'static str> 
         _ => return Err("error.import.invalid_image_type"),
     };
 
-    let reader = image::ImageReader::with_format(Cursor::new(bytes), format);
-    let (width, height) = reader
-        .into_dimensions()
-        .map_err(|_| "error.import.invalid_image_type")?;
+    let dimensions = match format {
+        ImageFormat::Avif => avif::dimensions(bytes),
+        _ => image::ImageReader::with_format(Cursor::new(bytes), format).into_dimensions(),
+    };
+    let (width, height) = dimensions.map_err(|_| "error.import.invalid_image_type")?;
 
     if width == 0 || height == 0 {
         return Err("error.import.invalid_image_type");
