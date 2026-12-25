@@ -10,6 +10,7 @@ mod image_metadata;
 mod page_time;
 pub mod site_builder;
 mod site_sync;
+mod submodules;
 mod waiting_exports;
 
 use std::collections::HashSet;

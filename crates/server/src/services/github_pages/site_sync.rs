@@ -150,7 +150,7 @@ fn published_page_to_keep(new: &Path, published: &Path) -> std::io::Result<Optio
 
 /// All regular files below `dir`, without `.git`. Links are neither listed nor followed. Names that
 /// are not UTF-8 are left out: the export does not create any.
-fn list_files(dir: &Path) -> Result<Files, String> {
+pub fn list_files(dir: &Path) -> Result<Files, String> {
     fn walk(dir: &Path, prefix: &str, files: &mut Files) -> std::io::Result<()> {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;

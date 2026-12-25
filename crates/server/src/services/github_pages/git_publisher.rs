@@ -9,6 +9,7 @@ use super::git_server_rules::GitServerRules;
 use super::git_target::{CheckedTarget, GitTarget, Protocol};
 use super::host_key::{is_github, HostKey};
 use super::site_sync::{previously_exported, sync_site};
+use super::submodules::make_room_for_site;
 
 const AUTHOR_EMAIL: &str = "koillection-export@localhost";
 
@@ -366,6 +367,10 @@ async fn publish_to_remote(
     runner
         .git(&repo_dir, &["config", "user.email", AUTHOR_EMAIL])
         .await?;
+
+    if branch_exists {
+        make_room_for_site(&runner, &repo_dir, &target_subdir, site_dir).await?;
+    }
 
     // Sync generated site files into destination directory
     let dest_dir = resolve_dest_dir(&repo_dir, &target_subdir)?;
@@ -1207,6 +1212,137 @@ mod tests {
             fs::remove_file(site.join("old.html")).unwrap();
             publish_to_directory(&site, &options).await.unwrap();
             assert_eq!(published_files(&bare_repo), expected(&["index.html"]));
+        }
+    }
+
+    /// Like [`seeded_repo`], with submodules that cannot be fetched.
+    fn seeded_repo_with_submodules(
+        root: &Path,
+        files: &[(&str, &str)],
+        submodules: &[&str],
+    ) -> (PathBuf, GitPublishOptions) {
+        let (bare_repo, options) = seeded_repo(root, files);
+        let seed = root.join("seed");
+        for (i, path) in submodules.iter().enumerate() {
+            let info = format!("160000,{},{path}", "1".repeat(40));
+            test_git(&seed, &["update-index", "--add", "--cacheinfo", &info]);
+            for (key, value) in [("path", *path), ("url", "file:///missing.git")] {
+                let key = format!("submodule.Module {i}.x.{key}");
+                test_git(&seed, &["config", "--file", ".gitmodules", &key, value]);
+            }
+        }
+        test_git(&seed, &["add", ".gitmodules"]);
+        test_git(&seed, &["commit", "-m", "submodules"]);
+        let push = ["push", "../remote.git", "HEAD:refs/heads/gh-pages"];
+        test_git(&seed, &push);
+        (bare_repo, options)
+    }
+
+    fn small_site(root: &Path) -> PathBuf {
+        let site = root.join("site");
+        for file in ["index.html", "assets/media/a.png", "items/1/index.html"] {
+            let path = site.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, file).unwrap();
+        }
+        site
+    }
+
+    /// The paths of the submodules on the export branch, from its files and from `.gitmodules`.
+    fn published_submodules(bare_repo: &Path) -> (Vec<String>, Vec<String>) {
+        let links = test_git(bare_repo, &["ls-tree", "-r", "gh-pages"])
+            .lines()
+            .filter(|line| line.starts_with("160000 "))
+            .filter_map(|line| line.split_once('\t'))
+            .map(|(_, path)| path.to_string())
+            .collect();
+        let has_file = published_files(bare_repo).contains(&".gitmodules".to_string());
+        let mut entries: Vec<String> = if has_file {
+            test_git(bare_repo, &["show", "gh-pages:.gitmodules"])
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("path = "))
+                .map(str::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        entries.sort();
+        (links, entries)
+    }
+
+    #[tokio::test]
+    async fn replaces_only_submodules_at_paths_of_the_site() {
+        for (subdir, prefix) in [("", ""), ("docs", "docs/")] {
+            let tmp = tempfile::tempdir().unwrap();
+            let in_target = |path: &str| format!("{prefix}{path}");
+            // At and below a folder of the site, and below a path that is a file of the site
+            let replaced = ["assets", "items/1", "index.html/theme"].map(in_target);
+            let mut kept = vec![
+                in_target("items/2"),
+                in_target("asset"),
+                "theme".to_string(),
+            ];
+            if !subdir.is_empty() {
+                kept.push("assets".to_string());
+            }
+            kept.sort();
+            let submodules: Vec<&str> = replaced.iter().chain(&kept).map(String::as_str).collect();
+            let (bare_repo, mut options) =
+                seeded_repo_with_submodules(tmp.path(), &[("README.md", "readme")], &submodules);
+            options.target_subdir = subdir.to_string();
+            let site = small_site(tmp.path());
+
+            assert!(
+                publish_to_directory(&site, &options)
+                    .await
+                    .unwrap()
+                    .pushed_changes
+            );
+            let files = published_files(&bare_repo);
+            for file in ["index.html", "assets/media/a.png", "items/1/index.html"] {
+                assert!(files.contains(&in_target(file)), "{file}: {files:?}");
+            }
+            assert!(files.contains(&"README.md".to_string()));
+            assert_eq!(published_submodules(&bare_repo), (kept.clone(), kept));
+
+            let again = publish_to_directory(&site, &options).await.unwrap();
+            assert!(!again.pushed_changes);
+        }
+    }
+
+    #[tokio::test]
+    async fn removes_an_empty_list_of_submodules() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = [("README.md", "readme")];
+        let (bare_repo, options) = seeded_repo_with_submodules(tmp.path(), &files, &["assets"]);
+        let site = small_site(tmp.path());
+        publish_to_directory(&site, &options).await.unwrap();
+        assert_eq!(
+            published_files(&bare_repo),
+            [
+                "README.md",
+                "assets/media/a.png",
+                "index.html",
+                "items/1/index.html"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn refuses_a_target_folder_in_a_submodule() {
+        for subdir in ["docs", "docs/site"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let files = [("README.md", "readme")];
+            let (bare_repo, mut options) =
+                seeded_repo_with_submodules(tmp.path(), &files, &["docs"]);
+            options.target_subdir = subdir.to_string();
+            let before = test_git(&bare_repo, &["rev-parse", "gh-pages"]);
+            let error = publish_to_directory(&small_site(tmp.path()), &options)
+                .await
+                .expect_err("must be refused")
+                .to_string();
+            assert!(error.contains("'docs' is a git submodule"), "{error}");
+            assert_eq!(test_git(&bare_repo, &["rev-parse", "gh-pages"]), before);
         }
     }
 
