@@ -10,6 +10,13 @@ During development, every commit must pass formatting, linting, and all tests th
   2. Run `just check-all` on exactly that commit, without uncommitted changes.
   3. Fast-forward `staging` to it. If `staging` has moved in the meantime, rebase and run `just check-all` again.
 - The full run must not use the selection. A test that fails there but was not selected is a bug in the selection rules and gets a new rule. The only exception is the rule for the tests against Legacy PHP, see section 4.
+- **Recording:** agents run every test and check through the user's task tracker, which records how long it took and what failed. `just check-affected --dry-run` needs no recording.
+  - During development: `task-tracker run --task KOI-12 --reason development -- just check-affected`
+  - Before merging: `task-tracker run --task KOI-12 --reason pre-merge -- just check-all`
+  - For checks of a whole plan, use `--plan KOI-P1` instead of `--task`.
+  - A failure counts as known only if the same test also failed in the latest earlier run on a clean `staging`. When a failure looks old, repeat that run in the main checkout, on `staging` without any changes or new files: `task-tracker run --reason baseline -- just check-all`
+
+  Without `task-tracker`, call the recipes directly; they work the same.
 - One commit per task keeps `git bisect` reliable: every commit on `staging` has passed the full run. Split large tasks where that makes sense. For example, merge a pure move of code before the change itself.
 - Never run the tests from `git rebase --exec`, `git bisect run` or Git hooks. Git sets variables there that can make tests write into this repository.
 
@@ -23,7 +30,8 @@ During development, every commit must pass formatting, linting, and all tests th
 - Never use `#[allow(...)]` to silence clippy warnings.
 
 ## 3. Unit & Integration Tests
-- `cargo test --workspace` must pass 100% before merging; during development, the selected crates.
+- `cargo nextest run --workspace` must pass 100% before merging; during development, the selected crates. The checks need [cargo-nextest](https://nexte.st) 0.9.143 or later.
+- Nextest does not run doctests. Write unit tests instead.
 - All new domain logic (search normalization, visibility cascade, cached-values calculation, advanced search SQL builder, scraper extraction/SSRF guard, import validation/ZIP security) must have thorough unit tests.
 
 ## 4. E2E Regression Gate

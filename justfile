@@ -14,6 +14,9 @@ export LEGACY_PHP_DIR := env("LEGACY_PHP_DIR", parent_directory(parent_directory
 nix_docker := "docker run --rm -v '" + justfile_directory() + ":" + justfile_directory() + ":ro' -v '" + git_dir + ":" + git_dir + ":ro' -v nix_koillection_cache:/nix nixos/nix:latest nix --extra-experimental-features 'nix-command flakes'"
 nix_flake := "git+file://" + justfile_directory()
 
+# Marks a part of a check for the task tracker. Without task-tracker it only runs the command after `--`
+step := if `command -v task-tracker || true` != "" { "task-tracker step --name" } else { "sh -c 'while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"' step" }
+
 # Show available recipes
 default:
     @just --list
@@ -73,7 +76,7 @@ e2e-typecheck:
 # Run E2E tests against Legacy PHP (pass optional Playwright args, e.g. `just test-php --grep @api-auth`)
 test-php *args:
     {{compose}} --profile legacy-php up -d --wait
-    {{compose}} --profile runner run --rm \
+    {{step}} php --report e2e/report.json -- {{compose}} --profile runner run --rm \
         -e TARGET=legacy-php \
         -e BASE_URL=http://koillection-legacy \
         playwright sh -c 'if [ ! -d node_modules/@playwright ]; then npm install --no-audit --no-fund; fi && npx playwright test "$@"' -- {{args}}
@@ -81,18 +84,18 @@ test-php *args:
 # Run E2E tests against Rust rewrite (pass optional Playwright args, e.g. `just test-rust --grep @api-auth`)
 test-rust *args:
     {{compose}} --profile rust-yew up -d --wait
-    {{compose}} --profile runner run --rm \
+    {{step}} e2e --report e2e/report.json -- {{compose}} --profile runner run --rm \
         -e TARGET=rust-yew \
         -e BASE_URL=http://koillection-rust \
         playwright sh -c 'if [ ! -d node_modules/@playwright ]; then npm install --no-audit --no-fund; fi && npx playwright test "$@"' -- {{args}}
 
 # Run E2E tests against Rust rewrite on several stacks at once (4, or $E2E_STACKS), with the production image
 test-rust-parallel *args:
-    bash e2e/scripts/test-parallel.sh release {{args}}
+    {{step}} e2e --report e2e/report.json -- bash e2e/scripts/test-parallel.sh release {{args}}
 
 # The same with a development image that builds much faster after an edit. Before merging, use `test-rust-parallel`
 test-rust-dev *args:
-    bash e2e/scripts/test-parallel.sh dev {{args}}
+    {{step}} e2e --report e2e/report.json -- bash e2e/scripts/test-parallel.sh dev {{args}}
 
 # Run only API E2E tests against target (legacy-php or rust-yew)
 test-api target="legacy-php" *args:

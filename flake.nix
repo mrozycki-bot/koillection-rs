@@ -320,6 +320,7 @@
               pkgs.trunk
               pkgs.wasm-bindgen-cli
               pkgs.just
+              pkgs.cargo-nextest
               pkgs.pkg-config
               pkgs.postgresql
             ];

@@ -217,7 +217,7 @@ just nix-build koillection-server
 just nix-gc
 ```
 
-`check-affected` and `check-all` print the result of each suite and write the complete output to `target/check/`. The tests against Legacy PHP are not part of either, unless a change modifies them. `CONTRIBUTING.md` explains when to use which. Both need Python 3 and the free ports 8081, 8082 and 18082 when they run the drop-in and MySQL tests.
+`check-affected` and `check-all` print the result of each suite and write the complete output to `target/check/`. The tests against Legacy PHP are not part of either, unless a change modifies them. `CONTRIBUTING.md` explains when to use which, and how agents record the runs with `task-tracker run`. Both need Python 3, [cargo-nextest](https://nexte.st) 0.9.143 or later (`cargo install --locked cargo-nextest`), and the free ports 8081, 8082 and 18082 when they run the drop-in and MySQL tests.
 
 `test-rust-parallel` and `test-rust-dev` build the image, start their stacks, run the tests and remove everything again. They use no host ports and do not touch a stack started with `just rust-up`. Both accept Playwright arguments, for example `just test-rust-dev tests/rust/api/features.spec.ts`. The number of stacks is 4; set `E2E_STACKS` to change it. Docker needs about 8 GB of memory.
 

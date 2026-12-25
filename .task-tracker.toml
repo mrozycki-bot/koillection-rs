@@ -1,0 +1,8 @@
+# Tells agents and the hook of the task tracker to record test runs, see CONTRIBUTING.md
+main_branch = "staging"
+test_commands = [
+    "just check-affected", "just check-all",
+    "just test-rust", "just test-rust-parallel", "just test-rust-dev",
+    "just test-php", "just test-api", "just test-ui",
+    "just test-drop-in", "just test-mysql-migration", "just nix-check",
+]

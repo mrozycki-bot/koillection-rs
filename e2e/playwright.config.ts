@@ -24,7 +24,8 @@ export default defineConfig({
   expect: {
     timeout: 10_000,
   },
-  reporter: [['list'], ['html', { open: 'never' }]],
+  // The task tracker reads the JSON report
+  reporter: [['list'], ['html', { open: 'never' }], ['json', { outputFile: 'report.json' }]],
   use: {
     baseURL: process.env.BASE_URL ?? 'http://localhost:8081',
     trace: 'retain-on-failure',

@@ -10,6 +10,7 @@ itself changed.
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -23,26 +24,27 @@ LOGS = ROOT / "target" / "check"
 
 # Suites in the order in which they start. The two lanes run side by side: the first uses Cargo on
 # this computer, the second Docker. {args} is filled with test files, {image} is "dev" or "parallel".
+# {step} records the suite in the task tracker. The recipes of the E2E tests do that themselves.
 LANES = [
     {
-        "tool-tests": "python3 -m unittest discover -s scripts",
-        "fmt": "cargo fmt --all -- --check",
-        "clippy": "cargo clippy --workspace --all-targets -- -D warnings",
-        "clippy-web": "cargo clippy --target wasm32-unknown-unknown -p koillection-web -- -D warnings",
-        "unit": "cargo test --workspace",
-        "unit-web": "cargo test -p koillection-web",
+        "tool-tests": "{step} python3 -m unittest discover -s scripts",
+        "fmt": "{step} cargo fmt --all -- --check",
+        "clippy": "{step} cargo clippy --workspace --all-targets -- -D warnings",
+        "clippy-web": "{step} cargo clippy --target wasm32-unknown-unknown -p koillection-web -- -D warnings",
+        "unit": "{step} cargo nextest run --workspace --no-fail-fast",
+        "unit-web": "{step} cargo nextest run -p koillection-web --no-fail-fast",
     },
     {
-        "typecheck": "just e2e-typecheck",
+        "typecheck": "{step} just e2e-typecheck",
         "e2e": "just test-rust-{image}",
         "e2e-files": "just test-rust-{image} {args}",
-        "nix": "just nix-check",
-        "mysql": "just test-mysql-migration",
+        "nix": "{step} just nix-check",
+        "mysql": "{step} just test-mysql-migration",
         # A project of its own, because this test deletes the data of its stack. Without the INT trap,
         # the Bash of macOS skips the EXIT trap after Ctrl+C.
         "drop-in": "export COMPOSE_PROJECT_NAME=koi-drop-in; trap 'exit 130' INT; "
                    "trap 'docker compose -f e2e/docker-compose.e2e.yml --profile \"*\" down -v' EXIT; "
-                   "just test-drop-in",
+                   "{step} just test-drop-in",
         "php": "just test-php",
     },
 ]
@@ -58,7 +60,7 @@ FULL = set(SUITES) - {"php"} - set(INCLUDES.values())
 # Changes to the PHP test suite also run `php`, in addition to the rule.
 PHP_SUITE = r"e2e/(tests|fixtures)/shared/.*|e2e/adapters/legacy-php\.ts"
 RULES = [
-    ("documentation", r"docs/.*|[^/]+\.md", set()),
+    ("documentation", r"docs/.*|[^/]+\.md|\.task-tracker\.toml", set()),
     ("dependencies", r"Cargo\.lock|(.*/)?Cargo\.toml", FULL),
     ("migrations", r"migrations/.*", FULL),
     ("Docker image", r"Dockerfile|\.dockerignore|docker/.*", FULL),
@@ -139,6 +141,12 @@ def describe(suite, reasons):
     return f"  run   {suite:<11} {'; '.join(parts)}"
 
 
+def shell_command(suite, command, image="", args=()):
+    """Fills the placeholders. Without the task tracker, the command runs as it is."""
+    step = f"task-tracker step --name {suite} --" if shutil.which("task-tracker") else ""
+    return command.format(step=step, image=image, args=" ".join(args)).strip()
+
+
 def run(plan, image, args):
     failed = []
     stopped = threading.Event()
@@ -162,7 +170,7 @@ def run(plan, image, args):
             start = time.monotonic()
             with log.open("w") as output:
                 code = subprocess.run(
-                    ["bash", "-euo", "pipefail", "-c", command.format(image=image, args=" ".join(args))],
+                    ["bash", "-euo", "pipefail", "-c", shell_command(suite, command, image, args)],
                     cwd=ROOT, env=environment, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT).returncode
             if code:
                 failed.append(suite)

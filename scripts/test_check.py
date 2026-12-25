@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ class Rules(unittest.TestCase):
         cases = {
             "README.md": set(),
             "docs/implementation_plan.md": set(),
+            ".task-tracker.toml": set(),
             "Cargo.lock": FULL,
             "Cargo.toml": FULL,
             "crates/server/Cargo.toml": FULL,
@@ -120,6 +122,33 @@ class Running(unittest.TestCase):
         self.assertEqual(self.run_lanes('sleep 0.3; touch "$(dirname "$E2E_WAIT_WHILE_EXISTS")/done"',
                                         wait + 'test -e "$folder/done"'), [])
         self.assertEqual(self.run_lanes("false", wait), ["unit"], "a failure of Cargo also ends the waiting")
+
+
+class Recording(unittest.TestCase):
+    """The task tracker ignores test results outside of steps, so every suite must be one."""
+
+    def commands(self, tracker):
+        with mock.patch.object(check.shutil, "which", return_value=tracker):
+            return {suite: check.shell_command(suite, command, "dev", ["a.spec.ts"])
+                    for lane in check.LANES for suite, command in lane.items()}
+
+    def test_every_suite_is_one_step(self):
+        recipes = (check.ROOT / "justfile").read_text()
+        for suite, command in self.commands("/bin/task-tracker").items():
+            with self.subTest(suite):
+                if suite in ("e2e", "e2e-files", "php"):
+                    self.assertNotIn("task-tracker", command, "the recipe has the step")
+                    name = re.fullmatch(r"just (\S+)( a\.spec\.ts)?", command)[1]
+                    recipe = re.search(rf"^{name} .*:\n((?: .*\n)+)", recipes, re.M)[1]
+                    self.assertEqual(recipe.count("{{step}}"), 1)
+                else:
+                    self.assertEqual(command.count(f"task-tracker step --name {suite} -- "), 1)
+
+    def test_commands_stay_the_same_without_the_tracker(self):
+        commands = self.commands(None)
+        self.assertEqual(commands["fmt"], "cargo fmt --all -- --check")
+        self.assertEqual(commands["e2e-files"], "just test-rust-dev a.spec.ts")
+        self.assertNotIn("task-tracker", " ".join(commands.values()))
 
 
 class ChangedPaths(unittest.TestCase):
