@@ -7,6 +7,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::api::error::ApiError;
+use crate::services::upload::IMPORT_DRAFTS_DIR;
 
 /// Formats `(item_id, item_name, collection_title)` rows into RFC 4180 CSV bytes
 /// matching Legacy PHP `ToolsController::exportCsv`.
@@ -77,7 +78,7 @@ fn add_dir_files_relative(
     paths.sort();
 
     for path in paths {
-        if path.file_name().and_then(|n| n.to_str()) == Some("import_drafts") {
+        if path.file_name().and_then(|n| n.to_str()) == Some(IMPORT_DRAFTS_DIR) {
             continue;
         }
         if path.is_dir() {
@@ -258,5 +259,18 @@ mod tests {
             .read_to_end(&mut buf)
             .unwrap();
         assert_eq!(buf, b"png-bytes");
+    }
+
+    #[test]
+    fn the_zip_of_all_images_leaves_out_import_drafts() {
+        let dir = tempdir().unwrap();
+        for path in ["user-1/a.png", ".import_drafts/draft-1/private.png"] {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"image").unwrap();
+        }
+        let zip = build_all_images_zip(dir.path()).unwrap();
+        let archive = ZipArchive::new(Cursor::new(zip)).unwrap();
+        assert_eq!(archive.file_names().collect::<Vec<_>>(), ["user-1/a.png"]);
     }
 }

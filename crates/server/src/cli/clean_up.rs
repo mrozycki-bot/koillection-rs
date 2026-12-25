@@ -6,6 +6,7 @@ use anyhow::Context;
 use sqlx::PgPool;
 
 use crate::services::configuration::{parse_logo_paths, CONFIG_APP_LOGO};
+use crate::services::upload::IMPORT_DRAFTS_DIR;
 
 #[derive(Debug, Clone, Default)]
 pub struct CleanUpReport {
@@ -134,7 +135,7 @@ fn walk_uploads(
 
         if path.is_dir() {
             // Skip active temporary import drafts (managed by the hourly draft cleanup task)
-            if name_str == ".import_drafts" {
+            if name_str == IMPORT_DRAFTS_DIR {
                 continue;
             }
             walk_uploads(root, &path, referenced, scanned, orphaned)?;
@@ -227,7 +228,7 @@ mod tests {
         // Create referenced files on disk
         let user_dir = uploads.join("user-1");
         let branding_dir = uploads.join("branding");
-        let drafts_dir = uploads.join(".import_drafts");
+        let drafts_dir = uploads.join(IMPORT_DRAFTS_DIR);
         fs::create_dir_all(&user_dir).unwrap();
         fs::create_dir_all(&branding_dir).unwrap();
         fs::create_dir_all(&drafts_dir).unwrap();

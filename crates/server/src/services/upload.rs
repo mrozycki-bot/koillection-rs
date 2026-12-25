@@ -26,6 +26,10 @@ pub const VIDEO_MIME_TYPES: [&str; 2] = ["video/mp4", "video/webm"];
 const AVIF_SPEED: u8 = 9;
 const AVIF_QUALITY: u8 = 80;
 
+/// Folder in the uploads folder with the images of CSV imports that are not finished. They are private
+/// to the user who uploaded them, and temporary.
+pub const IMPORT_DRAFTS_DIR: &str = ".import_drafts";
+
 /// Saves a raw uploaded file (for `file` or `video` datum uploads), checking disk quota
 /// and extension allowlist (`.bin` fallback). Returns the relative path `uploads/{user_id}/{20-char}.{ext}`.
 pub fn save_raw_file(

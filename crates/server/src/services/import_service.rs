@@ -26,7 +26,7 @@ use crate::services::image_download::{download_image, IMAGE_DOWNLOAD_LIMITS};
 use crate::services::import_archive::ExtractedArchiveEntry;
 use crate::services::logging::{log_create, CLASS_ITEM, CLASS_TAG};
 use crate::services::ssrf::AllowedLocalServers;
-use crate::services::upload::{save_item_image, UploadedImagePaths};
+use crate::services::upload::{save_item_image, UploadedImagePaths, IMPORT_DRAFTS_DIR};
 use crate::services::visibility::compute_final_visibility;
 
 const DRAFT_TTL: Duration = Duration::from_secs(3600);
@@ -780,7 +780,7 @@ pub async fn run_draft_cleanup_task(store: Arc<ImportDraftStore>, uploads_dir: P
     let mut interval = tokio::time::interval(Duration::from_secs(3600));
     // Skip immediate first tick
     interval.tick().await;
-    let drafts_root = uploads_dir.join(".import_drafts");
+    let drafts_root = uploads_dir.join(IMPORT_DRAFTS_DIR);
     loop {
         interval.tick().await;
         let removed = store.cleanup_expired(&drafts_root);

@@ -24,6 +24,7 @@ use crate::services::import_service::{
     build_preview_rows, find_duplicate_rows, parse_csv_bytes, prefill_mapping, validate_draft,
     validate_mapping_types, ImportJobMessage, StoredImportDraft, TakenDraft,
 };
+use crate::services::upload::IMPORT_DRAFTS_DIR;
 use crate::state::AppState;
 
 /// Enforces BOTH instance configuration (`enable-import = '1'`) AND user flag (`import_feature_enabled = true`).
@@ -124,7 +125,7 @@ pub async fn upload_import(
     let temp_dir = state
         .config
         .uploads_dir
-        .join(".import_drafts")
+        .join(IMPORT_DRAFTS_DIR)
         .join(&draft_id);
 
     let archive_entries = if let Some(zip_data) = archive_bytes {
