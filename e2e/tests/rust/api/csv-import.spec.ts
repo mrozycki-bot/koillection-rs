@@ -305,7 +305,70 @@ test.describe('@api-csv-import CSV import', () => {
     expect((await client.get(url)).status()).toBe(404);
   });
 
-  test('list fields are rejected @api-csv-import', async () => {
+  test('list fields are saved as the preview shows them @api-csv-import', async () => {
+    const lines = [
+      'name,Authors',
+      'Commas,"Ann, Bób,, "',
+      'Array,"[""Herbert, Frank"", ""Ann""]"',
+      'Empty,',
+      'Empty array,[]',
+    ];
+    const expected = ['["Ann","Bób"]', '["Herbert, Frank","Ann"]', null, null];
+    const url = draftUrl(await upload(lines));
+    const draft = await (await client.get(url)).json();
+    const saved = await client.put(`${url}/mapping`, {
+      ...draft,
+      mapping: [{ ...draft.mapping[0], datumType: 'list' }],
+    });
+    expect(saved.status(), await saved.text()).toBe(200);
+
+    const preview = await (await client.get(`${url}/preview`)).json();
+    expect(preview.errors).toEqual([]);
+    expect(
+      preview.rows.map((row: { data: { value?: string }[] }) => row.data[0].value ?? null)
+    ).toEqual(expected);
+
+    expect((await client.post(`${url}/execute`, { selectedRows: [0, 1, 2, 3] })).status()).toBe(
+      202
+    );
+    const values = async () =>
+      (
+        await getPool().query(
+          `SELECT d.type, d.value FROM koi_datum d JOIN koi_item i ON i.id = d.item_id
+           WHERE i.owner_id = $1 ORDER BY i.id`,
+          [user.id]
+        )
+      ).rows;
+    await expect.poll(values).toEqual(expected.map((value) => ({ type: 'list', value })));
+
+    for (const [entry, names] of [
+      ['ann', ['Array', 'Commas']],
+      ['Bob', ['Commas']],
+      ['herbert, frank', ['Array']],
+      ['Herbert', []],
+    ] as const) {
+      const found = await client.post('/api/advanced-searches/execute', {
+        blocks: [
+          {
+            filters: [
+              {
+                type: 'datum',
+                datumLabel: 'Authors',
+                datumType: 'list',
+                operator: 'contains',
+                value: entry,
+              },
+            ],
+          },
+        ],
+      });
+      expect(found.status(), await found.text()).toBe(200);
+      const result = await found.json();
+      expect(result.items.map((item: { name: string }) => item.name).sort(), entry).toEqual(names);
+    }
+  });
+
+  test('choice lists are rejected @api-csv-import', async () => {
     const draftId = await upload(['name,Authors', 'Dune,Frank Herbert']);
     const url = `/api/collections/${collectionId}/imports/${draftId}`;
     const draft = await (await client.get(url)).json();
@@ -315,7 +378,7 @@ test.describe('@api-csv-import CSV import', () => {
         mapping: [{ ...draft.mapping[0], datumType }],
       });
 
-    const rejected = await save('list');
+    const rejected = await save('choice-list');
     expect(rejected.status()).toBe(422);
     const [violation] = (await rejected.json()).violations;
     expect(violation.propertyPath).toBe('mapping[0].datumType');

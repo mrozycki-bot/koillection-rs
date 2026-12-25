@@ -35,6 +35,19 @@ pub fn list_value_to_save(saved: Option<&str>, edited: &str) -> Option<String> {
     (!entries.is_empty()).then(|| entries_to_value(&entries))
 }
 
+/// The value to store for a list written as plain text, such as a CSV cell. `None` if it has no
+/// entries.
+///
+/// The text is a JSON array, whose entries can contain commas, or the entries separated by commas.
+/// Spaces around separated entries are removed. Blank entries are dropped in both forms.
+pub fn list_value_from_text(text: &str) -> Option<String> {
+    if serde_json::from_str::<Vec<serde_json::Value>>(text).is_ok() {
+        return list_value_to_save(None, text);
+    }
+    let entries: Vec<&str> = text.split(',').map(str::trim).collect();
+    list_value_to_save(None, &entries_to_value(&entries))
+}
+
 fn filled_entries(value: &str) -> Option<Vec<String>> {
     let mut entries = list_entries(value)?;
     entries.retain(|entry| !entry.trim().is_empty());
@@ -100,6 +113,27 @@ mod tests {
         );
         assert_eq!(list_value_to_save(Some(r#"["A"]"#), "[]"), None);
         assert_eq!(list_value_to_save(None, r#"[""]"#), None);
+    }
+
+    #[test]
+    fn plain_text_becomes_a_list() {
+        for (text, value) in [
+            ("Ann, Bob ,,Ann", Some(r#"["Ann","Bob","Ann"]"#)),
+            ("1965", Some(r#"["1965"]"#)),
+            (
+                r#"["Herbert, F."," Ann ",""]"#,
+                Some(r#"["Herbert, F."," Ann "]"#),
+            ),
+            ("[1, 2.50]", Some("[1, 2.50]")),
+            (r#"["A", "B"#, Some(r#"["[\"A\"","\"B"]"#)),
+            (r#"{"a":1}"#, Some(r#"["{\"a\":1}"]"#)),
+            ("", None),
+            (" , ", None),
+            ("[]", None),
+            (r#"[" "]"#, None),
+        ] {
+            assert_eq!(list_value_from_text(text).as_deref(), value, "{text}");
+        }
     }
 
     #[test]

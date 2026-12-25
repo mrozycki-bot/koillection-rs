@@ -1,5 +1,5 @@
 use koillection_shared::list_value::list_entries;
-use koillection_shared::{ColumnValueDto, DatumDto};
+use koillection_shared::{ColumnValueDto, DatumDto, ImportPreviewDatumDto};
 use yew::prelude::*;
 
 use crate::components::markdown::Markdown;
@@ -137,6 +137,18 @@ macro_rules! impl_from_field {
 }
 
 impl_from_field!(DatumDto, ColumnValueDto);
+
+impl<'a> From<&'a ImportPreviewDatumDto> for FieldValue<'a> {
+    fn from(field: &'a ImportPreviewDatumDto) -> Self {
+        Self {
+            datum_type: &field.datum_type,
+            value: field.value.as_deref().unwrap_or_default(),
+            currency: field.currency.as_deref(),
+            file: None,
+            original_filename: None,
+        }
+    }
+}
 
 pub fn view_field_value(field: &FieldValue, formats: &Formats) -> Html {
     let val = field.value;

@@ -223,11 +223,12 @@ impl DatumType {
     ];
 
     /// Types that a CSV column can be imported as.
-    pub const AVAILABLE_FOR_IMPORT: [Self; 10] = [
+    pub const AVAILABLE_FOR_IMPORT: [Self; 11] = [
         Self::Text,
         Self::Textarea,
         Self::Markdown,
         Self::Link,
+        Self::List,
         Self::Country,
         Self::Date,
         Self::Rating,

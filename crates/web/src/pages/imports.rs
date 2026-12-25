@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use gloo_timers::callback::Interval;
 use koillection_shared::{
-    ImportColumnMapping, ImportDraftDto, ImportExecuteRequest, ImportJobDto, ImportMappingRequest,
-    ImportPreviewDto,
+    DatumType, ImportColumnMapping, ImportDraftDto, ImportExecuteRequest, ImportJobDto,
+    ImportMappingRequest, ImportPreviewDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, HtmlInputElement, HtmlSelectElement};
@@ -11,6 +11,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::datum_display::view_field_value;
 use crate::components::layout::AppLayout;
 use crate::formats::use_formats;
 use crate::logic::import_messages::import_messages;
@@ -357,12 +358,20 @@ pub fn import_mapping_page(props: &CollectionImportDraftProps) -> Html {
                                                 </td>
                                                 <td>
                                                     <select value={col_map.datum_type.clone()} onchange={on_type_change} data-testid="mapping-datum-type-select">
-                                                        { for ["text", "textarea", "number", "price", "date", "rating", "checkbox", "country", "link"].iter().map(|t| {
+                                                        { for DatumType::AVAILABLE_FOR_IMPORT.iter().map(|t| {
+                                                            let t = t.as_str();
                                                             html! {
-                                                                <option value={*t} selected={col_map.datum_type == *t}>{ *t }</option>
+                                                                <option value={t} selected={col_map.datum_type == t}>{ t }</option>
                                                             }
                                                         }) }
                                                     </select>
+                                                    if col_map.datum_type == DatumType::List.as_str() {
+                                                        <div>
+                                                            <small class="text-muted">
+                                                                {"Separate entries with commas. For entries that contain a comma, use a JSON array: [\"Herbert, Frank\", \"Asimov, Isaac\"]"}
+                                                            </small>
+                                                        </div>
+                                                    }
                                                 </td>
                                                 <td>
                                                     <button type="button" class="btn btn-secondary btn-sm" onclick={on_remove}>{"Remove"}</button>
@@ -395,6 +404,7 @@ pub fn import_mapping_page(props: &CollectionImportDraftProps) -> Html {
 #[function_component(ImportPreviewPage)]
 pub fn import_preview_page(props: &CollectionImportDraftProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
+    let formats = use_formats();
     let preview = use_state(|| Option::<ImportPreviewDto>::None);
     let selected_rows = use_state(HashSet::<usize>::new);
     let loading = use_state(|| true);
@@ -546,6 +556,7 @@ pub fn import_preview_page(props: &CollectionImportDraftProps) -> Html {
                                         <th>{"Name"}</th>
                                         <th>{"Quantity"}</th>
                                         <th>{"Visibility"}</th>
+                                        <th>{"Data"}</th>
                                         <th>{"Tags"}</th>
                                         <th>{"Status"}</th>
                                     </tr>
@@ -584,6 +595,14 @@ pub fn import_preview_page(props: &CollectionImportDraftProps) -> Html {
                                                 </td>
                                                 <td>{ row.quantity }</td>
                                                 <td>{ &row.visibility }</td>
+                                                <td>
+                                                    { for row.data.iter().filter(|datum| datum.value.is_some()).map(|datum| html! {
+                                                        <div data-testid="import-preview-datum">
+                                                            <div class="datum-label">{ &datum.label }</div>
+                                                            { view_field_value(&datum.into(), &formats) }
+                                                        </div>
+                                                    }) }
+                                                </td>
                                                 <td>{ row.tags.join(", ") }</td>
                                                 <td>
                                                     if row.is_duplicate {

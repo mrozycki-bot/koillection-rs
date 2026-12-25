@@ -67,14 +67,29 @@ test.describe('@ui-csv-import CSV import pages', () => {
     await expect(page.getByTestId('import-job-warning')).toHaveCount(0);
   });
 
-  test('list is not offered as a field type @ui-csv-import', async ({ page }) => {
-    await openMapping(page, 'name,Authors\nDune,Frank Herbert\n');
-    const options = await page
-      .getByTestId('mapping-datum-type-select')
-      .locator('option')
-      .allTextContents();
-    expect(options).toContain('text');
-    expect(options).not.toContain('list');
+  test('list and Markdown columns can be chosen and imported @ui-csv-import', async ({ page }) => {
+    await openMapping(
+      page,
+      'name,Authors,Notes\nDune,"[""Herbert, Frank"", ""Ann""]",**Great** book\n'
+    );
+    const types = page.getByTestId('mapping-datum-type-select');
+    await expect(types.first().locator('option', { hasText: 'choice-list' })).toHaveCount(0);
+    await types.nth(0).selectOption('list');
+    await types.nth(1).selectOption('markdown');
+    await page.getByTestId('import-mapping-submit').click();
+
+    const previewed = page.getByTestId('import-preview-datum');
+    await expect(previewed).toHaveCount(2);
+    await expect(previewed.nth(0).locator('.badge')).toHaveText(['Herbert, Frank', 'Ann']);
+    await expect(previewed.nth(1).locator('strong')).toHaveText('Great');
+
+    await page.getByTestId('import-execute-submit').click();
+    await expect(page.getByTestId('import-job-status')).toHaveText('done');
+    await page.goto(`/collections/${collectionId}`);
+    await page.getByText('Dune').click();
+    const data = page.getByTestId('datum-list');
+    await expect(data.locator('.badge')).toHaveText(['Herbert, Frank', 'Ann']);
+    await expect(data.locator('strong')).toHaveText('Great');
   });
 
   test('only web addresses are previewed @ui-csv-import', async ({ page }) => {

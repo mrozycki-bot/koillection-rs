@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use chrono::{NaiveDate, NaiveDateTime, Utc};
 use futures_util::StreamExt;
 use koillection_shared::{
-    ConstraintViolation, DatumType, ImportArchiveEntryDto, ImportColumnMapping, ImportDraftDto,
-    ImportJobErrorDto, ImportPreviewDatumDto, ImportPreviewRowDto, ImportValidationErrorDto,
-    SearchNormalizer, Visibility,
+    list_entries, list_value_from_text, ConstraintViolation, DatumType, ImportArchiveEntryDto,
+    ImportColumnMapping, ImportDraftDto, ImportJobErrorDto, ImportPreviewDatumDto,
+    ImportPreviewRowDto, ImportValidationErrorDto, SearchNormalizer, Visibility,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::mpsc;
@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::api::error::ApiError;
 use crate::models::user::is_user_enabled;
 use crate::services::cached_values::recompute_user_collections_cached_values;
+use crate::services::datum_validation::compute_normalized_value;
 use crate::services::github_pages::{notify_content_changed, GitHubPagesJobMessage};
 use crate::services::image_download::{download_image, IMAGE_DOWNLOAD_LIMITS};
 use crate::services::import_archive::ExtractedArchiveEntry;
@@ -398,7 +399,7 @@ fn is_web_address(value: &str) -> bool {
         })
 }
 
-/// Rejects field types that a CSV column cannot be imported as, such as `list`.
+/// Rejects field types that a CSV column cannot be imported as, such as `image`.
 pub fn validate_mapping_types(mapping: &[ImportColumnMapping]) -> Result<(), ApiError> {
     let violations: Vec<ConstraintViolation> = mapping
         .iter()
@@ -623,36 +624,13 @@ pub fn build_preview_rows(
             let mut tags = parse_tags(get_cell(row, draft.tags_index));
             let mut data = Vec::new();
             for col_map in &draft.mapping {
-                let raw = get_cell(row, Some(col_map.column_index));
-                let (val, curr) = if col_map.datum_type == "price" {
-                    if let Some((amt, cur)) = parse_price_cell(raw) {
-                        (Some(amt), Some(cur))
-                    } else {
-                        (None, Some(owner_currency.to_string()))
-                    }
-                } else if col_map.datum_type == "country" && !raw.is_empty() {
-                    (Some(raw.to_ascii_uppercase()), None)
-                } else if raw.is_empty() {
-                    (None, None)
-                } else {
-                    (Some(raw.to_string()), None)
-                };
-
-                if col_map.create_corresponding_tags {
-                    if let Some(ref v) = val {
-                        for tag in parse_tags(v) {
-                            if !tags.contains(&tag) {
-                                tags.push(tag);
-                            }
-                        }
-                    }
-                }
-
+                let field = convert_cell(col_map, row, owner_currency);
+                add_tags(&mut tags, field.tags);
                 data.push(ImportPreviewDatumDto {
                     label: col_map.datum_label.clone(),
                     datum_type: col_map.datum_type.clone(),
-                    value: val,
-                    currency: curr,
+                    value: field.value,
+                    currency: field.currency,
                 });
             }
 
@@ -669,6 +647,65 @@ pub fn build_preview_rows(
             }
         })
         .collect()
+}
+
+/// What a cell of a custom field is saved as.
+struct ConvertedCell {
+    value: Option<String>,
+    normalized_value: Option<String>,
+    currency: Option<String>,
+    /// The tags to add to the item because of this cell
+    tags: Vec<String>,
+}
+
+/// Both the preview and the import use this, so the preview shows what is saved.
+fn convert_cell(
+    column: &ImportColumnMapping,
+    row: &[String],
+    owner_currency: &str,
+) -> ConvertedCell {
+    let raw = get_cell(row, Some(column.column_index));
+    let datum_type = DatumType::from_str(&column.datum_type).unwrap_or(DatumType::Text);
+    let mut currency = None;
+    let value = match datum_type {
+        DatumType::Price => {
+            let (amount, code) = parse_price_cell(raw).unzip();
+            currency = code.or_else(|| Some(owner_currency.to_string()));
+            amount
+        }
+        _ if raw.is_empty() => None,
+        DatumType::Country => Some(raw.to_ascii_uppercase()),
+        DatumType::List => list_value_from_text(raw),
+        _ => Some(raw.to_string()),
+    };
+
+    let tags = match value.as_deref() {
+        Some(value) if column.create_corresponding_tags => match datum_type {
+            // An entry can contain a comma
+            DatumType::List => list_entries(value)
+                .unwrap_or_default()
+                .iter()
+                .map(|entry| entry.trim().to_string())
+                .collect(),
+            _ => parse_tags(value),
+        },
+        _ => Vec::new(),
+    };
+
+    ConvertedCell {
+        normalized_value: compute_normalized_value(datum_type, value.as_deref()),
+        value,
+        currency,
+        tags,
+    }
+}
+
+fn add_tags(tags: &mut Vec<String>, new: Vec<String>) {
+    for tag in new {
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
 }
 
 fn parse_tags(raw: &str) -> Vec<String> {
@@ -1122,20 +1159,8 @@ async fn import_row(
     let mut item_tags = parse_tags(get_cell(row, job.draft.tags_index));
 
     for col_map in &job.draft.mapping {
-        let raw = get_cell(row, Some(col_map.column_index));
-        let (datum_value, currency) = if col_map.datum_type == "price" {
-            if let Some((amt, cur)) = parse_price_cell(raw) {
-                (Some(amt), Some(cur))
-            } else {
-                (None, Some(job.owner_currency.clone()))
-            }
-        } else if col_map.datum_type == "country" && !raw.is_empty() {
-            (Some(raw.to_ascii_uppercase()), None)
-        } else if raw.is_empty() {
-            (None, None)
-        } else {
-            (Some(raw.to_string()), None)
-        };
+        let field = convert_cell(col_map, row, &job.owner_currency);
+        add_tags(&mut item_tags, field.tags);
 
         let datum_vis = if Visibility::from_str(&col_map.datum_visibility).is_ok() {
             col_map.datum_visibility.as_str()
@@ -1144,7 +1169,6 @@ async fn import_row(
         };
         let datum_final_vis =
             compute_final_visibility(datum_vis, Some(&item_final_visibility)).unwrap_or("private");
-        let norm_val = datum_value.as_deref().map(SearchNormalizer::normalize);
         let datum_id = Uuid::now_v7().to_string();
 
         sqlx::query(
@@ -1159,10 +1183,10 @@ async fn import_row(
         .bind(&job.draft.owner_id)
         .bind(&col_map.datum_type)
         .bind(&col_map.datum_label)
-        .bind(&datum_value)
-        .bind(&norm_val)
+        .bind(&field.value)
+        .bind(&field.normalized_value)
         .bind(col_map.datum_position)
-        .bind(&currency)
+        .bind(&field.currency)
         .bind(datum_vis)
         .bind(&item_final_visibility)
         .bind(datum_final_vis)
@@ -1170,16 +1194,6 @@ async fn import_row(
         .execute(&mut **tx)
         .await
         .map_err(|err| format!("Failed to insert datum '{}': {err}", col_map.datum_label))?;
-
-        if col_map.create_corresponding_tags {
-            if let Some(ref val) = datum_value {
-                for tag in parse_tags(val) {
-                    if !item_tags.contains(&tag) {
-                        item_tags.push(tag);
-                    }
-                }
-            }
-        }
     }
 
     for tag_label in &item_tags {
@@ -1365,10 +1379,10 @@ mod tests {
             mapping[1].datum_type = datum_type.to_string();
             mapping
         };
-        for datum_type in ["text", "markdown", "checkbox"] {
+        for datum_type in ["text", "markdown", "list", "checkbox"] {
             assert!(validate_mapping_types(&mapping(datum_type)).is_ok());
         }
-        for datum_type in ["list", "choice-list", "image", "", "unknown"] {
+        for datum_type in ["choice-list", "image", "", "unknown"] {
             let violations = validate_mapping_types(&mapping(datum_type))
                 .unwrap_err()
                 .violations
@@ -1578,6 +1592,47 @@ mod tests {
         assert_eq!(saved, [true, false]);
         assert_eq!(images.warnings.len(), 1);
         assert_eq!(images.warnings[0].lines, [3]);
+    }
+
+    #[test]
+    fn list_cells_become_lists_and_tags() {
+        let mut draft = sample_draft(
+            "name,tags,Authors\n\
+             a,Ann,\"Ann, Bób\"\n\
+             b,,\"[\"\"Herbert, F.\"\", \"\"Ann\"\"]\"\n\
+             c,,\n",
+        );
+        draft.mapping[0].datum_type = "list".to_string();
+        draft.mapping[0].create_corresponding_tags = true;
+        assert!(validate_draft(&draft).is_empty());
+
+        let normalized: Vec<Option<String>> = draft
+            .rows
+            .iter()
+            .map(|row| convert_cell(&draft.mapping[0], row, "EUR").normalized_value)
+            .collect();
+        assert_eq!(
+            normalized,
+            [
+                Some(r#"["ann","bob"]"#.to_string()),
+                Some(r#"["herbert, f.","ann"]"#.to_string()),
+                None
+            ]
+        );
+
+        let rows = build_preview_rows(&draft, "public", "EUR", &HashSet::new());
+        let values: Vec<Option<&str>> = rows.iter().map(|r| r.data[0].value.as_deref()).collect();
+        assert_eq!(
+            values,
+            [
+                Some(r#"["Ann","Bób"]"#),
+                Some(r#"["Herbert, F.","Ann"]"#),
+                None
+            ]
+        );
+        assert_eq!(rows[0].tags, ["Ann", "Bób"]);
+        assert_eq!(rows[1].tags, ["Herbert, F.", "Ann"]);
+        assert!(rows[2].tags.is_empty());
     }
 
     #[test]

@@ -98,6 +98,10 @@ Changes that a web page of another origin sends with the login cookie are refuse
 
 **Updating from an earlier version of koillection-rs:** without `CORS_ALLOW_ORIGIN`, every origin was allowed. Now only `localhost` and `127.0.0.1` are, as in Legacy PHP. Set it if a web app on another origin uses the API, for example to `^https://app\.example\.com$`. The expression is not anchored and ignores case. Lookahead, lookbehind and backreferences are not supported, and a single `*` is not a valid expression.
 
+### List fields in CSV imports
+
+A CSV column can be imported as a `list` field, which Legacy PHP does not offer. The entries in a cell are separated by commas, and spaces around them are removed: `Ann, Bob`. If an entry contains a comma, write the cell as a JSON array: `["Herbert, Frank", "Asimov, Isaac"]`. In the CSV file itself, such cells are quoted and their quotes doubled, which spreadsheet programs do on their own. Blank entries are dropped.
+
 ### Deliberate differences from Legacy PHP
 
 For security, koillection-rs differs from Legacy PHP in these points:
