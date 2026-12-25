@@ -549,14 +549,21 @@ mod tests {
     async fn ssh_uses_the_first_address_that_answers() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let open = listener.local_addr().unwrap();
-        let closed = format!("[::1]:{}", open.port());
-        let target = checked("git@git.example.com:a", &[&closed, &open.to_string()]);
+        // Nothing listens on port 1, and the system never hands it out to other tests
+        let closed = "[::1]:1";
+        let target = checked("git@git.example.com:a", &[closed, &open.to_string()]);
         assert_eq!(target.ssh_address().await, Ok(open.ip()));
 
-        drop(listener);
+        // Bound without listening, this socket refuses connections and keeps its port from others.
+        // Dropping the listener would not do: a child process that another test starts at that
+        // moment can hold a copy of it, and the port would still answer.
+        let refusing = tokio::net::TcpSocket::new_v4().unwrap();
+        refusing.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let refused = refusing.local_addr().unwrap().to_string();
+        let target = checked("git@git.example.com:a", &[closed, &refused]);
         assert_eq!(target.ssh_address().await, Err(GitError::Unreachable));
         // A single address is left to ssh
-        let single = checked("git@git.example.com:a", &[&closed]);
+        let single = checked("git@git.example.com:a", &[closed]);
         assert_eq!(single.ssh_address().await, Ok("::1".parse().unwrap()));
     }
 }
