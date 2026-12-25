@@ -6,6 +6,7 @@ pub struct ItemNameGuesser;
 impl ItemNameGuesser {
     /// Given existing item names in a collection, guesses the next sequential name if all items
     /// follow a consistent `<prefix><digits><optional-suffix>` pattern (at most one numeric group).
+    /// Unlike Legacy PHP, the number keeps its leading zeros: `Issue 010` follows `Issue 009`.
     pub fn guess(existing_names: &[String]) -> Option<String> {
         let first = existing_names.first()?;
         let digits_re = Regex::new(r"\d+").ok()?;
@@ -19,7 +20,8 @@ impl ItemNameGuesser {
         let prefix = pattern_parts[0];
         let suffix = pattern_parts[1];
 
-        let mut highest_value: i64 = 0;
+        // The highest number and how many digits it is written with
+        let mut highest: (i64, usize) = (0, 0);
         for name in existing_names {
             let rest = name.strip_prefix(prefix)?;
             let numeric_str = rest.strip_suffix(suffix)?;
@@ -27,12 +29,12 @@ impl ItemNameGuesser {
                 return None;
             }
             let value = numeric_str.parse::<i64>().ok()?;
-            if value > highest_value {
-                highest_value = value;
-            }
+            highest = highest.max((value, numeric_str.len()));
         }
 
-        Some(format!("{prefix}{}{suffix}", highest_value + 1))
+        let (value, width) = highest;
+        let next = value.checked_add(1)?;
+        Some(format!("{prefix}{next:0width$}{suffix}"))
     }
 }
 
@@ -60,6 +62,24 @@ mod tests {
             ItemNameGuesser::guess(&names),
             Some("Vol 11 (JP)".to_string())
         );
+    }
+
+    #[test]
+    fn keeps_leading_zeros() {
+        for (names, next) in [
+            (&["Issue 009"][..], "Issue 010"),
+            (&["Issue 099"], "Issue 100"),
+            (&["Issue 999"], "Issue 1000"),
+            (&["Issue 9"], "Issue 10"),
+            (&["Issue 000"], "Issue 001"),
+            (&["Issue 08 (JP)", "Issue 09 (JP)"], "Issue 10 (JP)"),
+            // The highest number decides
+            (&["Issue 001", "Issue 2"], "Issue 3"),
+            (&["Issue 1", "Issue 002"], "Issue 003"),
+        ] {
+            let names: Vec<String> = names.iter().map(ToString::to_string).collect();
+            assert_eq!(ItemNameGuesser::guess(&names).as_deref(), Some(next));
+        }
     }
 
     #[test]
