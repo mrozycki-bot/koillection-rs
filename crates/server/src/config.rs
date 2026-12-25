@@ -1,6 +1,9 @@
 use std::env;
 use std::path::PathBuf;
 
+use anyhow::Context;
+use sqlx::postgres::PgConnectOptions;
+
 use crate::api::client_address::{TrustedProxies, TrustedProxiesError};
 use crate::api::request_security::{RequestSecurity, RequestSecurityError};
 use crate::services::ssrf::AllowedLocalServers;
@@ -151,14 +154,26 @@ impl AppConfig {
         TrustedProxies::new(self.trusted_proxies.as_deref())
     }
 
-    pub fn database_url(&self) -> String {
-        if let Some(ref url) = self.database_url_override {
-            return url.clone();
+    /// `DATABASE_URL`, or else the separate settings. Those are used as they are, without a URL in
+    /// between, in which characters such as `@` or `/` in a password would have a meaning.
+    pub fn database_options(&self) -> anyhow::Result<PgConnectOptions> {
+        if let Some(url) = &self.database_url_override {
+            return url.parse().context("DATABASE_URL is not valid");
         }
-        format!(
-            "postgresql://{}:{}@{}:{}/{}",
-            self.db_user, self.db_password, self.db_host, self.db_port, self.db_name
-        )
+        let mut options = PgConnectOptions::new()
+            .host(&self.db_host)
+            .port(self.db_port);
+        // An empty setting leaves the choice to the standard variables of PostgreSQL, as in a URL
+        if !self.db_user.is_empty() {
+            options = options.username(&self.db_user);
+        }
+        if !self.db_password.is_empty() {
+            options = options.password(&self.db_password);
+        }
+        if !self.db_name.is_empty() {
+            options = options.database(&self.db_name);
+        }
+        Ok(options)
     }
 }
 
@@ -238,6 +253,53 @@ pub fn parse_port(frankenphp_server_name: Option<&str>, port_env: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlx::ConnectOptions;
+
+    #[test]
+    fn database_settings_may_contain_special_characters() {
+        let mut config = AppConfig::from_env();
+        config.database_url_override = None;
+        config.db_host = "db.example".to_string();
+        config.db_port = 5433;
+        config.db_name = "my/data?base".to_string();
+        config.db_user = "ko:i@home".to_string();
+        for (password, encoded) in [
+            ("p@ss", "p%40ss"),
+            ("p/ss", "p%2Fss"),
+            ("p:ss", "p%3Ass"),
+            ("p#ss", "p%23ss"),
+            ("p%ss", "p%25ss"),
+            ("p%40ss", "p%2540ss"),
+            ("p ss ", "p%20ss%20"),
+            ("p?ss", "p%3Fss"),
+        ] {
+            config.db_password = password.to_string();
+            let options = config.database_options().expect(password);
+            assert_eq!(options.get_host(), "db.example");
+            assert_eq!(options.get_port(), 5433);
+            assert_eq!(options.get_database(), Some("my/data?base"));
+            assert_eq!(options.get_username(), "ko:i@home");
+
+            // The options show the password only as a part of a URL, which needs a plain user
+            let url = options.username("koi").to_url_lossy();
+            assert_eq!(url.password(), Some(encoded), "{password}");
+        }
+    }
+
+    #[test]
+    fn database_url_replaces_the_separate_settings() {
+        let mut config = AppConfig::from_env();
+        config.db_host = "ignored".to_string();
+        config.database_url_override = Some("postgresql://koi:p%40ss@db.example/books".to_string());
+        let options = config.database_options().expect("valid URL");
+        assert_eq!(options.get_host(), "db.example");
+        assert_eq!(options.get_username(), "koi");
+        assert_eq!(options.get_database(), Some("books"));
+        assert_eq!(options.to_url_lossy().password(), Some("p%40ss"));
+
+        config.database_url_override = Some("no-database".to_string());
+        assert!(config.database_options().is_err());
+    }
 
     #[test]
     fn accepts_only_an_app_secret_that_is_not_public() {

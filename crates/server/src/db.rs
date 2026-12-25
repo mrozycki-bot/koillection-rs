@@ -1,6 +1,6 @@
 use anyhow::Context;
 use koillection_shared::LegacyDbIncompatibleDto;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
 
 /// Minimum legacy Koillection Doctrine migration timestamp supported for direct upgrade (Koillection 1.7.0).
@@ -20,10 +20,12 @@ pub enum DbConnectResult {
 ///
 /// If an existing pre-1.7.0 legacy Koillection database is detected, returns
 /// `DbConnectResult::LegacyIncompatible` without running any migrations so the database is untouched.
-pub async fn connect_and_migrate_checked(database_url: &str) -> anyhow::Result<DbConnectResult> {
+pub async fn connect_and_migrate_checked(
+    options: PgConnectOptions,
+) -> anyhow::Result<DbConnectResult> {
     let pool = PgPoolOptions::new()
         .max_connections(16)
-        .connect(database_url)
+        .connect_with(options)
         .await
         .context("Failed to connect to PostgreSQL")?;
 
@@ -40,8 +42,8 @@ pub async fn connect_and_migrate_checked(database_url: &str) -> anyhow::Result<D
 }
 
 /// Connects to PostgreSQL and runs migrations, failing with an error if a pre-1.7.0 legacy DB is detected.
-pub async fn connect_and_migrate(database_url: &str) -> anyhow::Result<PgPool> {
-    match connect_and_migrate_checked(database_url).await? {
+pub async fn connect_and_migrate(options: PgConnectOptions) -> anyhow::Result<PgPool> {
+    match connect_and_migrate_checked(options).await? {
         DbConnectResult::Ready(pool) => Ok(pool),
         DbConnectResult::LegacyIncompatible(info) => anyhow::bail!("{}", info.message),
     }

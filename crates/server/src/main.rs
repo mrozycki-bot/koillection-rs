@@ -36,7 +36,7 @@ async fn main() -> anyhow::Result<()> {
         Commands::RefreshCachedValues => {
             init_cli_tracing();
             let config = AppConfig::from_env();
-            let pool = db::connect_and_migrate(&config.database_url()).await?;
+            let pool = db::connect_and_migrate(config.database_options()?).await?;
             let report = run_refresh_cached_values(&pool).await?;
             tracing::info!(
                 users = report.users_refreshed,
@@ -50,7 +50,7 @@ async fn main() -> anyhow::Result<()> {
         Commands::RegenerateThumbnails => {
             init_cli_tracing();
             let config = AppConfig::from_env();
-            let pool = db::connect_and_migrate(&config.database_url()).await?;
+            let pool = db::connect_and_migrate(config.database_options()?).await?;
             let report = run_regenerate_thumbnails(&pool, &config.uploads_dir).await?;
             tracing::info!(
                 processed = report.processed,
@@ -64,7 +64,7 @@ async fn main() -> anyhow::Result<()> {
         Commands::RegenerateLogs => {
             init_cli_tracing();
             let config = AppConfig::from_env();
-            let pool = db::connect_and_migrate(&config.database_url()).await?;
+            let pool = db::connect_and_migrate(config.database_options()?).await?;
             let report = run_regenerate_logs(&pool).await?;
             tracing::info!(
                 created_logs = report.created_logs,
@@ -76,7 +76,7 @@ async fn main() -> anyhow::Result<()> {
         Commands::CleanUp { dry_run } => {
             init_cli_tracing();
             let config = AppConfig::from_env();
-            let pool = db::connect_and_migrate(&config.database_url()).await?;
+            let pool = db::connect_and_migrate(config.database_options()?).await?;
             let report = run_clean_up(&pool, &config.uploads_dir, dry_run).await?;
             tracing::info!(
                 db_referenced = report.db_referenced_count,
@@ -159,7 +159,7 @@ async fn run_serve() -> anyhow::Result<()> {
         )
     })?;
 
-    let pool = match db::connect_and_migrate_checked(&config.database_url()).await? {
+    let pool = match db::connect_and_migrate_checked(config.database_options()?).await? {
         db::DbConnectResult::Ready(pool) => pool,
         db::DbConnectResult::LegacyIncompatible(info) => {
             tracing::error!(

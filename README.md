@@ -25,7 +25,7 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 | `JWT_PASSPHRASE` | *(empty)* | Passphrase used to decrypt/encrypt the RSA JWT private key. |
 | `JWT_SECRET_KEY` | `%kernel.project_dir%/config/jwt/private.pem` | Supports legacy `%kernel.project_dir%` placeholder. |
 | `JWT_PUBLIC_KEY` | `%kernel.project_dir%/config/jwt/public.pem` | Supports legacy `%kernel.project_dir%` placeholder. |
-| `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` | `localhost` / `5432` / `koillection` / `postgres` / `password` | Standard Koillection PostgreSQL connection vars (or `DATABASE_URL`). |
+| `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` | `localhost` / `5432` / `koillection` / `postgres` / `password` | Standard Koillection PostgreSQL connection vars (or `DATABASE_URL`). They are used exactly as written, so a password may contain any characters. Only in `DATABASE_URL` do characters such as `@` or `/` have to be percent-encoded. **If you percent-encoded `DB_PASSWORD` for an earlier version, set the plain password when you update.** |
 | `DB_DRIVER` / `DB_VERSION` | *(ignored)* | Gracefully tolerated for drop-in `docker-compose.yml` compatibility. |
 | `LISTEN_ADDR` | `0.0.0.0` | IP address to bind the HTTP listener on (e.g. `127.0.0.1` behind a reverse proxy). |
 | `FRANKENPHP_SERVER_NAME` | `:80` | Parsed for `:PORT` (defaults to `:80`). **HTTP-only in Rust**: TLS/HTTPS termination is handled by an external reverse proxy (Caddy, Nginx, Traefik, etc.). |
