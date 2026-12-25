@@ -3,9 +3,9 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use koillection_shared::{
-    CollectionDto, DatumLabelOptionDto, Feature, ItemDto, SearchBlockDto, SearchCreateRequest,
-    SearchDto, SearchExecuteRequest, SearchFilterDto, SearchFilterType, SearchOperator,
-    SearchUpdateRequest, TagDto,
+    CollectionDto, DatumLabelOptionDto, DisplayConfigurationDto, Feature, ItemDto, SearchBlockDto,
+    SearchCreateRequest, SearchDto, SearchExecuteRequest, SearchFilterDto, SearchFilterType,
+    SearchOperator, SearchUpdateRequest, TagDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
@@ -15,17 +15,49 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::country_select::CountrySelect;
+use crate::components::entry_table::EntryRow;
 use crate::components::features::use_feature;
 use crate::components::form_state::{
     list_or_warning, unlisted_option, use_page_open, view_load_error, view_loading, view_warnings,
     UNLISTED_ENTRY,
 };
 use crate::components::layout::AppLayout;
+use crate::components::list_options::{ListOptionsFields, OptionsOf};
+use crate::logic::display_settings::{changed_mode_patch, ListOptions, DEFAULT_DISPLAY_MODE};
 use crate::logic::search_builder::{
     default_block, default_filter, effective_operator, loaded_blocks, offered_types, remove_block,
     remove_filter, set_datum_field, set_filter_type, set_operator,
 };
+use crate::pages::collection_detail::{render_items_grid, render_items_list};
+use crate::pages::item_detail::delete_item_request;
 use crate::router::Route;
+
+/// The found items with the display settings that were chosen when the search was started.
+#[derive(Clone, PartialEq)]
+struct Results {
+    items: Vec<ItemDto>,
+    display_mode: String,
+    options: ListOptions,
+}
+
+/// Searches with the columns that the display settings need.
+async fn search_items(
+    blocks: Vec<SearchBlockDto>,
+    display_mode: String,
+    options: ListOptions,
+) -> Result<Results, String> {
+    let columns = if display_mode == "list" {
+        options.columns.clone()
+    } else {
+        Vec::new()
+    };
+    let found = api::execute_advanced_search(&SearchExecuteRequest { blocks, columns }).await?;
+    Ok(Results {
+        items: found.items,
+        display_mode,
+        options,
+    })
+}
 
 #[derive(Properties, PartialEq, Default)]
 pub struct AdvancedSearchProps {
@@ -52,7 +84,11 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
 
     let search_name = use_state(String::new);
     let blocks = use_state(|| vec![default_block(true)]);
-    let results = use_state(|| Option::<Vec<ItemDto>>::None);
+    // As stored, to send only what was changed
+    let saved_config = use_state(DisplayConfigurationDto::default);
+    let display_mode = use_state(|| DEFAULT_DISPLAY_MODE.to_string());
+    let options = use_state(|| ListOptions::from(&DisplayConfigurationDto::default()));
+    let results = use_state(|| Option::<Results>::None);
     let error = use_state(|| Option::<String>::None);
     let notice = use_state(|| Option::<String>::None);
     let running = use_state(|| false);
@@ -66,6 +102,9 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
         let datum_labels = datum_labels.clone();
         let search_name = search_name.clone();
         let blocks = blocks.clone();
+        let saved_config = saved_config.clone();
+        let display_mode = display_mode.clone();
+        let options = options.clone();
         let results = results.clone();
         let loading = loading.clone();
         let load_error = load_error.clone();
@@ -102,18 +141,24 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                     tags.set(all_tags);
                     datum_labels.set(labels);
                     load_warnings.set(warnings);
+                    let config = match &saved {
+                        Ok(Some(saved)) => saved.display_configuration.clone(),
+                        _ => DisplayConfigurationDto::default(),
+                    };
+                    display_mode.set(config.display_mode.clone());
+                    options.set((&config).into());
+                    saved_config.set(config.clone());
                     loading.set(false);
                     match saved {
                         Ok(Some(saved)) => {
                             search_name.set(saved.name);
                             let loaded_blocks = loaded_blocks(saved.blocks);
                             blocks.set(loaded_blocks.clone());
-                            let payload = SearchExecuteRequest {
-                                blocks: loaded_blocks,
-                            };
-                            let found = api::execute_advanced_search(&payload).await;
+                            let options = ListOptions::from(&config);
+                            let found =
+                                search_items(loaded_blocks, config.display_mode, options).await;
                             if let Some(found) = found.ok().filter(|_| !outdated.get()) {
-                                results.set(Some(found.items));
+                                results.set(Some(found));
                             }
                         }
                         Ok(None) => {
@@ -146,8 +191,17 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
         })
     };
 
+    let on_mode_change = {
+        let display_mode = display_mode.clone();
+        Callback::from(move |e: Event| {
+            display_mode.set(e.target_unchecked_into::<HtmlSelectElement>().value());
+        })
+    };
+
     let on_execute = {
         let blocks = blocks.clone();
+        let display_mode = display_mode.clone();
+        let options = options.clone();
         let results = results.clone();
         let error = error.clone();
         let notice = notice.clone();
@@ -157,16 +211,18 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
             running.set(true);
             error.set(None);
             notice.set(None);
-            let payload = SearchExecuteRequest {
-                blocks: (*blocks).clone(),
-            };
+            let search = search_items(
+                (*blocks).clone(),
+                (*display_mode).clone(),
+                (*options).clone(),
+            );
             let results = results.clone();
             let error = error.clone();
             let running = running.clone();
             spawn_local(async move {
-                match api::execute_advanced_search(&payload).await {
-                    Ok(resp) => {
-                        results.set(Some(resp.items));
+                match search.await {
+                    Ok(found) => {
+                        results.set(Some(found));
                         running.set(false);
                     }
                     Err(err) => {
@@ -182,6 +238,9 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
         let current_id = current_id.clone();
         let search_name = search_name.clone();
         let blocks = blocks.clone();
+        let saved_config = saved_config.clone();
+        let display_mode = display_mode.clone();
+        let options = options.clone();
         let saved_searches = saved_searches.clone();
         let results = results.clone();
         let error = error.clone();
@@ -198,6 +257,14 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
             error.set(None);
             notice.set(None);
             let cur_blocks = (*blocks).clone();
+            let cur_mode = (*display_mode).clone();
+            let cur_options = (*options).clone();
+            let patch = cur_options.add_changes(
+                &(&*saved_config).into(),
+                changed_mode_patch(&saved_config.display_mode, &cur_mode).unwrap_or_default(),
+            );
+            let display_configuration = (patch != Default::default()).then_some(patch);
+            let saved_config = saved_config.clone();
             let cur_id = current_id.clone();
             let saved_searches = saved_searches.clone();
             let results = results.clone();
@@ -213,6 +280,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                         &SearchUpdateRequest {
                             name: Some(name),
                             blocks: Some(cur_blocks.clone()),
+                            display_configuration,
                         },
                     )
                     .await
@@ -220,21 +288,19 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                     api::create_advanced_search(&SearchCreateRequest {
                         name,
                         blocks: cur_blocks.clone(),
+                        display_configuration,
                     })
                     .await
                 };
 
                 match save_res {
                     Ok(saved) => {
+                        saved_config.set(saved.display_configuration);
                         if let Ok(list) = api::fetch_advanced_searches().await {
                             saved_searches.set(list);
                         }
-                        if let Ok(exec) = api::execute_advanced_search(&SearchExecuteRequest {
-                            blocks: cur_blocks,
-                        })
-                        .await
-                        {
-                            results.set(Some(exec.items));
+                        if let Ok(found) = search_items(cur_blocks, cur_mode, cur_options).await {
+                            results.set(Some(found));
                         }
                         notice.set(Some(format!("Saved search \"{}\".", saved.name)));
                         running.set(false);
@@ -281,6 +347,23 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                     }
                 },
             )));
+        })
+    };
+
+    let on_delete_item = {
+        let results = results.clone();
+        let confirm = confirm.clone();
+        Callback::from(move |row: EntryRow| {
+            let results = results.clone();
+            let id = row.id.clone();
+            let on_deleted = Callback::from(move |()| {
+                let mut remaining = (*results).clone();
+                if let Some(remaining) = &mut remaining {
+                    remaining.items.retain(|item| item.id != id);
+                }
+                results.set(remaining);
+            });
+            confirm.set(Some(delete_item_request(&row.id, &row.name, on_deleted)));
         })
     };
 
@@ -371,6 +454,19 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                                 )
                             }) }
 
+                            <div class="form-group">
+                                <label for="advanced-search-mode">{"Display Mode"}</label>
+                                <select id="advanced-search-mode" onchange={on_mode_change}>
+                                    <option value="grid" selected={*display_mode == "grid"}>{"Grid"}</option>
+                                    <option value="list" selected={*display_mode == "list"}>{"List"}</option>
+                                </select>
+                            </div>
+                            <ListOptionsFields
+                                title="Results List"
+                                list={OptionsOf::SearchResults}
+                                {options}
+                            />
+
                             <div class="form-actions">
                                 <button
                                     type="button"
@@ -401,22 +497,20 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                         </form>
                         }
 
-                        if let Some(ref items) = *results {
+                        if let Some(Results { items, display_mode, options }) = &*results {
                             <section class="search-results" data-testid="advanced-search-results">
                                 <h3>{ format!("Results ({})", items.len()) }</h3>
                                 if items.is_empty() {
                                     <div class="empty-state">{"No items matched your filters."}</div>
+                                } else if display_mode == "list" {
+                                    { render_items_list(
+                                        items,
+                                        options.clone(),
+                                        |id| Route::ItemDetail { id },
+                                        Some(on_delete_item),
+                                    ) }
                                 } else {
-                                    <div class="card-grid">
-                                        { for items.iter().map(|item| {
-                                            html! {
-                                                <Link<Route> to={Route::ItemDetail { id: item.id.clone() }} classes="entity-card">
-                                                    <div class="entity-card-title">{ &item.name }</div>
-                                                    <div class="entity-card-meta">{ format!("Qty: {}", item.quantity) }</div>
-                                                </Link<Route>>
-                                            }
-                                        }) }
-                                    </div>
+                                    { render_items_grid(items, options.show_item_quantities) }
                                 }
                             </section>
                         }

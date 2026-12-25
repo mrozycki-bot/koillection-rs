@@ -479,6 +479,13 @@ body {
   overflow-wrap: break-word;
 }
 
+.entity-table .table-thumb {
+  display: block;
+  width: 2.5rem;
+  height: 2.5rem;
+  object-fit: cover;
+}
+
 .table-actions {
   display: flex;
   gap: 0.4rem;

@@ -20,6 +20,8 @@ The first start of a new version checks once whether search can find all names a
 
 Names are sorted like in Legacy PHP: numbers in them count by value, so "Volume 2" comes before "Volume 10". For this, the first start of a new version adds the collation `koi_natural` to the database. It needs no special rights, and Legacy PHP does not notice it. PostgreSQL must be built with ICU, as the official images are. Without ICU the server works too, but sorts names alphabetically.
 
+The headings that you choose for your collections and for the lists of a collection or tag are shown to visitors of your public pages. Older versions showed fixed headings there.
+
 ### Environment Variables
 
 | Variable | Default | Notes |

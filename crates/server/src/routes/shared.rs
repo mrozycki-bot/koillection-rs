@@ -29,6 +29,7 @@ use crate::routes::collections::{
     COLLECTION_SELECT_COLUMNS,
 };
 use crate::routes::data::DATUM_SELECT_COLUMNS;
+use crate::routes::display_configurations::display_configuration_or_default;
 use crate::routes::items::{ITEM_SELECT_COLUMNS, ITEM_SELECT_COLUMNS_ALIASED};
 use crate::routes::photos::PHOTO_SELECT_COLUMNS;
 use crate::routes::tags::{TAG_SELECT_COLUMNS, TAG_SELECT_COLUMNS_ALIASED};
@@ -789,8 +790,12 @@ pub async fn get_shared_tag(
     let list = ItemList::Tag(&tag_id);
     let item_rows = visible_items(&state.pool, &owner_id, list, &vis).await?;
 
+    let config_id = tag_row.trimmed_items_dc_id();
+    let config = display_configuration_or_default(&state.pool, config_id.as_deref()).await?;
+
     Ok(Json(SharedTagDetailDto {
         tag: tag_row.to_dto(),
+        items_label: config.label,
         items: item_rows.iter().map(public_item).collect(),
     }))
 }

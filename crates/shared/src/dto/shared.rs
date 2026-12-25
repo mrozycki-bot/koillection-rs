@@ -52,6 +52,8 @@ pub struct SharedItemDetailDto {
 #[serde(rename_all = "camelCase")]
 pub struct SharedTagDetailDto {
     pub tag: TagDto,
+    /// Heading of the items that the owner has chosen.
+    pub items_label: Option<String>,
     pub items: Vec<ItemDto>,
 }
 

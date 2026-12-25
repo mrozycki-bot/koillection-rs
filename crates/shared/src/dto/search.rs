@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AlbumDto, CollectionDto, ItemDto, TagDto, WishlistDto};
+use crate::{
+    AlbumDto, CollectionDto, DisplayConfigurationDto, DisplayConfigurationPatch, ItemDto, TagDto,
+    WishlistDto,
+};
 
 /// Global quick search results grouped by entity type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -112,6 +115,8 @@ pub struct SearchDto {
     pub name: String,
     pub number_of_results: Option<i64>,
     pub blocks: Vec<SearchBlockDto>,
+    /// How the results are shown.
+    pub display_configuration: DisplayConfigurationDto,
 }
 
 /// Request payload for `POST /api/advanced-searches`.
@@ -121,6 +126,8 @@ pub struct SearchCreateRequest {
     pub name: String,
     #[serde(default)]
     pub blocks: Vec<SearchBlockDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_configuration: Option<DisplayConfigurationPatch>,
 }
 
 /// Request payload for `PUT /api/advanced-searches/{id}`.
@@ -131,6 +138,9 @@ pub struct SearchUpdateRequest {
     pub name: Option<String>,
     #[serde(default)]
     pub blocks: Option<Vec<SearchBlockDto>>,
+    /// Settings that are left out keep their value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_configuration: Option<DisplayConfigurationPatch>,
 }
 
 /// Request payload for `POST /api/advanced-searches/execute`.
@@ -139,6 +149,9 @@ pub struct SearchUpdateRequest {
 pub struct SearchExecuteRequest {
     #[serde(default)]
     pub blocks: Vec<SearchBlockDto>,
+    /// Names of the fields whose values the results need.
+    #[serde(default)]
+    pub columns: Vec<String>,
 }
 
 /// Response payload for executing an Advanced Item Search.

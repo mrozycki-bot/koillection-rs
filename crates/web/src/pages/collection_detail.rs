@@ -587,7 +587,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
     }
 }
 
-fn render_items_grid(items: &[ItemDto], show_quantities: bool) -> Html {
+pub fn render_items_grid(items: &[ItemDto], show_quantities: bool) -> Html {
     html! {
         <div class="entity-grid" data-testid="items-grid">
             { for items.iter().map(|item| {

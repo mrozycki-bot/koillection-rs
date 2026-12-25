@@ -363,26 +363,25 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
                                 <table class="entity-table" data-testid="tag-items-list">
                                     <thead>
                                         <tr>
+                                            <th aria-label="Image" />
                                             <th>{"Name"}</th>
-                                            <th>{"Quantity"}</th>
-                                            <th>{"Visibility"}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         { for items.iter().map(|it| {
                                             let iid = it.id.clone();
+                                            let thumb = it.image_small_thumbnail.as_ref().or(it.image.as_ref());
                                             html! {
                                                 <tr>
+                                                    <td>
+                                                        if let Some(img) = thumb {
+                                                            <img loading="lazy" src={format!("/{img}")} alt="" class="table-thumb" />
+                                                        }
+                                                    </td>
                                                     <td>
                                                         <Link<Route> to={Route::ItemDetail { id: iid }}>
                                                             { &it.name }
                                                         </Link<Route>>
-                                                    </td>
-                                                    <td>{ it.quantity }</td>
-                                                    <td>
-                                                        <span class={format!("badge badge-{}", it.final_visibility)}>
-                                                            { &it.final_visibility }
-                                                        </span>
                                                     </td>
                                                 </tr>
                                             }

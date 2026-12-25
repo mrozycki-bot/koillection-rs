@@ -4,16 +4,21 @@ use axum::extract::{Path, State};
 use axum::Json;
 use http::StatusCode;
 use koillection_shared::{
-    ConstraintViolation, DatumLabelOptionDto, SearchBlockDto, SearchCreateRequest, SearchDto,
-    SearchExecuteRequest, SearchExecuteResponse, SearchFilterDto, SearchUpdateRequest,
+    ConstraintViolation, DatumLabelOptionDto, ItemDto, SearchBlockDto, SearchCreateRequest,
+    SearchDto, SearchExecuteRequest, SearchExecuteResponse, SearchFilterDto, SearchUpdateRequest,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::api::error::ApiError;
 use crate::auth::extractor::AuthUser;
+use crate::models::display_configuration::DisplayConfigurationRow;
 use crate::models::search::{SearchBlockRow, SearchFilterRow, SearchRow};
+use crate::routes::display_configurations::{
+    apply_display_configuration_patch, insert_display_configuration, DC_SELECT_COLUMNS,
+};
 use crate::services::advanced_search::{build_advanced_search_query, execute_advanced_search};
+use crate::services::column_values::add_column_values;
 use crate::state::AppState;
 
 /// `GET /api/advanced-searches`
@@ -90,11 +95,16 @@ pub async fn create_advanced_search(
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
+    let config =
+        insert_display_configuration(&mut tx, owner_id, payload.display_configuration.as_ref())
+            .await?;
+
     sqlx::query(
         "INSERT INTO koi_search (id, display_configuration_id, owner_id, name, number_of_results) \
-         VALUES ($1, NULL, $2, $3, $4)",
+         VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(&search_id)
+    .bind(&config.id)
     .bind(owner_id)
     .bind(name)
     .bind(number_of_results)
@@ -115,6 +125,7 @@ pub async fn create_advanced_search(
             name: name.to_string(),
             number_of_results: Some(number_of_results),
             blocks: persisted_blocks,
+            display_configuration: config.to_dto(),
         }),
     ))
 }
@@ -162,15 +173,15 @@ pub async fn update_advanced_search(
         &state.pool,
         vec![SearchRow {
             id: search_id.clone(),
-            display_configuration_id: existing.display_configuration_id,
+            display_configuration_id: existing.display_configuration_id.clone(),
             owner_id: existing.owner_id,
             name: Some(new_name.clone()),
             number_of_results: existing.number_of_results,
         }],
     )
     .await?;
-    let current_blocks = current_hydrated.remove(0).blocks;
-    let target_blocks = payload.blocks.unwrap_or(current_blocks);
+    let current = current_hydrated.remove(0);
+    let target_blocks = payload.blocks.unwrap_or(current.blocks);
 
     // Validate and re-run to update result count
     build_advanced_search_query(owner_id, &target_blocks)?;
@@ -190,6 +201,29 @@ pub async fn update_advanced_search(
         .execute(&mut *tx)
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let display_configuration = match (
+        &payload.display_configuration,
+        &existing.display_configuration_id,
+    ) {
+        (None, _) => current.display_configuration,
+        (Some(patch), Some(config_id)) => {
+            apply_display_configuration_patch(&mut tx, config_id, patch)
+                .await?
+                .to_dto()
+        }
+        // Older versions saved searches without a configuration
+        (Some(patch), None) => {
+            let config = insert_display_configuration(&mut tx, owner_id, Some(patch)).await?;
+            sqlx::query("UPDATE koi_search SET display_configuration_id = $1 WHERE id = $2")
+                .bind(&config.id)
+                .bind(&search_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+            config.to_dto()
+        }
+    };
 
     // Replace blocks and filters
     sqlx::query(
@@ -218,6 +252,7 @@ pub async fn update_advanced_search(
         name: new_name,
         number_of_results: Some(number_of_results),
         blocks: persisted_blocks,
+        display_configuration,
     }))
 }
 
@@ -230,17 +265,15 @@ pub async fn delete_advanced_search(
     let owner_id = auth.user.id.trim();
     let search_id = id.trim();
 
-    let exists: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM koi_search WHERE id = $1 AND owner_id = $2")
-            .bind(search_id)
-            .bind(owner_id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    if exists.is_none() {
-        return Err(ApiError::not_found("Saved search not found"));
-    }
+    let config_id: Option<String> = sqlx::query_scalar(
+        "SELECT display_configuration_id FROM koi_search WHERE id = $1 AND owner_id = $2",
+    )
+    .bind(search_id)
+    .bind(owner_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
+    .ok_or_else(|| ApiError::not_found("Saved search not found"))?;
 
     let mut tx = state
         .pool
@@ -270,6 +303,14 @@ pub async fn delete_advanced_search(
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
+    if let Some(config_id) = config_id {
+        sqlx::query("DELETE FROM koi_display_configuration WHERE id = $1")
+            .bind(config_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    }
+
     tx.commit()
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
@@ -284,8 +325,7 @@ pub async fn execute_adhoc_search(
     Json(payload): Json<SearchExecuteRequest>,
 ) -> Result<Json<SearchExecuteResponse>, ApiError> {
     let owner_id = auth.user.id.trim();
-    let rows = execute_advanced_search(&state.pool, owner_id, &payload.blocks).await?;
-    let items: Vec<_> = rows.into_iter().map(|r| r.to_dto()).collect();
+    let items = found_items(&state.pool, owner_id, &payload.blocks, &payload.columns).await?;
     let total_items = items.len();
     Ok(Json(SearchExecuteResponse { items, total_items }))
 }
@@ -313,8 +353,8 @@ pub async fn execute_saved_search(
     let mut hydrated = hydrate_searches(&state.pool, vec![row]).await?;
     let search = hydrated.remove(0);
 
-    let rows = execute_advanced_search(&state.pool, owner_id, &search.blocks).await?;
-    let items: Vec<_> = rows.into_iter().map(|r| r.to_dto()).collect();
+    let columns = search.display_configuration.shown_columns();
+    let items = found_items(&state.pool, owner_id, &search.blocks, columns).await?;
     let total_items = items.len();
 
     let _ = sqlx::query("UPDATE koi_search SET number_of_results = $1 WHERE id = $2")
@@ -324,6 +364,18 @@ pub async fn execute_saved_search(
         .await;
 
     Ok(Json(SearchExecuteResponse { items, total_items }))
+}
+
+async fn found_items(
+    pool: &PgPool,
+    owner_id: &str,
+    blocks: &[SearchBlockDto],
+    columns: &[String],
+) -> Result<Vec<ItemDto>, ApiError> {
+    let rows = execute_advanced_search(pool, owner_id, blocks).await?;
+    let mut items: Vec<ItemDto> = rows.into_iter().map(|r| r.to_dto()).collect();
+    add_column_values(pool, owner_id, &mut items, columns, None).await?;
+    Ok(items)
 }
 
 /// `GET /api/advanced-searches/datum-labels`
@@ -485,16 +537,37 @@ async fn hydrate_searches(pool: &PgPool, rows: Vec<SearchRow>) -> Result<Vec<Sea
             });
     }
 
+    let config_ids: Vec<&str> = rows
+        .iter()
+        .filter_map(|s| s.display_configuration_id.as_deref())
+        .collect();
+    let config_rows: Vec<DisplayConfigurationRow> = sqlx::query_as(&format!(
+        "SELECT {DC_SELECT_COLUMNS} FROM koi_display_configuration WHERE id = ANY($1)"
+    ))
+    .bind(&config_ids)
+    .fetch_all(pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    let configs: HashMap<&str, &DisplayConfigurationRow> = config_rows
+        .iter()
+        .map(|config| (config.id.as_str(), config))
+        .collect();
+
     Ok(rows
         .into_iter()
         .map(|s| {
             let sid = s.trimmed_id();
+            let config = s
+                .display_configuration_id
+                .as_deref()
+                .and_then(|id| configs.get(id));
             let blocks = blocks_by_search.remove(&sid).unwrap_or_default();
             SearchDto {
                 id: sid,
                 name: s.name.unwrap_or_default(),
                 number_of_results: s.number_of_results,
                 blocks,
+                display_configuration: config.map(|c| c.to_dto()).unwrap_or_default(),
             }
         })
         .collect())

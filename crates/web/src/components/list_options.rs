@@ -1,10 +1,11 @@
 use js_sys::wasm_bindgen::JsCast;
+use koillection_shared::DatumType;
 use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
 use crate::api;
 use crate::components::page_task::spawn_page_task;
-use crate::logic::columns::{move_column, selectable_columns, toggle_column};
+use crate::logic::columns::{move_column, selectable_columns, toggle_column, unique_columns};
 use crate::logic::display_settings::ListOptions;
 
 /// The list that the options belong to.
@@ -15,6 +16,7 @@ pub enum OptionsOf {
     Subcollections(String),
     /// With the id of the collection
     Items(String),
+    SearchResults,
 }
 
 #[derive(Properties, PartialEq)]
@@ -39,7 +41,7 @@ const QUANTITIES: Switch = ("Show item quantities", |o| &mut o.show_item_quantit
 pub fn list_options_fields(props: &ListOptionsFieldsProps) -> Html {
     let options = &props.options;
     let switches: &[Switch] = match props.list {
-        OptionsOf::Items(_) => &[VISIBILITY, ACTIONS, QUANTITIES],
+        OptionsOf::Items(_) | OptionsOf::SearchResults => &[VISIBILITY, ACTIONS, QUANTITIES],
         _ => &[VISIBILITY, ACTIONS, CHILDREN, ITEMS],
     };
     html! {
@@ -94,6 +96,19 @@ fn column_picker(props: &ColumnPickerProps) -> Html {
                         api::fetch_children_available_columns(id).await
                     }
                     OptionsOf::Items(id) => api::fetch_items_available_columns(id).await,
+                    OptionsOf::SearchResults => {
+                        api::fetch_datum_label_options().await.map(|fields| {
+                            let names: Vec<String> = fields
+                                .into_iter()
+                                .filter(|field| {
+                                    DatumType::AVAILABLE_AS_COLUMN
+                                        .contains(&field.datum_type.as_str())
+                                })
+                                .map(|field| field.label)
+                                .collect();
+                            unique_columns(&names)
+                        })
+                    }
                 };
                 match result {
                     Ok(names) => available.set(selectable_columns(&names, &available)),

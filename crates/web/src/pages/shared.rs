@@ -50,6 +50,11 @@ pub struct SharedTagItemProps {
     pub item_id: String,
 }
 
+/// The heading of a list that the owner has chosen.
+fn chosen_label(label: &Option<String>) -> Option<&str> {
+    label.as_deref().filter(|label| !label.is_empty())
+}
+
 #[function_component(SharedProfilePage)]
 pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
     let profile = use_state(|| None::<SharedProfileDto>);
@@ -98,7 +103,11 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
             } else if let Some(ref prof) = *profile {
                 <div data-testid="shared-profile-page">
                     <div class="page-header">
-                        <h2>{ format!("{}'s Collections", prof.username) }</h2>
+                        <h2>
+                            { chosen_label(&prof.collections_display_configuration.label)
+                                .map(String::from)
+                                .unwrap_or_else(|| format!("{}'s Collections", prof.username)) }
+                        </h2>
                         { view_counters(
                             &CollectionCountersDto {
                                 collections: prof.collections_count as i64,
@@ -247,7 +256,10 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
                     }
 
                     if !children.is_empty() {
-                        <h3 style="margin: 1rem 0 0.5rem;">{"Sub-collections"}</h3>
+                        <h3 style="margin: 1rem 0 0.5rem;">
+                            { chosen_label(&d.collection.children_display_configuration.label)
+                                .unwrap_or("Sub-collections") }
+                        </h3>
                         if d.collection.children_display_configuration.display_mode == "list" {
                             { render_collections_list(
                                 &children,
@@ -287,7 +299,10 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
 
                     // A filter hides the lists in which it finds nothing
                     if !items.is_empty() || filter.typed().trim().is_empty() {
-                        <h3 style="margin: 1rem 0 0.5rem;">{"Items"}</h3>
+                        <h3 style="margin: 1rem 0 0.5rem;">
+                            { chosen_label(&d.collection.items_display_configuration.label)
+                                .unwrap_or("Items") }
+                        </h3>
                         if items.is_empty() {
                             <div class="empty-state">{"No visible items in this collection."}</div>
                         } else if d.collection.items_display_configuration.display_mode == "list" {
@@ -672,6 +687,9 @@ pub fn shared_tag_detail_page(props: &SharedResourceProps) -> Html {
                     if let Some(ref desc) = d.tag.description {
                         <p style="margin-bottom:1rem;">{ desc }</p>
                     }
+                    <h3 style="margin: 1rem 0 0.5rem;">
+                        { chosen_label(&d.items_label).unwrap_or("Items") }
+                    </h3>
                     if d.items.is_empty() {
                         <div class="empty-state">{"No visible items with this tag."}</div>
                     } else {
