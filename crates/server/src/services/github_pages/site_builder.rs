@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::services::github_pages::image_metadata::{detect, remove_metadata, DETECT_BYTES};
 use crate::services::github_pages::page_time::time_element;
+use crate::services::github_pages::site_sync::list_files;
 use crate::services::github_pages::video_metadata;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1301,7 +1302,17 @@ pub fn build_static_site(
         files_written: files_written + assets.copied_count(),
         skipped_non_public: options.skipped_non_public,
         skipped_files: assets.skipped,
+        site_size: Some(site_size(out_dir)?),
     })
+}
+
+/// The size of all files of the site in bytes.
+fn site_size(out_dir: &Path) -> Result<u64, String> {
+    list_files(out_dir)?
+        .iter()
+        .map(|file| fs::metadata(out_dir.join(file)).map(|metadata| metadata.len()))
+        .sum::<io::Result<u64>>()
+        .map_err(|e| format!("Failed to read the size of the site: {e}"))
 }
 
 struct NavContext<'a> {
@@ -2549,6 +2560,13 @@ mod tests {
             assert!(site
                 .page("items/item-1")
                 .contains("<dt>Empty</dt><dd></dd>"));
+            // The images are smaller without their metadata
+            let paths = list_files(site.out.path()).unwrap();
+            let published = paths
+                .iter()
+                .map(|path| fs::read(site.out.path().join(path)).unwrap().len() as u64)
+                .sum();
+            assert_eq!(site.stats.site_size, Some(published));
         }
     }
 
@@ -2611,6 +2629,28 @@ mod tests {
             fs::read(media.join("u1_sound.mp3")).unwrap(),
             b"ID3 unchanged"
         );
+    }
+
+    #[test]
+    fn the_size_of_the_site_counts_every_file_once() {
+        let uploads = tempfile::tempdir().unwrap();
+        fs::create_dir(uploads.path().join("u1")).unwrap();
+        fs::write(uploads.path().join("u1/a.pdf"), vec![b'x'; 100_000]).unwrap();
+        let size = |files: &[(&str, &str)]| {
+            let out = tempfile::tempdir().unwrap();
+            let no_photo = (None, None);
+            let stats = export(ImageMode::Full, uploads.path(), out.path(), no_photo, files);
+            stats.site_size.unwrap()
+        };
+        let none = size(&[]);
+        let once = size(&[("uploads/u1/a.pdf", "a.pdf")]);
+        let twice = size(&[
+            ("uploads/u1/a.pdf", "a.pdf"),
+            ("/uploads/u1/a.pdf", "b.pdf"),
+        ]);
+        assert!((100_000..110_000).contains(&(once - none)));
+        // Only the page gets larger
+        assert!((1..1000).contains(&(twice - once)));
     }
 
     #[test]

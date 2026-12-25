@@ -14,6 +14,10 @@ pub const GITHUB_PAGES_DEFAULT_MAX_FILE_SIZE_MIB: i32 = 100;
 /// The largest value of `maxFileSizeMib`, 10 GiB.
 pub const GITHUB_PAGES_MAX_FILE_SIZE_MIB_LIMIT: i32 = 10 * 1024;
 
+/// The largest site that GitHub Pages publishes, "1 GB" in its documentation. Counted as the
+/// smaller of the two meanings, so that the warning is never too late.
+pub const GITHUB_PAGES_MAX_SITE_SIZE: u64 = 1_000_000_000;
+
 /// A file that an export left out, and why.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +42,9 @@ pub struct GitHubPagesExportStatsDto {
     /// Missing in the stored summaries of older versions.
     #[serde(default)]
     pub skipped_files: Vec<GitHubPagesSkippedFileDto>,
+    /// The size of all files of the site in bytes. Missing in the stored summaries of older versions.
+    #[serde(default)]
+    pub site_size: Option<u64>,
 }
 
 /// Public representation of a user's GitHub Pages export configuration.

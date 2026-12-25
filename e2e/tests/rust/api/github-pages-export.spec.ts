@@ -21,7 +21,10 @@ interface ExportResult {
   lastExportStatus: string | null;
   lastExportCommit: string | null;
   lastExportError: string | null;
-  lastExportStats: { skippedFiles: { name: string; reason: string }[] } | null;
+  lastExportStats: {
+    skippedFiles: { name: string; reason: string }[];
+    siteSize: number | null;
+  } | null;
 }
 
 interface TriggerResult {
@@ -1298,6 +1301,11 @@ test.describe('@api-github-export GitHub Pages export', () => {
     for (const file of media) {
       expect(repo.file(file).length).toBe(video.length);
     }
+    // Everything but the file of the seed and the list that the export writes for itself
+    const others = ['old.html', '.koillection-exported-files.json'];
+    const site = [...repo.files().keys()].filter((file) => !others.includes(file));
+    const size = site.reduce((sum, file) => sum + repo.file(file).length, 0);
+    expect(result.lastExportStats?.siteSize).toBe(size);
     expect(repo.content()).not.toMatch(/SECRET|12\.3456/);
 
     await serveSite(page, repo);

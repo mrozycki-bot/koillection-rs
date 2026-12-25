@@ -62,6 +62,8 @@ Videos are not encoded again. The published file has the same size and quality, 
 
 The GitHub Pages export includes the videos of items and collections. Older versions left them out, so **the next export publishes videos that were not public before.** Files over the maximum file size, a setting on the export page, are left out and listed there, and so are files that are missing on the disk. The default is 100 MiB, because GitHub refuses larger files.
 
+The export page shows the size of the exported site after each export, and warns if it is over 1 GB. [GitHub Pages does not publish larger sites](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits). The warning does not stop the export, because other servers may allow more. Files in the repository that the export did not create are not counted.
+
 Outgoing requests for scraping do not use a proxy: `HTTP_PROXY` and similar variables are ignored, because the address checks cannot hold when a proxy makes the connection.
 
 ### Application secret

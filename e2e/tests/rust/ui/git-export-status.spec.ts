@@ -8,7 +8,7 @@ test.afterAll(async () => {
 });
 
 // Legacy PHP has no GitHub Pages export, so these run against koillection-rs only.
-test('the export page explains metadata and lists skipped files @ui-git-export-status', async ({
+test('the export page explains metadata, lists skipped files and warns about large sites @ui-git-export-status', async ({
   page,
   request,
 }) => {
@@ -46,6 +46,17 @@ test('the export page explains metadata and lists skipped files @ui-git-export-s
   const status = page.getByTestId('gh-status-card');
   await expect(status).toContainText('9 files written');
   await expect(page.getByTestId('gh-skipped-files')).toHaveCount(0);
+  const size = page.getByTestId('gh-site-size');
+  const sizeWarning = page.getByTestId('gh-site-size-warning');
+  await expect(size).toHaveCount(0);
+
+  await storeStats({ ...stats, siteSize: 1_000_000_000 });
+  await status.getByRole('button', { name: 'Refresh' }).click();
+  await expect(size).toHaveText('953.67 MiB');
+  await storeStats({ ...stats, siteSize: 5 * 1024 ** 3 });
+  await status.getByRole('button', { name: 'Refresh' }).click();
+  await expect(size).toContainText('5.00 GiB');
+  await expect(sizeWarning).toContainText('over 1 GB');
 
   const skipped = { name: 'Beach (a.jpg)', reason: 'The image is damaged' };
   await storeStats({ ...stats, skippedFiles: [skipped] });

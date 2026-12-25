@@ -4,7 +4,8 @@ use gloo_timers::future::TimeoutFuture;
 use koillection_shared::{
     AlbumDto, CollectionDto, Feature, GitHubPagesConfigDto, GitHubPagesVisibilityCheckRequest,
     GitHubPagesVisibilityCheckResponse, UpdateGitHubPagesConfigRequest, VisibilityWarningItemDto,
-    WishlistDto, GITHUB_PAGES_MAX_FILE_SIZE_MIB_LIMIT, GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION,
+    WishlistDto, GITHUB_PAGES_MAX_FILE_SIZE_MIB_LIMIT, GITHUB_PAGES_MAX_SITE_SIZE,
+    GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Element, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
@@ -20,6 +21,7 @@ use crate::components::form_state::{
 use crate::components::host_key_card::{HostKeyCard, UnconfirmedHostKey};
 use crate::components::layout::AppLayout;
 use crate::formats::use_formats;
+use crate::logic::format::format_bytes;
 use crate::logic::github_pages_labels::{sends_token_unencrypted, status_label, warning_label};
 use crate::router::Route;
 
@@ -1371,6 +1373,17 @@ pub fn github_pages_export_page() -> Html {
                                             stats.albums, stats.photos, stats.files_written, stats.skipped_non_public
                                         ) }
                                     </dd>
+                                    if let Some(size) = stats.site_size {
+                                        <dt class="text-muted">{"Site Size"}</dt>
+                                        <dd data-testid="gh-site-size">
+                                            { format_bytes(size) }
+                                            if size > GITHUB_PAGES_MAX_SITE_SIZE {
+                                                <div style="color:#b91c1c;" data-testid="gh-site-size-warning">
+                                                    {"GitHub Pages does not publish sites over 1 GB (954 MiB), so the site may be missing or outdated there although the export succeeded. Other servers may allow more. To make the site smaller, lower the maximum file size, publish thumbnails only or select less content."}
+                                                </div>
+                                            }
+                                        </dd>
+                                    }
                                     if !stats.skipped_files.is_empty() {
                                         <dt class="text-muted">{"Skipped Files"}</dt>
                                         <dd data-testid="gh-skipped-files">
