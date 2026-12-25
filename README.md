@@ -16,6 +16,8 @@ A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/ben
 
 `koillection-rs` is designed to be a direct drop-in replacement for an existing Koillection v1.9.1 PostgreSQL deployment: point the container at your existing PostgreSQL database, `/uploads` volume, and JWT keypair.
 
+The first start of a new version checks once whether search can find all names and field values, and corrects databases that come from Koillection before 1.9.1. There, search missed names with accents. The server can be used meanwhile, but until this is done, search may still miss some of them. The log says when it is complete.
+
 ### Environment Variables
 
 | Variable | Default | Notes |

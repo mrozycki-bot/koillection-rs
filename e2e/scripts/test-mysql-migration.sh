@@ -581,8 +581,18 @@ INSERT INTO koi_search_block (id, search_id, \`condition\`) VALUES
 INSERT INTO koi_search_filter (id, block_id, \`condition\`, type, datum_label, datum_type, operator, value) VALUES
     ('01950000-0000-7000-8000-000000000952', '01950000-0000-7000-8000-000000000951', 'and', 'datum', 'Publisher', 'text', 'equal', 'Square');
 
+-- Sources from before Koillection 1.9.1 do not have the normalized columns
+SET NAMES utf8mb4;
+UPDATE koi_wishlist SET name = 'Wünsche';
+ALTER TABLE koi_wishlist DROP COLUMN normalized_name;
+
 SET FOREIGN_KEY_CHECKS = 1;
 SQL
+
+# As if koillection-rs already ran on the target database, with other data
+docker exec "${PG_CTR}" psql -U postgres -d koillection -v ON_ERROR_STOP=1 \
+    -c "$(cat "${ROOT_DIR}/migrations/0009_data_upgrades.sql")" \
+    -c "INSERT INTO koi_data_upgrade VALUES ('search-columns', NOW())" >/dev/null
 
 echo "=== [MySQL Migration Test] 4/5: Running koillection-rs migrate-from-mysql ==="
 docker run --rm --network "${NET_NAME}" "${IMAGE_NAME}" \
@@ -694,5 +704,19 @@ import sys, json
 d = json.load(sys.stdin)
 assert d["totalItems"] == 2, d
 '
+
+# 5. Verify that the server filled the missing normalized column
+for _ in $(seq 1 30); do
+    WISHLIST_NAME="$(docker exec "${PG_CTR}" psql -U postgres -d koillection -tAc "SELECT normalized_name FROM koi_wishlist")"
+    if [ -n "${WISHLIST_NAME}" ]; then
+        break
+    fi
+    sleep 1
+done
+if [ "${WISHLIST_NAME}" != "wunsche" ]; then
+    echo "FAIL: The normalized name of the wishlist is '${WISHLIST_NAME}', expected 'wunsche'" >&2
+    exit 1
+fi
+echo "PASS: Names from a source without normalized columns are found by search."
 
 echo "=== MySQL -> PostgreSQL Migration Test PASSED 100%! ==="

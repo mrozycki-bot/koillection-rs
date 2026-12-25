@@ -186,6 +186,31 @@ php_priced_item "${PRICED_CHILD_ID}" 2 .99 EUR
 php_priced_item "${PRICED_CHILD_ID}" 2 500 JPY
 php_priced_item "${PRICED_ID}" 1 0.50 EUR
 
+# Names and values with accents. Legacy PHP fills the normalized columns that search uses.
+php_create collections '{"title":"Éclairs"}' >/dev/null
+ACCENT_ITEM_ID="$(php_create items "{\"name\":\"Crème Brûlée\",\"quantity\":1,\"collection\":\"/api/collections/${COL_ID}\"}")"
+php_create data "{\"type\":\"text\",\"label\":\"Place\",\"value\":\"Zürich\",\"item\":\"/api/items/${ACCENT_ITEM_ID}\"}" >/dev/null
+php_create data "{\"type\":\"list\",\"label\":\"Names\",\"value\":\"[\\\"Élan\\\",\\\"Straße/Ø\\\"]\",\"item\":\"/api/items/${ACCENT_ITEM_ID}\"}" >/dev/null
+php_create tags '{"label":"Déjà vu"}' >/dev/null
+php_create albums '{"title":"Fête"}' >/dev/null
+php_create wishlists '{"name":"Noël"}' >/dev/null
+
+# Arguments are more columns to show
+search_columns() {
+    docker exec "${PG_CID}" psql -At -U postgres -d koillection -c "
+        SELECT 'collection', id, normalized_title $1 FROM koi_collection
+        UNION ALL SELECT 'item', id, normalized_name $1 FROM koi_item
+        UNION ALL SELECT 'datum', id, normalized_value $1 FROM koi_datum
+        UNION ALL SELECT 'tag', id, normalized_label $1 FROM koi_tag
+        UNION ALL SELECT 'album', id, normalized_title $1 FROM koi_album
+        UNION ALL SELECT 'wishlist', id, normalized_name $1 FROM koi_wishlist
+        ORDER BY 1, 2"
+}
+PHP_SEARCH_COLUMNS="$(search_columns "")"
+for EXPECTED in eclairs 'creme brulee' zurich '["elan","strasse/ø"]' 'deja vu' fete noel; do
+    grep -qF "|${EXPECTED}" <<<"${PHP_SEARCH_COLUMNS}"
+done
+
 # xmin changes whenever a row is written, even with the same values
 collection_totals() {
     docker exec "${PG_CID}" psql -At -U postgres -d koillection -c \
@@ -497,6 +522,85 @@ expect_exports "repo_url <> '' AND owner_id <> '${USER_ID}'" \
 docker exec "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection -c "
     DELETE FROM koi_github_pages_config WHERE owner_id = '${USER_ID}'"
 echo "PASS: Waiting and interrupted exports ran once after a restart."
+
+echo "=== [Drop-In Test] Extra: Filling the search columns of a database from before Koillection 1.9.1 ==="
+wait_for_search_columns() {
+    for _ in $(seq 1 30); do
+        if [ "$(docker exec "${PG_CID}" psql -At -U postgres -d koillection \
+            -c "SELECT COUNT(*) FROM koi_data_upgrade WHERE name = 'search-columns'")" = "1" ]; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "ERROR: The search columns were not completed"
+    return 1
+}
+expect_search_columns() { # expected, actual, message
+    if [ "$1" != "$2" ]; then
+        echo "ERROR: $3 (< expected, > actual)"
+        diff <(echo "$1") <(echo "$2") || true
+        exit 1
+    fi
+}
+wait_for_search_columns
+expect_search_columns "${PHP_SEARCH_COLUMNS}" "$(search_columns "")" "The search columns of Legacy PHP changed"
+
+# Without the columns and the record of applied migrations, the next start sees an old database
+docker stop "${RUST_CID}" >/dev/null
+docker exec "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection -c "
+    DROP TABLE _sqlx_migrations, koi_data_upgrade;
+    ALTER TABLE koi_collection DROP COLUMN normalized_title;
+    ALTER TABLE koi_item DROP COLUMN normalized_name;
+    ALTER TABLE koi_datum DROP COLUMN normalized_value;
+    ALTER TABLE koi_tag DROP COLUMN normalized_label;
+    ALTER TABLE koi_album DROP COLUMN normalized_title;
+    ALTER TABLE koi_wishlist DROP COLUMN normalized_name"
+UPDATE_TIMES="$(docker exec "${PG_CID}" psql -At -U postgres -d koillection \
+    -c "SELECT id, updated_at FROM koi_item ORDER BY id")"
+LOG_COUNT="$(docker exec "${PG_CID}" psql -At -U postgres -d koillection -c "SELECT COUNT(*) FROM koi_log")"
+restart_rust
+wait_for_search_columns
+expect_search_columns "${PHP_SEARCH_COLUMNS}" "$(search_columns "")" "The search columns differ from those of Legacy PHP"
+test "${UPDATE_TIMES}" = "$(docker exec "${PG_CID}" psql -At -U postgres -d koillection \
+    -c "SELECT id, updated_at FROM koi_item ORDER BY id")"
+test "${LOG_COUNT}" = "$(docker exec "${PG_CID}" psql -At -U postgres -d koillection -c "SELECT COUNT(*) FROM koi_log")"
+FOUND_ITEMS="$(curl -sf "http://localhost:8082/api/items?name=creme%20brulee" \
+    -H "Authorization: Bearer ${RUST_TOKEN}" \
+    -H 'Accept: application/ld+json' \
+    | python3 -c 'import sys, json; print([m["name"] for m in json.load(sys.stdin)["member"]])')"
+test "${FOUND_ITEMS}" = "['Crème Brûlée']"
+echo "PASS: The search columns of an old database are filled as by Legacy PHP."
+
+# The next start changes nothing, not even when it checks all rows again. After an interruption,
+# it corrects what is left.
+# Every start writes the totals of albums and wishlists.
+written_rows() {
+    search_columns ", xmin" | grep -v '^album\|^wishlist'
+}
+WRITTEN_ROWS="$(written_rows)"
+restart_rust
+expect_search_columns "${WRITTEN_ROWS}" "$(written_rows)" "A second start wrote rows"
+docker exec "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection -c "DELETE FROM koi_data_upgrade"
+restart_rust
+wait_for_search_columns
+expect_search_columns "${WRITTEN_ROWS}" "$(written_rows)" "Checking the search columns wrote correct rows"
+
+# A user renames the item while the server wants to correct the old name
+docker exec "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection \
+    -c "UPDATE koi_item SET normalized_name = LOWER(name)" -c "DELETE FROM koi_data_upgrade"
+docker exec "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection -c "
+    BEGIN;
+    UPDATE koi_item SET name = 'Flambé', normalized_name = 'flambe' WHERE id = '${ACCENT_ITEM_ID}';
+    SELECT pg_sleep(12);
+    COMMIT" >/dev/null &
+RENAME_PID=$!
+sleep 1
+restart_rust
+test "$(docker exec "${PG_CID}" psql -At -U postgres -d koillection -c "SELECT COUNT(*) FROM koi_data_upgrade")" = "0"
+wait "${RENAME_PID}"
+wait_for_search_columns
+expect_search_columns "${PHP_SEARCH_COLUMNS/creme brulee/flambe}" "$(search_columns "")" "The search columns after a simultaneous change"
+echo "PASS: The search columns are filled once, and changes at the same time are kept."
 
 echo "=== [Drop-In Test] Extra: Verifying APP_SECRET handling at startup ==="
 RUST_IMAGE="$(docker inspect -f '{{.Image}}' "${RUST_CID}")"

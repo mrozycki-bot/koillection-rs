@@ -19,6 +19,7 @@ pub mod item_name_guesser;
 pub mod logging;
 pub mod metrics;
 pub mod scraper_engine;
+pub mod search_columns;
 pub mod source_address;
 pub mod ssrf;
 pub mod statistics;

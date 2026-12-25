@@ -8,6 +8,8 @@ use sqlx::mysql::{MySqlPoolOptions, MySqlRow};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Postgres, QueryBuilder, Row, ValueRef};
 
+use crate::services::search_columns::SEARCH_COLUMNS_UPGRADE;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PgColType {
     Text,
@@ -280,6 +282,14 @@ pub async fn run_migrate_from_mysql(
             rows: count,
         });
     }
+
+    // The next start of the server has to check the copied normalized columns. An old source does
+    // not have them at all.
+    sqlx::query("DELETE FROM koi_data_upgrade WHERE name = $1")
+        .bind(SEARCH_COLUMNS_UPGRADE)
+        .execute(&mut *pg_tx)
+        .await
+        .context("Failed to request a check of the normalized columns")?;
 
     // 4. Reset any serial/identity sequences in PostgreSQL
     let seq_cols: Vec<(String, String)> = sqlx::query_as(

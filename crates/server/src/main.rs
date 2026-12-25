@@ -19,6 +19,7 @@ use koillection_server::services::github_pages::run_github_pages_worker;
 use koillection_server::services::import_service::{
     fail_interrupted_imports, run_draft_cleanup_task, ImportDraftStore, ImportWorker,
 };
+use koillection_server::services::search_columns::fill_search_columns_once;
 use koillection_server::state::AppState;
 use tokio::sync::mpsc;
 use tracing_subscriber::layer::SubscriberExt;
@@ -215,6 +216,9 @@ async fn run_serve() -> anyhow::Result<()> {
             tracing::warn!(error = %err, "Startup refresh-cached-values failed");
         }
     }
+
+    // Not awaited, because a large database can take a while
+    tokio::spawn(fill_search_columns_once(pool.clone()));
 
     let import_drafts = Arc::new(ImportDraftStore::new());
     let (import_tx, import_rx) = mpsc::channel(64);
