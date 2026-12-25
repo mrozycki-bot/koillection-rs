@@ -257,6 +257,50 @@ test.describe('@ui-features Switched-off features', () => {
     await expect(page.getByTestId('item-detail')).toBeVisible();
   });
 
+  test('the advanced search offers tags only if they are switched on @ui-features', async ({
+    page,
+  }) => {
+    await create('/api/items', { name: 'Solaris', collection });
+    const saved = await client.post('/api/advanced-searches', {
+      name: 'Space',
+      blocks: [{ filters: [{ type: 'tag', operator: 'equal', value: id(tag) }] }],
+    });
+    expect(saved.ok(), await saved.text()).toBe(true);
+    const search = `/advanced-searches/${(await saved.json()).id}`;
+    const condition = page.locator('.search-filter-row');
+    const types = condition.first().locator('select').first();
+    await login(page);
+
+    await page.goto('/advanced-item-search');
+    await expect(types.locator('option')).toHaveText(['Name', 'Collection', 'Tag', 'Datum']);
+    await setUserFeatures('alice', ['tags'], false);
+    await page.goto('/advanced-item-search');
+    await expect(types.locator('option')).toHaveText(['Name', 'Collection', 'Datum']);
+
+    // The saved condition stays, but a second one cannot be added
+    await page.goto(search.replace('advanced-searches', 'advanced-item-search'));
+    await expect(types).toHaveValue('tag');
+    await expect(condition.first().locator('select').last()).toHaveValue(id(tag));
+    const results = page.getByTestId('advanced-search-results').locator('.entity-card-title');
+    await expect(results).toHaveText(['Dune']);
+    await page.getByRole('button', { name: '+ Add Filter' }).click();
+    await expect(condition.last().locator('select').nth(1).locator('option')).toHaveText([
+      'Name',
+      'Collection',
+      'Datum',
+    ]);
+    await condition.last().getByRole('button', { name: '×' }).click();
+    await expect(condition).toHaveCount(1);
+
+    await page.getByTestId('advanced-search-name-input').fill('Outer space');
+    await page.getByTestId('advanced-search-save-btn').click();
+    await expect(page.getByText('Saved search "Outer space".')).toBeVisible();
+    await expect(results).toHaveText(['Dune']);
+    const { blocks } = await (await client.get(`/api${search}`)).json();
+    expect(blocks[0].filters).toHaveLength(1);
+    expect(blocks[0].filters[0]).toMatchObject({ type: 'tag', operator: 'equal', value: id(tag) });
+  });
+
   test('saving the export keeps hidden wishlists and albums selected @ui-features', async ({
     page,
   }) => {

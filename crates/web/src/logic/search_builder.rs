@@ -57,6 +57,17 @@ pub fn effective_operator(filter: &SearchFilterDto, allowed: &[SearchOperator]) 
         .unwrap_or(SearchOperator::Equal)
 }
 
+/// What a filter can search in. With tags switched off, only existing tag filters keep that choice.
+pub fn offered_types(current: SearchFilterType, tags_enabled: bool) -> Vec<SearchFilterType> {
+    let is_offered = |filter_type: &SearchFilterType| {
+        *filter_type != SearchFilterType::Tag || tags_enabled || current == SearchFilterType::Tag
+    };
+    SearchFilterType::ALL
+        .into_iter()
+        .filter(is_offered)
+        .collect()
+}
+
 /// Changes what a filter searches in. A datum filter starts on `first_datum`, if there is one.
 pub fn set_filter_type(
     filter: &mut SearchFilterDto,
@@ -287,6 +298,16 @@ mod tests {
             .collect();
         assert_eq!(values, [Some("0"), Some("0"), Some("1"), None, Some("")]);
         assert_eq!(loaded_blocks(Vec::new()), [default_block(true)]);
+    }
+
+    #[test]
+    fn only_existing_filters_offer_tags_that_are_switched_off() {
+        let offers_tags =
+            |current, enabled| offered_types(current, enabled).contains(&SearchFilterType::Tag);
+        assert!(offers_tags(SearchFilterType::Name, true));
+        assert!(!offers_tags(SearchFilterType::Name, false));
+        assert!(offers_tags(SearchFilterType::Tag, false));
+        assert_eq!(offered_types(SearchFilterType::Name, false).len(), 3);
     }
 
     #[test]

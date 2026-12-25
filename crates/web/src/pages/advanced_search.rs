@@ -3,9 +3,9 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use koillection_shared::{
-    CollectionDto, DatumLabelOptionDto, ItemDto, SearchBlockDto, SearchCreateRequest, SearchDto,
-    SearchExecuteRequest, SearchFilterDto, SearchFilterType, SearchOperator, SearchUpdateRequest,
-    TagDto,
+    CollectionDto, DatumLabelOptionDto, Feature, ItemDto, SearchBlockDto, SearchCreateRequest,
+    SearchDto, SearchExecuteRequest, SearchFilterDto, SearchFilterType, SearchOperator,
+    SearchUpdateRequest, TagDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
@@ -14,13 +14,15 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::features::use_feature;
 use crate::components::form_state::{
-    list_or_warning, use_page_open, view_load_error, view_loading, view_warnings,
+    list_or_warning, unlisted_option, use_page_open, view_load_error, view_loading, view_warnings,
+    UNLISTED_ENTRY,
 };
 use crate::components::layout::AppLayout;
 use crate::logic::search_builder::{
-    default_block, default_filter, effective_operator, loaded_blocks, remove_block, remove_filter,
-    set_datum_field, set_filter_type, set_operator,
+    default_block, default_filter, effective_operator, loaded_blocks, offered_types, remove_block,
+    remove_filter, set_datum_field, set_filter_type, set_operator,
 };
 use crate::router::Route;
 
@@ -34,6 +36,7 @@ pub struct AdvancedSearchProps {
 pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
     let page_open = use_page_open();
+    let tags_enabled = use_feature(Feature::Tags);
     let current_id = props.search_id.clone();
 
     // The builder is hidden until the saved search is loaded, so that it cannot be overwritten
@@ -362,6 +365,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                                     &blocks,
                                     &collections,
                                     &tags,
+                                    tags_enabled,
                                     &datum_labels,
                                 )
                             }) }
@@ -429,6 +433,7 @@ fn render_block(
     blocks: &UseStateHandle<Vec<SearchBlockDto>>,
     collections: &[CollectionDto],
     tags: &[TagDto],
+    tags_enabled: bool,
     datum_labels: &[DatumLabelOptionDto],
 ) -> Html {
     let on_block_cond_change = {
@@ -486,7 +491,7 @@ fn render_block(
             </div>
 
             { for block.filters.iter().enumerate().map(|(f_idx, filter)| {
-                render_filter(b_idx, f_idx, filter, blocks, collections, tags, datum_labels)
+                render_filter((b_idx, f_idx), filter, blocks, collections, tags, tags_enabled, datum_labels)
             }) }
 
             <button type="button" class="btn btn-secondary btn-xs" onclick={on_add_filter}>
@@ -497,12 +502,12 @@ fn render_block(
 }
 
 fn render_filter(
-    b_idx: usize,
-    f_idx: usize,
+    (b_idx, f_idx): (usize, usize),
     filter: &SearchFilterDto,
     blocks: &UseStateHandle<Vec<SearchBlockDto>>,
     collections: &[CollectionDto],
     tags: &[TagDto],
+    tags_enabled: bool,
     datum_labels: &[DatumLabelOptionDto],
 ) -> Html {
     let filter_type =
@@ -618,7 +623,7 @@ fn render_filter(
             }
 
             <select value={filter_type.as_str()} onchange={on_type_change}>
-                { for SearchFilterType::ALL.iter().map(|ft| {
+                { for offered_types(filter_type, tags_enabled).iter().map(|ft| {
                     html! {
                         <option value={ft.as_str()} selected={*ft == filter_type}>
                             { ft.display_label() }
@@ -666,6 +671,11 @@ fn render_filter(
                 } else if filter_type == SearchFilterType::Tag {
                     <select value={current_val.clone()} onchange={on_value_select}>
                         <option value="">{"Select tag..."}</option>
+                        { unlisted_option(
+                            current_val.as_str(),
+                            tags.iter().map(|t| t.id.as_str()),
+                            UNLISTED_ENTRY,
+                        ) }
                         { for tags.iter().map(|t| {
                             html! {
                                 <option value={t.id.clone()} selected={t.id == current_val}>
