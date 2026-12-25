@@ -4,9 +4,10 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
-use koillection_shared::{list_entries, GitHubPagesExportStatsDto, GitHubPagesSkippedFileDto};
+use koillection_shared::{
+    shown_list_entries, GitHubPagesExportStatsDto, GitHubPagesSkippedFileDto,
+};
 use serde::Serialize;
-use serde_json::value::RawValue;
 
 use crate::services::github_pages::image_metadata::{detect, remove_metadata, DETECT_BYTES};
 use crate::services::github_pages::page_time::time_element;
@@ -1522,9 +1523,7 @@ fn render_data_table(
 
 /// Several entries as a list and a single one as plain text, like Legacy PHP.
 fn render_list(value: &str) -> String {
-    let entries = list_entries(value)
-        .or_else(|| text_and_number_entries(value))
-        .unwrap_or_else(|| vec![value.to_string()]);
+    let entries = shown_list_entries(value);
     match entries.as_slice() {
         [] => String::new(),
         [entry] => esc_lines(entry),
@@ -1536,22 +1535,6 @@ fn render_list(value: &str) -> String {
             format!("<ul class=\"datum-entries\">{entries}</ul>")
         }
     }
-}
-
-/// Entries of a JSON array of texts and numbers. Numbers stay as they are written, so that large
-/// ones keep all digits. `None` if there is any other entry.
-fn text_and_number_entries(value: &str) -> Option<Vec<String>> {
-    serde_json::from_str::<Vec<&RawValue>>(value)
-        .ok()?
-        .into_iter()
-        .map(|entry| match entry.get() {
-            text if text.starts_with('"') => serde_json::from_str(text).ok(),
-            number if number.starts_with(|c: char| c == '-' || c.is_ascii_digit()) => {
-                Some(number.to_string())
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 fn sanitize_hex_color(raw: &str) -> String {

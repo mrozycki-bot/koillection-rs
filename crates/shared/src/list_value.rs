@@ -1,5 +1,7 @@
 //! Values of `list` and `choice-list` data: a JSON array of texts, stored as a string.
 
+use serde_json::value::RawValue;
+
 /// Entries of a stored list. `None` for JSON that cannot be edited as a list of texts without
 /// changing it, such as an array of numbers or an object.
 ///
@@ -15,6 +17,30 @@ pub fn list_entries(value: &str) -> Option<Vec<String>> {
         Ok(json) if json.is_array() || json.is_object() => None,
         _ => Some(vec![value.to_string()]),
     }
+}
+
+/// The entries to show for a stored list, in which older or directly written data can have numbers
+/// too. A list with any other content is one entry, as it is stored.
+pub fn shown_list_entries(value: &str) -> Vec<String> {
+    list_entries(value)
+        .or_else(|| text_and_number_entries(value))
+        .unwrap_or_else(|| vec![value.to_string()])
+}
+
+/// Entries of a JSON array of texts and numbers. Numbers stay as they are written, so that large
+/// ones keep all digits. `None` if there is any other entry.
+fn text_and_number_entries(value: &str) -> Option<Vec<String>> {
+    serde_json::from_str::<Vec<&RawValue>>(value)
+        .ok()?
+        .into_iter()
+        .map(|entry| match entry.get() {
+            text if text.starts_with('"') => serde_json::from_str(text).ok(),
+            number if number.starts_with(|c: char| c == '-' || c.is_ascii_digit()) => {
+                Some(number.to_string())
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The stored form of the entries.
@@ -101,6 +127,27 @@ mod tests {
     fn json_with_other_contents_cannot_be_edited() {
         for value in ["[1,2]", r#"["a",null]"#, r#"{"a":"b"}"#, r#"[["a"]]"#] {
             assert_eq!(list_entries(value), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_shown_as_they_are_written() {
+        for (value, entries) in [
+            (r#"["a",2]"#, vec!["a", "2"]),
+            (
+                r#"["caf\u00e9", -1, 2.50, 12345678901234567890123]"#,
+                vec!["café", "-1", "2.50", "12345678901234567890123"],
+            ),
+            ("[7]", vec!["7"]),
+            ("[]", vec![]),
+            ("", vec![]),
+            ("Red; Blue", vec!["Red; Blue"]),
+            (r#"["a",null]"#, vec![r#"["a",null]"#]),
+            ("[1,true]", vec!["[1,true]"]),
+            (r#"[["a"],"b"]"#, vec![r#"[["a"],"b"]"#]),
+            (r#"{"a":1}"#, vec![r#"{"a":1}"#]),
+        ] {
+            assert_eq!(shown_list_entries(value), entries, "{value}");
         }
     }
 

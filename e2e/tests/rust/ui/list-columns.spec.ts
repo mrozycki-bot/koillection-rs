@@ -66,6 +66,33 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     return { root, child, first, second };
   }
 
+  test('lists with numbers show their entries, on pages and in tables @ui-list-columns', async ({
+    page,
+  }) => {
+    const { root, first, second } = await addShelf(list(['Tags']));
+    const values = [
+      [first, '["Red, dark",2.50,-1]', ['Red, dark', '2.50', '-1']],
+      [second, '["Red",null]', ['["Red",null]']],
+    ] as const;
+    const badges = (parent: Locator) => parent.locator('.datum-chips .badge');
+    const ids: string[] = [];
+    for (const [item, value] of values) {
+      const id = await field({ item }, 'Tags', '["Red"]', { type: 'list' });
+      // The API does not accept such values
+      await getPool().query('UPDATE koi_datum SET value = $2 WHERE id = $1', [id, value]);
+      ids.push(id);
+    }
+    await logIn(page, alice);
+    await page.goto(`/collections/${root}`);
+    for (const [item, , entries] of values) {
+      await expect(badges(page.getByTestId(`item-row-${item}`))).toHaveText([...entries]);
+    }
+    for (const [i, [item, , entries]] of values.entries()) {
+      await page.goto(`/items/${item}`);
+      await expect(badges(page.getByTestId(`datum-${ids[i]}`))).toHaveText([...entries]);
+    }
+  });
+
   test('columns are chosen and ordered with the keyboard @ui-list-columns', async ({ page }) => {
     const { root, child, first, second } = await addShelf(list(['Gone']), list([], noCounters));
     await logIn(page, alice);

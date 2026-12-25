@@ -1,4 +1,4 @@
-use koillection_shared::list_value::list_entries;
+use koillection_shared::list_value::shown_list_entries;
 use koillection_shared::{ColumnValueDto, DatumDto, ImportPreviewDatumDto};
 use yew::prelude::*;
 
@@ -199,7 +199,7 @@ pub fn view_field_value(field: &FieldValue, formats: &Formats) -> Html {
         },
         "country" => html! { <span class="badge">{ formats.country(val) }</span> },
         "list" | "choice-list" => {
-            let entries = list_entries(val).unwrap_or_else(|| vec![val.to_string()]);
+            let entries = shown_list_entries(val);
             html! {
                 <div class="datum-chips">
                     { for entries.iter().map(|entry| html! { <span class="badge">{ entry }</span> }) }
