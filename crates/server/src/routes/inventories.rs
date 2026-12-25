@@ -446,12 +446,20 @@ pub async fn check_inventory_item(
     let trimmed_id = id.trim().to_string();
     let target_item_id = payload.item_id.trim().to_string();
 
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|err| ApiError::internal(format!("Failed to start transaction: {err}")))?;
+
+    // Locked, because the whole list is written back and would undo a check saved in the meantime
     let existing = sqlx::query_as::<_, InventoryRow>(&format!(
-        "SELECT {INVENTORY_SELECT_COLUMNS} FROM koi_inventory WHERE id = $1 AND owner_id = $2"
+        "SELECT {INVENTORY_SELECT_COLUMNS} FROM koi_inventory WHERE id = $1 AND owner_id = $2 \
+         FOR UPDATE"
     ))
     .bind(&trimmed_id)
     .bind(&owner_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
     .ok_or_else(|| ApiError::not_found("Not Found"))?;
@@ -470,9 +478,13 @@ pub async fn check_inventory_item(
     .bind(now)
     .bind(&trimmed_id)
     .bind(&owner_id)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|err| ApiError::internal(format!("Failed to update inventory: {err}")))?;
+
+    tx.commit()
+        .await
+        .map_err(|err| ApiError::internal(format!("Failed to commit transaction: {err}")))?;
 
     let dto = updated.to_dto();
     let iri = inventory_iri(&dto.id);
