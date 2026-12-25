@@ -43,3 +43,4 @@ During development, every commit must pass formatting, linting, and all tests th
 
 ## 5. Database & Drop-In Parity
 - Never alter existing `koi_*` table names, column names, UUID `CHAR(36)` PK types (UUID v7 for new rows), `koi_log.object_class` PHP FQCN values (`App\Entity\*`), relative upload paths (`uploads/...`, no leading slash), or JSON column schemas in ways that break compatibility with an existing Koillection v1.9.1 PostgreSQL database.
+- Diverging from Legacy PHP is fine for security reasons, as long as the fix does not harm safe use cases. Safe requests must keep working without any change by the caller. List each such difference in the README, under "Deliberate differences from Legacy PHP".

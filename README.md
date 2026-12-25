@@ -94,6 +94,14 @@ Changes that a web page of another origin sends with the login cookie are refuse
 
 **Updating from an earlier version of koillection-rs:** without `CORS_ALLOW_ORIGIN`, every origin was allowed. Now only `localhost` and `127.0.0.1` are, as in Legacy PHP. Set it if a web app on another origin uses the API, for example to `^https://app\.example\.com$`. The expression is not anchored and ignores case. Lookahead, lookbehind and backreferences are not supported, and a single `*` is not a valid expression.
 
+### Deliberate differences from Legacy PHP
+
+For security, koillection-rs refuses some requests that Legacy PHP accepts:
+
+- **Address of a wish:** it may not have another scheme than `http` or `https`, because an address such as `javascript:…` runs code when someone clicks it. Creating or changing a wish with such a `url` is answered with status 422. Addresses without a scheme, such as `www.example.com` or `localhost:3000`, are still saved. Unsafe addresses that are already stored stay, and the other fields of these wishes can be edited. The web app links only addresses that start with `http://` or `https://` and shows all others as text.
+- **Failed logins:** see [Limit for failed logins](#limit-for-failed-logins).
+- **Web pages of other origins:** see [Access from other origins](#access-from-other-origins).
+
 ## CLI Maintenance Subcommands
 
 All maintenance commands are built directly into the `koillection-rs` binary (also installed at `/app/koillection-server` inside Docker):

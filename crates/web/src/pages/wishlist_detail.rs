@@ -1,6 +1,6 @@
 use koillection_shared::{
-    collection_iri, BreadcrumbItem, CollectionDto, SortWishesRequest, TransferWishRequest, WishDto,
-    WishlistDto,
+    collection_iri, is_web_address, BreadcrumbItem, CollectionDto, SortWishesRequest,
+    TransferWishRequest, WishDto, WishlistDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlSelectElement;
@@ -417,8 +417,12 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                                                     </div>
                                                 }
                                                 if let Some(ref url) = wish.url {
-                                                    <div class="wish-url">
-                                                        <a href={url.clone()} target="_blank" rel="noopener noreferrer">{ url }</a>
+                                                    <div class="wish-url" data-testid="wish-url">
+                                                        if is_web_address(url.trim()) {
+                                                            <a href={url.clone()} target="_blank" rel="noopener noreferrer">{ url }</a>
+                                                        } else {
+                                                            { url }
+                                                        }
                                                     </div>
                                                 }
                                                 if let Some(ref comment) = wish.comment {

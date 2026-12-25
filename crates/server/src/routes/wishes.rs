@@ -6,8 +6,9 @@ use axum::Json;
 use chrono::Utc;
 use http::StatusCode;
 use koillection_shared::{
-    extract_id_from_iri, item_iri, wish_iri, wishlist_iri, ConstraintViolation, Feature,
-    SearchNormalizer, TransferWishRequest, Visibility, WishCreateRequest, WishUpdateRequest,
+    extract_id_from_iri, has_unsafe_scheme, item_iri, wish_iri, wishlist_iri, ConstraintViolation,
+    Feature, SearchNormalizer, TransferWishRequest, Visibility, WishCreateRequest,
+    WishUpdateRequest,
 };
 use uuid::Uuid;
 
@@ -129,6 +130,35 @@ pub async fn list_wishes(
     ))
 }
 
+/// Address for a new wish, kept as typed. A blank one counts as missing.
+fn new_url(url: Option<String>) -> Result<Option<String>, ApiError> {
+    let url = url.filter(|url| !url.trim().is_empty());
+    if url.as_deref().is_some_and(has_unsafe_scheme) {
+        let message = "Only http and https addresses are allowed.";
+        return Err(ApiError::unprocessable(
+            format!("url: {message}"),
+            vec![ConstraintViolation {
+                property_path: "url".to_string(),
+                message: message.to_string(),
+                code: None,
+            }],
+        ));
+    }
+    Ok(url)
+}
+
+/// Address after an update. Clients may send back an unsafe address that was saved by Legacy PHP, so
+/// that the rest of the wish can be edited.
+fn updated_url(
+    change: Option<Option<String>>,
+    saved: Option<String>,
+) -> Result<Option<String>, ApiError> {
+    match change {
+        Some(url) if url != saved => new_url(url),
+        _ => Ok(saved),
+    }
+}
+
 /// `POST /api/wishes`
 pub async fn create_wish(
     State(state): State<AppState>,
@@ -192,6 +222,7 @@ pub async fn create_wish(
         }
     }
 
+    let url = new_url(payload.url)?;
     let scraped_from_url = new_source_address(payload.scraped_from_url)?;
 
     let mut tx = state
@@ -240,7 +271,6 @@ pub async fn create_wish(
 
     let id = Uuid::now_v7().to_string();
     let now = Utc::now().naive_utc();
-    let url = payload.url.filter(|s| !s.trim().is_empty());
     let price = payload.price.filter(|s| !s.trim().is_empty());
     let comment = payload.comment.filter(|s| !s.trim().is_empty());
 
@@ -408,10 +438,7 @@ pub async fn update_wish(
         ),
     };
 
-    let url = match payload.url {
-        Some(opt) => opt.filter(|s| !s.trim().is_empty()),
-        None => existing.url.clone(),
-    };
+    let url = updated_url(payload.url, existing.url.clone())?;
     let price = match payload.price {
         Some(opt) => opt.filter(|s| !s.trim().is_empty()),
         None => existing.price.clone(),
