@@ -1231,7 +1231,12 @@ pub async fn list_signatures(
     Ok(Json(dtos))
 }
 
-/// `GET /api/collections/{id}/common-fields` (SPA helper: most common datum fields across items in collection)
+/// `GET /api/collections/{id}/common-fields` (SPA helper: datum fields that all items in
+/// the collection have, as `DatumController::loadCommonFields` of Legacy PHP)
+///
+/// Only types with a text count. Items without any such field are ignored, and in the other ones a
+/// field with the same label is enough. The type, choice list, visibility and order are those of the
+/// oldest item.
 pub async fn list_collection_common_fields(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -1263,17 +1268,31 @@ pub async fn list_collection_common_fields(
     }
 
     let rows = sqlx::query_as::<_, CommonFieldRow>(
-        "SELECT d.label, d.type, d.choice_list_id, d.visibility \
-         FROM koi_datum d \
-         INNER JOIN koi_item i ON d.item_id = i.id \
-         WHERE i.collection_id = $1 AND d.owner_id = $2 \
-           AND d.label IS NOT NULL AND d.label != '' \
-         GROUP BY d.label, d.type, d.choice_list_id, d.visibility \
-         ORDER BY COUNT(*) DESC, d.label ASC, d.type ASC, d.choice_list_id ASC, d.visibility ASC \
-         LIMIT 50",
+        "WITH data AS ( \
+             SELECT d.id, d.item_id, d.label, d.type, d.choice_list_id, d.visibility, d.position, \
+                    i.created_at, d.type = ANY($3) AS is_text \
+             FROM koi_datum d \
+             INNER JOIN koi_item i ON d.item_id = i.id \
+             WHERE i.collection_id = $1 AND d.owner_id = $2 \
+         ), items AS ( \
+             SELECT DISTINCT item_id, created_at FROM data WHERE is_text \
+         ), common AS ( \
+             SELECT label FROM data \
+             WHERE label != '' AND item_id IN (SELECT item_id FROM items) \
+             GROUP BY label \
+             HAVING COUNT(DISTINCT item_id) = (SELECT COUNT(*) FROM items) \
+         ), fields AS ( \
+             SELECT DISTINCT ON (label) label, type, choice_list_id, visibility, position \
+             FROM data \
+             WHERE is_text AND label IN (SELECT label FROM common) \
+               AND item_id = (SELECT item_id FROM items ORDER BY created_at, item_id LIMIT 1) \
+             ORDER BY label, position DESC NULLS LAST, id DESC \
+         ) \
+         SELECT label, type, choice_list_id, visibility FROM fields ORDER BY position, label",
     )
     .bind(&collection_id)
     .bind(&owner_id)
+    .bind(DatumType::AVAILABLE_AS_COLUMN.as_slice())
     .fetch_all(&state.pool)
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
