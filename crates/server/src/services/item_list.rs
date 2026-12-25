@@ -5,7 +5,9 @@ use sqlx::{PgPool, Postgres, QueryBuilder};
 
 use crate::api::error::ApiError;
 use crate::models::item::ItemRow;
-use crate::routes::items::{push_item_order_clause, ITEM_SELECT_COLUMNS_ALIASED};
+use crate::routes::items::{
+    push_item_order_clause, push_item_sort_join, ITEM_SELECT_COLUMNS_ALIASED,
+};
 
 #[derive(Clone, Copy)]
 pub enum ItemList<'a> {
@@ -21,8 +23,9 @@ pub async fn visible_items(
     visibilities: &[String],
 ) -> Result<Vec<ItemRow>, ApiError> {
     let mut query = QueryBuilder::new(format!("SELECT {ITEM_SELECT_COLUMNS_ALIASED}"));
-    push_items(&mut query, owner_id, list, Some(visibilities));
-    push_order(&mut query, pool, owner_id, list, Some(visibilities)).await?;
+    let order = item_order(pool, owner_id, list).await?;
+    push_items(&mut query, owner_id, list, &order, Some(visibilities));
+    order.push(&mut query);
     query
         .build_query_as()
         .fetch_all(pool)
@@ -45,9 +48,10 @@ pub async fn item_neighbours(
              SELECT i.id, LAG(i.id) OVER w AS previous_id, LAG(i.name) OVER w AS previous_name, \
                     LEAD(i.id) OVER w AS next_id, LEAD(i.name) OVER w AS next_name",
     );
-    push_items(&mut query, owner_id, list, visibilities);
+    let order = item_order(pool, owner_id, list).await?;
+    push_items(&mut query, owner_id, list, &order, visibilities);
     query.push(" WINDOW w AS (");
-    push_order(&mut query, pool, owner_id, list, visibilities).await?;
+    order.push(&mut query);
     query.push(")) items WHERE id = ");
     query.push_bind(item_id).push("::bpchar");
 
@@ -83,9 +87,12 @@ fn push_items<'a>(
     query: &mut QueryBuilder<'a, Postgres>,
     owner_id: &'a str,
     list: ItemList<'a>,
+    order: &ItemOrder,
     visibilities: Option<&[String]>,
 ) {
-    query.push(" FROM koi_item i WHERE i.owner_id = ");
+    query.push(" FROM koi_item i");
+    push_item_sort_join(query, order.property.as_deref(), visibilities);
+    query.push(" WHERE i.owner_id = ");
     query.push_bind(owner_id).push("::bpchar");
     match list {
         ItemList::Collection(id) => {
@@ -103,18 +110,31 @@ fn push_items<'a>(
     }
 }
 
-async fn push_order(
-    query: &mut QueryBuilder<'_, Postgres>,
+/// The order that the owner has chosen for a list.
+#[derive(Default, sqlx::FromRow)]
+struct ItemOrder {
+    #[sqlx(rename = "sorting_property")]
+    property: Option<String>,
+    #[sqlx(rename = "sorting_direction")]
+    direction: Option<String>,
+}
+
+impl ItemOrder {
+    fn push(&self, query: &mut QueryBuilder<'_, Postgres>) {
+        push_item_order_clause(query, self.property.as_deref(), self.direction.as_deref());
+    }
+}
+
+async fn item_order(
     pool: &PgPool,
     owner_id: &str,
     list: ItemList<'_>,
-    visibilities: Option<&[String]>,
-) -> Result<(), ApiError> {
+) -> Result<ItemOrder, ApiError> {
     let (table, id) = match list {
         ItemList::Collection(id) => ("koi_collection", id),
         ItemList::Tag(id) => ("koi_tag", id),
     };
-    let setting: Option<(Option<String>, String)> = sqlx::query_as(&format!(
+    let order: Option<ItemOrder> = sqlx::query_as(&format!(
         "SELECT c.sorting_property, c.sorting_direction FROM {table} l \
          INNER JOIN koi_display_configuration c ON c.id = l.items_display_configuration_id \
          WHERE l.id = $1 AND l.owner_id = $2"
@@ -124,12 +144,5 @@ async fn push_order(
     .fetch_optional(pool)
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-    let (property, direction) = setting.unzip();
-    push_item_order_clause(
-        query,
-        property.flatten().as_deref(),
-        direction.as_deref(),
-        visibilities,
-    );
-    Ok(())
+    Ok(order.unwrap_or_default())
 }

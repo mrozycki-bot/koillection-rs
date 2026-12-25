@@ -46,54 +46,75 @@ pub const ITEM_SELECT_COLUMNS_ALIASED: &str = "i.id, i.collection_id, i.owner_id
     i.image_large_thumbnail, i.seen_counter, i.visibility, i.parent_visibility, \
     i.final_visibility, i.scraped_from_url, i.created_at, i.updated_at";
 
-/// Appends item ordering to a `QueryBuilder` whose `koi_item` table is aliased as `i`.
-/// Supports built-in columns (`name`, `createdAt`, `koi-quantity`) as well as arbitrary
-/// custom `Datum` labels (sorting numerically for numeric/price/rating values and lexicographically otherwise).
+/// The name of the field that a sort setting stands for, unless it stands for a built-in column.
+fn sort_field(sort: Option<&str>) -> Option<&str> {
+    sort.map(str::trim).filter(|name| {
+        !matches!(
+            *name,
+            "" | "name" | "createdAt" | "created_at" | ReservedLabel::QUANTITY
+        )
+    })
+}
+
+/// Joins the value that `push_item_order_clause` needs. It belongs directly after `koi_item i`,
+/// with the same `sort`.
 ///
-/// The order never leaves two items equal, because the links between items depend on it.
 /// `visibilities` limits the fields to those that a visitor may see, so that the order does not
 /// tell anything about other values; `None` is for the owner.
+pub fn push_item_sort_join(
+    qb: &mut QueryBuilder<'_, Postgres>,
+    sort: Option<&str>,
+    visibilities: Option<&[String]>,
+) {
+    let Some(label) = sort_field(sort) else {
+        return;
+    };
+    // PostgreSQL cannot convert numbers with more than 16383 decimal places. The first digits of such a
+    // long number are enough.
+    qb.push(format!(
+        " LEFT JOIN LATERAL (SELECT \
+              CASE WHEN d.type IN ('number', 'price', 'rating') AND d.value ~ '{NUMBER_PATTERN}' \
+                   THEN LEFT(d.value, 16000)::numeric END AS number, \
+              CASE WHEN d.type IN ('number', 'price', 'rating') AND d.value ~ '{NUMBER_PATTERN}' \
+                   THEN NULL ELSE LOWER(COALESCE(d.value, '')) END AS text \
+          FROM koi_datum d WHERE d.item_id = i.id AND d.label = "
+    ));
+    qb.push_bind(label.to_string());
+    if let Some(visibilities) = visibilities {
+        qb.push(" AND d.final_visibility = ANY(");
+        qb.push_bind(visibilities.to_vec()).push(")");
+    }
+    qb.push(" ORDER BY d.position ASC NULLS LAST, d.id ASC LIMIT 1) sort_field ON TRUE");
+}
+
+/// Appends item ordering to a `QueryBuilder` whose `koi_item` table is aliased as `i`, followed by
+/// `push_item_sort_join`. Supports built-in columns (`name`, `createdAt`, `koi-quantity`) as well as
+/// arbitrary custom `Datum` labels: first numbers by value, then texts, then items without the field.
+///
+/// The order never leaves two items equal, because the links between items depend on it.
 pub fn push_item_order_clause(
     qb: &mut QueryBuilder<'_, Postgres>,
     sort: Option<&str>,
     direction: Option<&str>,
-    visibilities: Option<&[String]>,
 ) {
     let dir = direction
         .and_then(|d| SortingDirection::from_str(d).ok())
         .unwrap_or(SortingDirection::Asc)
         .as_str();
 
-    match sort.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(ReservedLabel::QUANTITY) => {
-            qb.push(format!(" ORDER BY i.quantity {dir}, i.name ASC, i.id ASC"));
-        }
-        Some("createdAt" | "created_at") => {
-            qb.push(format!(" ORDER BY i.created_at {dir}, i.id {dir}"));
-        }
-        Some("name") | None => {
-            qb.push(format!(" ORDER BY LOWER(i.name) {dir}, i.id {dir}"));
-        }
-        Some(custom_label) => {
-            // Sort by matching datum value on the item (numeric when numeric/price/rating, else text)
-            qb.push(format!(
-                " ORDER BY (SELECT CASE \
-                    WHEN d.type IN ('number', 'price', 'rating') AND d.value ~ '{NUMBER_PATTERN}' \
-                    THEN LPAD(FLOOR(d.value::numeric + 1000000000)::text, 20, '0') || '.' || \
-                         RPAD(COALESCE(SPLIT_PART(d.value, '.', 2), '0'), 6, '0') \
-                    ELSE LOWER(COALESCE(d.value, '')) END \
-                  FROM koi_datum d WHERE d.item_id = i.id AND d.label = "
-            ));
-            qb.push_bind(custom_label.to_string());
-            if let Some(visibilities) = visibilities {
-                qb.push(" AND d.final_visibility = ANY(");
-                qb.push_bind(visibilities.to_vec()).push(")");
-            }
-            qb.push(format!(
-                " ORDER BY d.position ASC NULLS LAST, d.id ASC LIMIT 1) {dir} NULLS LAST, LOWER(i.name) ASC, i.id ASC"
-            ));
-        }
+    qb.push(" ORDER BY ");
+    if sort_field(sort).is_some() {
+        qb.push(format!(
+            "sort_field.number {dir} NULLS LAST, sort_field.text {dir} NULLS LAST, \
+             LOWER(i.name) ASC, i.id ASC"
+        ));
+        return;
     }
+    qb.push(match sort.map(str::trim) {
+        Some(ReservedLabel::QUANTITY) => format!("i.quantity {dir}, i.name ASC, i.id ASC"),
+        Some("createdAt" | "created_at") => format!("i.created_at {dir}, i.id {dir}"),
+        _ => format!("LOWER(i.name) {dir}, i.id {dir}"),
+    });
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -137,8 +158,10 @@ pub async fn list_items(
     count_qb.push_bind(&owner_id);
 
     let mut select_qb: QueryBuilder<'_, Postgres> = QueryBuilder::new(format!(
-        "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i WHERE i.owner_id = "
+        "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i"
     ));
+    push_item_sort_join(&mut select_qb, query.sort.as_deref(), None);
+    select_qb.push(" WHERE i.owner_id = ");
     select_qb.push_bind(&owner_id);
 
     if let Some(ref norm) = normalized_name {
@@ -163,7 +186,6 @@ pub async fn list_items(
         &mut select_qb,
         query.sort.as_deref(),
         query.direction.as_deref(),
-        None,
     );
     select_qb.push(" LIMIT ");
     select_qb.push_bind(pagination.items_per_page() as i64);

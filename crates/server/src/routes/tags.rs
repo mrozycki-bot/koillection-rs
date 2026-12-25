@@ -28,7 +28,9 @@ use crate::routes::collections::extract_multipart_file;
 use crate::routes::display_configurations::{
     fetch_display_configuration, insert_display_configuration,
 };
-use crate::routes::items::{push_item_order_clause, ITEM_SELECT_COLUMNS_ALIASED};
+use crate::routes::items::{
+    push_item_order_clause, push_item_sort_join, ITEM_SELECT_COLUMNS_ALIASED,
+};
 use crate::routes::tag_categories::TAG_CATEGORY_SELECT_COLUMNS;
 use crate::services::features::require_feature;
 use crate::services::like_pattern::contains_pattern;
@@ -763,10 +765,10 @@ pub async fn list_tag_items(
     count_qb.push_bind(&owner_id);
 
     let mut select_qb: QueryBuilder<'_, Postgres> = QueryBuilder::new(format!(
-        "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i \
-         INNER JOIN koi_item_tag it ON it.item_id = i.id \
-         WHERE it.tag_id = "
+        "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i"
     ));
+    push_item_sort_join(&mut select_qb, query.sort.as_deref(), None);
+    select_qb.push(" INNER JOIN koi_item_tag it ON it.item_id = i.id WHERE it.tag_id = ");
     select_qb.push_bind(&tag_id);
     select_qb.push(" AND i.owner_id = ");
     select_qb.push_bind(&owner_id);
@@ -783,7 +785,6 @@ pub async fn list_tag_items(
         &mut select_qb,
         query.sort.as_deref(),
         query.direction.as_deref(),
-        None,
     );
     select_qb.push(" LIMIT ");
     select_qb.push_bind(pagination.items_per_page() as i64);

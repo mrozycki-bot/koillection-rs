@@ -29,7 +29,9 @@ use crate::routes::display_configurations::{
     apply_display_configuration_patch, display_configuration_or_default,
     insert_display_configuration, DC_SELECT_COLUMNS,
 };
-use crate::routes::items::{push_item_order_clause, ITEM_SELECT_COLUMNS_ALIASED};
+use crate::routes::items::{
+    push_item_order_clause, push_item_sort_join, ITEM_SELECT_COLUMNS_ALIASED,
+};
 use crate::services::cached_values::{
     recompute_user_collections_cached_values, CollectionCachedValues,
 };
@@ -1273,8 +1275,10 @@ pub async fn list_collection_items(
     count_qb.push_bind(&collection_id);
 
     let mut select_qb: QueryBuilder<'_, Postgres> = QueryBuilder::new(format!(
-        "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i WHERE i.owner_id = "
+        "SELECT {ITEM_SELECT_COLUMNS_ALIASED} FROM koi_item i"
     ));
+    push_item_sort_join(&mut select_qb, query.sort.as_deref(), None);
+    select_qb.push(" WHERE i.owner_id = ");
     select_qb.push_bind(&owner_id);
     select_qb.push(" AND i.collection_id = ");
     select_qb.push_bind(&collection_id);
@@ -1291,7 +1295,6 @@ pub async fn list_collection_items(
         &mut select_qb,
         query.sort.as_deref(),
         query.direction.as_deref(),
-        None,
     );
     select_qb.push(" LIMIT ");
     select_qb.push_bind(pagination.items_per_page() as i64);

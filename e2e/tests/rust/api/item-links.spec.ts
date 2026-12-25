@@ -123,6 +123,32 @@ test.describe('@api-item-links Previous and next item', () => {
     });
   }
 
+  test('a field sorts numbers by value, and other values after them @api-item-links', async () => {
+    const ascending = [
+      '-100000000000000000000000000.5', '-20', '-3', '-1.5', '-1.2', '-0.25', '0', '.5', '0.75', '1.05', '1.5', '2',
+      '007', '10', '1000000000', '99999999999999999999', '100000000000000000000', '1' + '0'.repeat(200_000),
+    ];
+    // Data from other sources can hold values that only look like numbers. They are sorted as texts
+    const texts = ['', '1e5', '5,5', 'NaN', 'unknown'];
+    for (const direction of ['ASC', 'DESC']) {
+      const main = await addCollection('Rank', direction);
+      const values = [...texts, ...ascending].reverse();
+      const items = await insertMany('koi_item', alice.id, values.length + 1, (i) => ({
+        name: (values[i] ?? 'missing').slice(0, 40), collection_id: main,
+      }));
+      await insertMany('koi_datum', alice.id, values.length, (i) => ({
+        item_id: items[i], label: 'Rank', type: 'number', value: values[i],
+        visibility: 'public', final_visibility: 'public',
+      }));
+      const ordered = direction === 'ASC' ? [...ascending, ...texts] : [...ascending].reverse().concat([...texts].reverse());
+      const expected = [...ordered, 'missing'].map((name) => name.slice(0, 40));
+      const list = await ownerList(main, 'Rank', direction);
+      expect(names(list)).toEqual(expected);
+      expect(names(await publicList(main, visitor))).toEqual(expected);
+      await expectLinks(list, ownerLinks);
+    }
+  });
+
   test('equal names, dates and quantities neither skip nor repeat an item @api-item-links', async () => {
     for (const sort of [null, 'createdAt', 'koi-quantity', 'Rank']) {
       for (const direction of ['ASC', 'DESC']) {
