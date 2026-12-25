@@ -32,7 +32,6 @@ use crate::services::configuration::{
 };
 use crate::services::export::build_all_images_zip;
 use crate::services::github_pages::git_server_rules::GitServerRules;
-use crate::services::latest_release::is_newer_version;
 use crate::services::upload::user_used_disk_space;
 use crate::state::AppState;
 
@@ -113,12 +112,6 @@ pub async fn get_dashboard(
         available_disk_space_bytes = available_disk_space_bytes.saturating_add(*quota);
     }
 
-    let current_version = state.release_checker.current_version().to_string();
-    let latest_version = state.release_checker.latest_version().await;
-    let update_available = latest_version
-        .as_deref()
-        .is_some_and(|latest| is_newer_version(&current_version, latest));
-
     let dto = AdminDashboardDto {
         users_count,
         collections_count,
@@ -135,9 +128,7 @@ pub async fn get_dashboard(
         errors_count,
         used_disk_space_bytes,
         available_disk_space_bytes,
-        current_version,
-        latest_version,
-        update_available,
+        current_version: env!("CARGO_PKG_VERSION").to_string(),
     };
 
     Ok((StatusCode::OK, Json(dto)))

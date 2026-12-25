@@ -19,7 +19,6 @@ use koillection_server::services::github_pages::run_github_pages_worker;
 use koillection_server::services::import_service::{
     fail_interrupted_imports, run_draft_cleanup_task, ImportDraftStore, ImportWorker,
 };
-use koillection_server::services::latest_release::LatestReleaseChecker;
 use koillection_server::state::AppState;
 use tokio::sync::mpsc;
 use tracing_subscriber::layer::SubscriberExt;
@@ -220,9 +219,6 @@ async fn run_serve() -> anyhow::Result<()> {
     let import_drafts = Arc::new(ImportDraftStore::new());
     let (import_tx, import_rx) = mpsc::channel(64);
     let (github_pages_tx, github_pages_rx) = mpsc::channel(256);
-    let release_checker = Arc::new(LatestReleaseChecker::new(
-        env!("CARGO_PKG_VERSION").to_string(),
-    ));
 
     let shared_config = Arc::new(config.clone());
 
@@ -259,7 +255,6 @@ async fn run_serve() -> anyhow::Result<()> {
         import_drafts,
         import_tx,
         github_pages_tx,
-        release_checker,
     };
 
     let app = routes::build_router(state);

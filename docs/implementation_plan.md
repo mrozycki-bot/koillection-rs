@@ -368,7 +368,7 @@ Complete all user preferences, internationalization, custom branding/theming, th
   - Profile & Settings: `PATCH /api/me` (username, email and password — the last two need `currentPassword`, unlike Legacy PHP — avatar upload/delete, **`visibility`**, currency, locale, timezone, date format, first day of week, theme, 10 per-user feature toggles, search/grid prefs). Enforce instance flags (`enable-scraping`, `enable-import`) overriding per-user toggles.
   - Global Configuration & Branding: `GET /api/config/public` (app name, logo stored at `uploads/branding/{20-char}.{ext}`, custom CSS, instance feature flags), `GET /manifest.json` (PWA manifest with generated logo sizes `16`–`512`).
   - Admin endpoints (`ROLE_ADMIN` guard):
-    - `GET /api/admin/dashboard` (counts, disk usage, version info + `LatestReleaseChecker` GitHub release check).
+    - `GET /api/admin/dashboard` (counts, disk usage, current version; unlike Legacy PHP, no check for a newer release).
     - `/api/admin/users` full CRUD + `disk_space_allowed` + `enabled` + `roles` + `last_date_of_activity`. Admins cannot disable their own account or remove their own admin role, so an enabled admin always remains; background exports and imports of a disabled user do not run. On `DELETE /api/admin/users/{id}`: forbid deleting any user with `ROLE_ADMIN`, null `collections_display_configuration_id` / `wishlists_display_configuration_id` / `albums_display_configuration_id` on `koi_user` **before** deleting the user (avoiding the circular FK with `koi_display_configuration.owner_id`, matching `UserListener::preRemove`), and remove the user's `uploads/{user_id}/` directory from disk.
     - `GET`/`PUT /api/admin/configuration` (`app-name`, `app-logo`, `thumbnails-format`, `custom-light-theme-css`, `custom-dark-theme-css`, `enable-metrics`, `enable-scraping`, `enable-import`).
     - `GET /api/admin/errors`, `GET /api/admin/errors/{id}` (wired to a `tracing` layer matching `DatabaseHandler.php`: for `level >= 500`, deduplicate by `message` — inserting into `koi_error` or incrementing `count` and updating `last_occurrence_at`).
@@ -377,7 +377,7 @@ Complete all user preferences, internationalization, custom branding/theming, th
 - **`crates/web` (Yew)**:
   - Profile & Settings pages (profile visibility toggle, theme switcher: light/dark/browser, feature toggles disabled when turned off at instance level, locale selector).
   - i18n loader supporting Koillection's translation catalogs (English + French + community locales).
-  - Admin Panel UI (Dashboard with latest release badge, Users with last activity & disk quotas, Configuration/Branding, Error Log viewer, Refresh Caches, Global Image Export).
+  - Admin Panel UI (Dashboard with the current version, Users with last activity & disk quotas, Configuration/Branding, Error Log viewer, Refresh Caches, Global Image Export).
 - Extend `YewSpaAdapter` for profile, settings, and admin.
 
 ### Tests Turning Green on Rust

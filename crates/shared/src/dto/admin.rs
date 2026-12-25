@@ -68,8 +68,6 @@ pub struct AdminDashboardDto {
     pub used_disk_space_bytes: u64,
     pub available_disk_space_bytes: i64,
     pub current_version: String,
-    pub latest_version: Option<String>,
-    pub update_available: bool,
 }
 
 /// Admin view of a user account (`/api/admin/users`).

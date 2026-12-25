@@ -166,15 +166,6 @@ pub fn admin_dashboard_page() -> Html {
                                     <strong>{"Version: "}</strong>
                                     { &d.current_version }
                                 </span>
-                                if let Some(ref latest) = d.latest_version {
-                                    <span class="badge">
-                                        { if d.update_available {
-                                            format!("Update available: {latest}")
-                                        } else {
-                                            format!("Up to date ({latest})")
-                                        } }
-                                    </span>
-                                }
                                 <span>
                                     <strong>{"Disk Usage: "}</strong>
                                     { format!(

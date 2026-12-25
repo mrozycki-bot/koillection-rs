@@ -10,7 +10,6 @@ use crate::auth::login_limit::LoginLimiter;
 use crate::config::AppConfig;
 use crate::services::github_pages::GitHubPagesJobMessage;
 use crate::services::import_service::{ImportDraftStore, ImportJobMessage};
-use crate::services::latest_release::LatestReleaseChecker;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -23,5 +22,4 @@ pub struct AppState {
     pub import_drafts: Arc<ImportDraftStore>,
     pub import_tx: mpsc::Sender<ImportJobMessage>,
     pub github_pages_tx: mpsc::Sender<GitHubPagesJobMessage>,
-    pub release_checker: Arc<LatestReleaseChecker>,
 }
