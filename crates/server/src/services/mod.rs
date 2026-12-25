@@ -4,6 +4,7 @@ pub mod collection_totals;
 pub mod color_picker;
 pub mod column_values;
 pub mod configuration;
+pub mod currency;
 pub mod datum_validation;
 pub mod error_logger;
 pub mod export;

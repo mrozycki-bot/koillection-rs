@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use axum::extract::{Multipart, State};
 use axum::response::IntoResponse;
 use axum::Json;
@@ -18,9 +20,15 @@ use crate::routes::auth::issue_token;
 use crate::services::configuration::{
     config_bool, load_all_configuration, CONFIG_ENABLE_IMPORT, CONFIG_ENABLE_SCRAPING,
 };
+use crate::services::currency::is_currency;
 use crate::services::github_pages::notify_content_changed;
 use crate::services::upload::{save_collection_image, unlink_upload, user_used_disk_space};
 use crate::state::AppState;
+
+/// Lengths of the columns of `koi_user`.
+const MAX_LOCALE_LENGTH: usize = 5;
+const MAX_TIMEZONE_LENGTH: usize = 50;
+const MAX_EMAIL_LENGTH: usize = 255;
 
 const USER_SELECT_COLUMNS: &str = "id, username, email, password, avatar, enabled, roles, \
     currency, locale, timezone, date_format, first_day_of_week, disk_space_allowed, visibility, \
@@ -197,16 +205,38 @@ pub async fn update_me(
         None => auth.user.search_results_display_mode.clone(),
     };
 
-    let date_format = match payload.date_format.as_deref().map(str::trim) {
-        Some(f) if !f.is_empty() => {
-            // The stored one may be older than this check, and clients may send it back
-            if !DATE_FORMATS.contains(&f) && f != auth.user.date_format {
-                violations.push(violation("dateFormat", "Invalid date format."));
-            }
-            f.to_string()
-        }
-        _ => auth.user.date_format.clone(),
-    };
+    let date_format = setting(
+        payload.date_format.as_deref(),
+        &auth.user.date_format,
+        |format| DATE_FORMATS.contains(&format),
+        || violations.push(violation("dateFormat", "Invalid date format.")),
+    );
+    let mut currency = setting(
+        payload.currency.as_deref(),
+        &auth.user.currency,
+        is_currency,
+        || {
+            violations.push(violation("currency", "This value is not a valid currency."));
+        },
+    );
+    if currency != auth.user.currency {
+        currency.make_ascii_uppercase();
+    }
+    let locale = setting(
+        payload.locale.as_deref(),
+        &auth.user.locale,
+        is_locale,
+        || violations.push(violation("locale", "This value is not a valid language.")),
+    );
+    let timezone = setting(
+        payload.timezone.as_deref(),
+        &auth.user.timezone,
+        // Unknown names count as UTC
+        |name| name.chars().count() <= MAX_TIMEZONE_LENGTH && !name.contains(char::is_control),
+        || {
+            violations.push(violation("timezone", "This value is not a valid timezone."));
+        },
+    );
 
     if !violations.is_empty() {
         let detail = violations
@@ -249,28 +279,6 @@ pub async fn update_me(
             ));
         }
     }
-
-    let currency = payload
-        .currency
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .unwrap_or_else(|| auth.user.currency.clone());
-    let locale = payload
-        .locale
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .unwrap_or_else(|| auth.user.locale.clone());
-    let timezone = payload
-        .timezone
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .unwrap_or_else(|| auth.user.timezone.clone());
 
     let new_password_hash = match new_password {
         Some(pw) => Some(
@@ -496,6 +504,39 @@ fn violation(property_path: &str, message: &str) -> ConstraintViolation {
     }
 }
 
+/// The value of a setting after an update. A blank one keeps the saved value. The saved value may be
+/// older than the check, and clients may send it back.
+fn setting(
+    sent: Option<&str>,
+    saved: &str,
+    is_valid: impl Fn(&str) -> bool,
+    refuse: impl FnOnce(),
+) -> String {
+    let value = sent.map(str::trim).filter(|value| !value.is_empty());
+    let Some(value) = value.filter(|value| *value != saved) else {
+        return saved.to_string();
+    };
+    if !is_valid(value) {
+        refuse();
+    }
+    value.to_string()
+}
+
+/// Whether `code` looks like a language with an optional country, such as `pl`, `pt-BR` or `pt_BR`,
+/// and fits into its column. Any language is fine, because it also decides how numbers are written.
+fn is_locale(code: &str) -> bool {
+    let is_letters = |text: &str, lengths: RangeInclusive<usize>| {
+        lengths.contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphabetic())
+    };
+    let (language, country) = match code.split_once(['-', '_']) {
+        Some((language, country)) => (language, Some(country)),
+        None => (code, None),
+    };
+    code.len() <= MAX_LOCALE_LENGTH
+        && is_letters(language, 2..=3)
+        && country.is_none_or(|country| is_letters(country, 2..=2))
+}
+
 fn is_valid_email(email: &str) -> bool {
     let Some((local, domain)) = email.split_once('@') else {
         return false;
@@ -503,5 +544,32 @@ fn is_valid_email(email: &str) -> bool {
     !local.is_empty()
         && !domain.is_empty()
         && domain.contains('.')
-        && !email.chars().any(char::is_whitespace)
+        && !email.contains(|c: char| c.is_whitespace() || c.is_control())
+        && email.chars().count() <= MAX_EMAIL_LENGTH
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locales_are_a_language_and_maybe_a_country() {
+        for code in ["en", "fil", "pt", "pt_BR", "pt-BR", "zh-CN", "en-us"] {
+            assert!(is_locale(code), "{code}");
+        }
+        for code in [
+            "", "e", "!?", "en-", "en-U", "fil-PH", "zh-Hans", "english", "żó",
+        ] {
+            assert!(!is_locale(code), "{code}");
+        }
+    }
+
+    #[test]
+    fn emails_fit_into_their_column() {
+        let email = |length: usize| format!("{}@example.com", "a".repeat(length - 12));
+        assert!(is_valid_email(&email(255)));
+        assert!(!is_valid_email(&email(256)));
+        assert!(!is_valid_email("a\0b@example.com"));
+        assert!(!is_valid_email("alice@example"));
+    }
 }
