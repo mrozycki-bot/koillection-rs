@@ -75,6 +75,13 @@ impl Formats {
         }
     }
 
+    /// Today in the user's timezone as `YYYY-MM-DD`, the value of a date input.
+    pub fn today(&self) -> String {
+        let now = String::from(Date::new_0().to_iso_string());
+        self.local_time(&now)
+            .map_or_else(String::new, |(day, _)| day)
+    }
+
     /// The day as `YYYY-MM-DD` and the time as `HH:MM:SS`.
     fn local_time(&self, value: &str) -> Option<(String, String)> {
         let date = Date::new(&value.into());

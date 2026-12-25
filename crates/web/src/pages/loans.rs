@@ -226,7 +226,8 @@ pub fn loan_form_page(props: &LoanFormProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
     let item = use_state(|| None::<ItemDto>);
     let lent_to = use_state(String::new);
-    let lent_at = use_state(|| "2026-01-15".to_string());
+    let formats = use_formats();
+    let lent_at = use_state(|| formats.today());
     let error = use_state(|| None::<String>);
     let submitting = use_state(|| false);
 

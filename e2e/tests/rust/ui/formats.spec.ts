@@ -127,6 +127,30 @@ test.describe("@ui-formats Values follow the user's settings", () => {
     await expect(returned.filter({ hasText: 'Carol' })).toContainText('09/03/2026');
   });
 
+  test("a new loan starts today in the user's timezone @ui-formats", async ({ page }) => {
+    await page.clock.setFixedTime('2026-03-09T03:04:05Z');
+    await logIn(page);
+    const lentAt = page.getByTestId('loan-lent-at-input');
+    // The computer is in Tokyo, where it is 12:04 on the 9th
+    for (const [timezone, today] of [
+      ['America/Los_Angeles', '2026-03-08'],
+      ['UTC', '2026-03-09'],
+    ]) {
+      await change({ timezone });
+      await page.goto(`${pageOf(item)}/loan`);
+      await expect(lentAt, timezone).toHaveValue(today);
+    }
+
+    await page.clock.setFixedTime('2026-12-31T16:30:00Z');
+    await change({ timezone: 'Australia/Sydney' });
+    await page.goto(`${pageOf(item)}/loan`);
+    await expect(lentAt).toHaveValue('2027-01-01');
+
+    await page.getByTestId('loan-lent-to-input').fill('Bob');
+    await page.getByTestId('loan-submit').click();
+    await expect(page.getByTestId('loan-row-active')).toContainText('2027-01-01');
+  });
+
   test('prices follow their currency and the language @ui-formats', async ({ page }) => {
     const price = (value: string, currency: string) => field('price', value, { currency });
     const prices = [
