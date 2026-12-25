@@ -1,12 +1,15 @@
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::str::FromStr;
 
 use axum::extract::{Path, State};
 use axum::Json;
 use koillection_shared::{
-    AlbumDto, BreadcrumbItem, CollectionDto, DisplayConfigurationDto, Feature, ItemDto,
-    ItemNeighboursDto, SharedAlbumDetailDto, SharedCollectionDetailDto, SharedFeaturesDto,
-    SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto,
-    SignatureDto, TagDto, WishDto, WishlistDto,
+    AlbumDto, BreadcrumbItem, CollectionCountersDto, CollectionDto, DisplayConfigurationDto,
+    Feature, ItemDto, ItemNeighboursDto, ReservedLabel, SharedAlbumDetailDto,
+    SharedCollectionDetailDto, SharedFeaturesDto, SharedItemDetailDto, SharedProfileDto,
+    SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortingDirection, TagDto, WishDto,
+    WishlistDto,
 };
 use serde_json::{Map, Value};
 use sqlx::PgPool;
@@ -22,7 +25,8 @@ use crate::models::user::UserRow;
 use crate::models::wishlist::{WishRow, WishlistRow};
 use crate::routes::albums::ALBUM_SELECT_COLUMNS;
 use crate::routes::collections::{
-    hydrate_collection_dtos, root_collections_configuration, COLLECTION_SELECT_COLUMNS,
+    collection_order_clause, hydrate_collection_dtos, root_collections_configuration,
+    COLLECTION_SELECT_COLUMNS,
 };
 use crate::routes::data::DATUM_SELECT_COLUMNS;
 use crate::routes::items::{ITEM_SELECT_COLUMNS, ITEM_SELECT_COLUMNS_ALIASED};
@@ -103,17 +107,53 @@ fn public_wish(row: &WishRow) -> WishDto {
     }
 }
 
-async fn public_collections(
+/// The root collections or subcollections that a visitor may see, in the order that the owner has
+/// chosen in `config`. Numbers of entries only count what the visitor may see, also for sorting.
+async fn visible_collections(
     pool: &PgPool,
     owner_id: &str,
-    rows: &[CollectionRow],
+    parent_id: Option<&str>,
+    config: &DisplayConfigurationDto,
     visibilities: &[String],
 ) -> Result<Vec<CollectionDto>, ApiError> {
-    let mut collections = hydrate_collection_dtos(pool, rows).await?;
+    let direction = config.sorting_direction.as_str();
+    let counted: Option<fn(&CollectionCountersDto) -> i64> =
+        match config.sorting_property.as_deref() {
+            Some(ReservedLabel::NUMBER_OF_ITEMS) => Some(|counters| counters.items),
+            Some(ReservedLabel::NUMBER_OF_CHILDREN) => Some(|counters| counters.collections),
+            _ => None,
+        };
+    let order_by = match counted {
+        // `cached_values` also has the numbers of hidden entries
+        Some(_) => collection_order_clause(None, None),
+        None => collection_order_clause(config.sorting_property.as_deref(), Some(direction)),
+    };
+    let rows: Vec<CollectionRow> = sqlx::query_as(&format!(
+        "SELECT {COLLECTION_SELECT_COLUMNS} FROM koi_collection \
+         WHERE owner_id = $1 AND parent_id IS NOT DISTINCT FROM $2::bpchar \
+           AND final_visibility = ANY($3) \
+         ORDER BY {order_by}"
+    ))
+    .bind(owner_id)
+    .bind(parent_id)
+    .bind(visibilities)
+    .fetch_all(pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+
+    let mut collections = hydrate_collection_dtos(pool, &rows).await?;
     for collection in &mut collections {
         hide_private_settings(collection);
     }
     add_counters(pool, owner_id, &mut collections, Some(visibilities)).await?;
+    if let Some(counted) = counted {
+        let number = |c: &CollectionDto| c.counters.as_ref().map(counted);
+        // Equal numbers stay sorted by title
+        match SortingDirection::from_str(direction) {
+            Ok(SortingDirection::Desc) => collections.sort_by_key(|c| Reverse(number(c))),
+            _ => collections.sort_by_key(number),
+        }
+    }
     Ok(collections)
 }
 
@@ -339,19 +379,8 @@ pub async fn get_shared_profile(
     let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
 
-    let root_cols: Vec<CollectionRow> = sqlx::query_as(&format!(
-        "SELECT {COLLECTION_SELECT_COLUMNS} FROM koi_collection \
-         WHERE owner_id = $1 AND parent_id IS NULL AND final_visibility = ANY($2) \
-         ORDER BY title COLLATE koi_natural ASC, id ASC"
-    ))
-    .bind(&owner_id)
-    .bind(&vis)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    let mut collections = public_collections(&state.pool, &owner_id, &root_cols, &vis).await?;
     let mut config = root_collections_configuration(&state.pool, &owner_id).await?;
+    let mut collections = visible_collections(&state.pool, &owner_id, None, &config, &vis).await?;
     let columns = config.shown_columns().to_vec();
     hide_field_names(&mut config);
     add_public_columns(
@@ -453,18 +482,8 @@ pub async fn list_shared_collections(
     let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
 
-    let rows: Vec<CollectionRow> = sqlx::query_as(&format!(
-        "SELECT {COLLECTION_SELECT_COLUMNS} FROM koi_collection \
-         WHERE owner_id = $1 AND parent_id IS NULL AND final_visibility = ANY($2) \
-         ORDER BY title COLLATE koi_natural ASC, id ASC"
-    ))
-    .bind(&owner_id)
-    .bind(&vis)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    let dtos = public_collections(&state.pool, &owner_id, &rows, &vis).await?;
+    let config = root_collections_configuration(&state.pool, &owner_id).await?;
+    let dtos = visible_collections(&state.pool, &owner_id, None, &config, &vis).await?;
     Ok(Json(dtos))
 }
 
@@ -504,21 +523,11 @@ pub async fn get_shared_collection(
         .items_display_configuration
         .shown_columns()
         .to_vec();
+    let child_config = collection.children_display_configuration.clone();
     hide_private_settings(&mut collection);
 
-    let child_rows: Vec<CollectionRow> = sqlx::query_as(&format!(
-        "SELECT {COLLECTION_SELECT_COLUMNS} FROM koi_collection \
-         WHERE parent_id = $1 AND owner_id = $2 AND final_visibility = ANY($3) \
-         ORDER BY title COLLATE koi_natural ASC, id ASC"
-    ))
-    .bind(&col_id)
-    .bind(&owner_id)
-    .bind(&vis)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    let mut children = public_collections(&state.pool, &owner_id, &child_rows, &vis).await?;
+    let mut children =
+        visible_collections(&state.pool, &owner_id, Some(&col_id), &child_config, &vis).await?;
     add_public_columns(
         &state.pool,
         &owner_id,

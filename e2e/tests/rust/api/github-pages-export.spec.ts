@@ -933,6 +933,50 @@ test.describe('@api-github-export GitHub Pages export', () => {
     expect(repo.content()).not.toContain('SECRET');
   });
 
+  test('lists follow the chosen order, but private values do not show in it @api-github-export', async () => {
+    const settings = (itemsProperty: string, childrenProperty: string | null = null) => ({
+      itemsDisplayConfiguration: { sortingProperty: itemsProperty, sortingDirection: 'DESC' },
+      childrenDisplayConfiguration: { sortingProperty: childrenProperty, sortingDirection: 'DESC' },
+    });
+    const collection = `/api/collections/${collectionId}`;
+    const res = await client.patch(collection, settings('Rank', 'koi-number-of-items'));
+    expect(res.status(), await res.text()).toBe(200);
+    const item = async (name: string, parent: string, rank?: string, visibility = 'public') => {
+      const { id } = await created(
+        client.post('/api/items', { name, collection: parent, visibility: rank ? 'public' : visibility })
+      );
+      if (rank) {
+        const field = { type: 'number', label: 'Rank', value: rank, visibility };
+        await created(client.post('/api/data', { item: `/api/items/${id}`, ...field }));
+      }
+    };
+    await item('Volume 10', collection, '-1.5');
+    await item('Volume 2', collection, '-1.5');
+    await item('Best', collection, '10');
+    await item('Good', collection, '9');
+    await item('Secretly best', collection, '98765', 'private');
+    for (const [title, count, hidden] of [['Few', 1, 3], ['Many', 2, 0]] as const) {
+      const { id } = await created(
+        client.post('/api/collections', { title, parent: collection, visibility: 'public' })
+      );
+      for (let i = 0; i < count + hidden; i++) {
+        const visibility = i < count ? 'public' : 'private';
+        await item(`${title} ${i}`, `/api/collections/${id}`, undefined, visibility);
+      }
+    }
+
+    const repo = new RemoteRepo('site');
+    allowKey(await generateKey());
+    await configure(repo);
+    expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
+    const page = repo.file(`collections/${collectionId}/index.html`).toString();
+    const names = ['Many', 'Few', 'Best', 'Good', 'Volume 2', 'Volume 10', 'Dune', 'Secretly best'];
+    const places = names.map((name) => page.indexOf(`>${name}<`));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    expect(repo.content()).not.toContain('98765');
+  });
+
   /** Adds public content of every kind that can be switched off, named after its kind. */
   async function addOptionalContent(visibility = 'public') {
     const tag = await created(client.post('/api/tags', { label: 'KIND-TAG', visibility }));

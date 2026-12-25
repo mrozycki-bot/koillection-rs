@@ -1066,6 +1066,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (bare_repo, options) = seeded_repo(tmp.path(), &[("README.md", "readme")]);
         let collection = |id: &str| ExportCollection {
+            position: 0,
             id: id.to_string(),
             parent_id: None,
             title: format!("Collection {id}"),

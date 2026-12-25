@@ -4,13 +4,17 @@
 //! [`non_public_elements`], so a warning list always describes exactly the data that would be
 //! published.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::str::FromStr;
 
 use chrono::NaiveDateTime;
-use koillection_shared::VisibilityWarningItemDto;
+use koillection_shared::{ReservedLabel, SortingDirection, VisibilityWarningItemDto};
 use ring::digest::{digest, SHA256};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
+
+use crate::routes::items::{sort_field, sort_value_columns};
 
 use super::site_builder::{
     ExportAlbum, ExportCollection, ExportDataset, ExportDatum, ExportItem, ExportPhoto, ExportTag,
@@ -37,6 +41,7 @@ pub struct ContainerRow {
     pub color: String,
     pub image: Option<String>,
     pub final_visibility: String,
+    pub created_at: NaiveDateTime,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -50,6 +55,7 @@ pub struct ItemRow {
     pub image_small_thumbnail: Option<String>,
     pub image_large_thumbnail: Option<String>,
     pub final_visibility: String,
+    pub created_at: NaiveDateTime,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -107,11 +113,51 @@ pub struct PhotoRow {
     pub final_visibility: String,
 }
 
+/// The order that the owner has chosen for a list.
+#[derive(Debug, Clone, Default)]
+pub struct ListOrder {
+    pub property: Option<String>,
+    pub descending: bool,
+}
+
+impl ListOrder {
+    /// Without a setting, lists are sorted by name.
+    fn new(property: Option<String>, direction: Option<String>) -> Self {
+        let direction = direction.and_then(|d| SortingDirection::from_str(&d).ok());
+        Self {
+            property,
+            descending: matches!(direction, Some(SortingDirection::Desc)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CollectionOrders {
+    pub children: ListOrder,
+    pub items: ListOrder,
+}
+
+/// A field by which the items of its collection are sorted.
+#[derive(Debug, Clone, FromRow)]
+pub struct SortValueRow {
+    pub item_id: String,
+    /// Values that are not numbers come after all numbers.
+    pub is_number: bool,
+    /// Rises with the value. Only compared, because it depends on values that are not published.
+    pub rank: i64,
+    pub final_visibility: String,
+}
+
 /// The owner's rows as stored, before selection and visibility filtering.
 #[derive(Debug, Clone, Default)]
 pub struct RawRows {
+    pub root_order: ListOrder,
+    /// By the id of the collection.
+    pub orders: HashMap<String, CollectionOrders>,
     pub collections: Vec<ContainerRow>,
     pub items: Vec<ItemRow>,
+    /// Of several fields of an item, the first one counts that may be published.
+    pub sort_values: Vec<SortValueRow>,
     pub tags: Vec<TagRow>,
     /// `(item_id, related_item_id)`
     pub related: Vec<(String, String)>,
@@ -144,7 +190,7 @@ pub async fn load_raw_rows(
 
     if !selection.collection_ids.is_empty() {
         raw.collections = sqlx::query_as(
-            "SELECT id, parent_id, title, color, image, final_visibility \
+            "SELECT id, parent_id, title, color, image, final_visibility, created_at \
              FROM koi_collection WHERE owner_id = $1 ORDER BY title COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
@@ -154,13 +200,15 @@ pub async fn load_raw_rows(
 
         raw.items = sqlx::query_as(
             "SELECT id, collection_id, name, quantity, description, image, \
-             image_small_thumbnail, image_large_thumbnail, final_visibility \
+             image_small_thumbnail, image_large_thumbnail, final_visibility, created_at \
              FROM koi_item WHERE owner_id = $1 ORDER BY name COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
         .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("DB error loading items: {e}"))?;
+
+        load_orders(&mut *conn, owner_id, &mut raw).await?;
 
         if tags_enabled {
             raw.tags = sqlx::query_as(
@@ -202,7 +250,7 @@ pub async fn load_raw_rows(
 
     if wishlists_enabled && !selection.wishlist_ids.is_empty() {
         raw.wishlists = sqlx::query_as(
-            "SELECT id, parent_id, name AS title, color, image, final_visibility \
+            "SELECT id, parent_id, name AS title, color, image, final_visibility, created_at \
              FROM koi_wishlist WHERE owner_id = $1 ORDER BY name COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
@@ -223,7 +271,7 @@ pub async fn load_raw_rows(
 
     if albums_enabled && !selection.album_ids.is_empty() {
         raw.albums = sqlx::query_as(
-            "SELECT id, parent_id, title, color, image, final_visibility \
+            "SELECT id, parent_id, title, color, image, final_visibility, created_at \
              FROM koi_album WHERE owner_id = $1 ORDER BY title COLLATE koi_natural ASC, id ASC",
         )
         .bind(owner_id)
@@ -245,6 +293,76 @@ pub async fn load_raw_rows(
     Ok(raw)
 }
 
+async fn load_orders(
+    conn: &mut PgConnection,
+    owner_id: &str,
+    raw: &mut RawRows,
+) -> Result<(), String> {
+    let root: Option<(Option<String>, String)> = sqlx::query_as(
+        "SELECT o.sorting_property, o.sorting_direction FROM koi_user u \
+         INNER JOIN koi_display_configuration o ON o.id = u.collections_display_configuration_id \
+         WHERE u.id = $1",
+    )
+    .bind(owner_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|e| format!("DB error loading the order of the collections: {e}"))?;
+    if let Some((property, direction)) = root {
+        raw.root_order = ListOrder::new(property, Some(direction));
+    }
+
+    type Row = (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT c.id, children.sorting_property, children.sorting_direction, \
+                items.sorting_property, items.sorting_direction \
+         FROM koi_collection c \
+         LEFT JOIN koi_display_configuration children \
+             ON children.id = c.children_display_configuration_id \
+         LEFT JOIN koi_display_configuration items ON items.id = c.items_display_configuration_id \
+         WHERE c.owner_id = $1",
+    )
+    .bind(owner_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|e| format!("DB error loading the orders of the collections: {e}"))?;
+    raw.orders = rows
+        .into_iter()
+        .map(
+            |(id, property, direction, items_property, items_direction)| {
+                let orders = CollectionOrders {
+                    children: ListOrder::new(property, direction),
+                    items: ListOrder::new(items_property, items_direction),
+                };
+                (id.trim().to_string(), orders)
+            },
+        )
+        .collect();
+
+    // The same values as in `push_item_sort_join`
+    let columns = sort_value_columns();
+    raw.sort_values = sqlx::query_as(&format!(
+        "SELECT i.id AS item_id, v.number IS NOT NULL AS is_number, \
+                DENSE_RANK() OVER (ORDER BY v.number, v.text) AS rank, d.final_visibility \
+         FROM koi_item i \
+         INNER JOIN koi_collection c ON c.id = i.collection_id \
+         INNER JOIN koi_display_configuration o ON o.id = c.items_display_configuration_id \
+         INNER JOIN koi_datum d ON d.item_id = i.id AND d.label = TRIM(o.sorting_property) \
+         CROSS JOIN LATERAL (SELECT {columns}) v \
+         WHERE i.owner_id = $1 ORDER BY i.id, d.position ASC NULLS LAST, d.id ASC"
+    ))
+    .bind(owner_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|e| format!("DB error loading the values to sort by: {e}"))?;
+    Ok(())
+}
+
 /// The data to publish, plus what public-only mode left out.
 #[derive(Debug, Clone, Default)]
 pub struct AssembledExport {
@@ -260,6 +378,10 @@ pub fn assemble(raw: RawRows, selection: &ExportSelection) -> AssembledExport {
     let skip = |visibility: &str| selection.public_only && visibility != PUBLIC;
 
     // 1. Collections, items, tags, related items and custom data
+    let mut created_at: HashMap<String, NaiveDateTime> = HashMap::new();
+    for row in &raw.collections {
+        created_at.insert(row.id.trim().to_string(), row.created_at);
+    }
     let (collections, kept_cols) = select_containers(
         raw.collections,
         &selection.collection_ids,
@@ -282,8 +404,10 @@ pub fn assemble(raw: RawRows, selection: &ExportSelection) -> AssembledExport {
             continue;
         }
         let id = row.id.trim().to_string();
+        created_at.insert(id.clone(), row.created_at);
         kept_items.insert(id.clone());
         out.dataset.items.push(ExportItem {
+            position: 0,
             id,
             collection_id,
             name: row.name,
@@ -367,6 +491,7 @@ pub fn assemble(raw: RawRows, selection: &ExportSelection) -> AssembledExport {
     out.dataset.collections = collections
         .into_iter()
         .map(|c| ExportCollection {
+            position: 0,
             data: data_by_col.remove(&c.id).unwrap_or_default(),
             id: c.id,
             parent_id: c.parent_id,
@@ -381,6 +506,23 @@ pub fn assemble(raw: RawRows, selection: &ExportSelection) -> AssembledExport {
         item.related_item_ids = related_by_item.remove(&item.id).unwrap_or_default();
         item.data = data_by_item.remove(&item.id).unwrap_or_default();
     }
+
+    // Only published values may influence the order, because the pages show it
+    let mut sort_values: HashMap<String, SortValueRow> = HashMap::new();
+    for row in raw.sort_values {
+        if !skip(&row.final_visibility) {
+            sort_values
+                .entry(row.item_id.trim().to_string())
+                .or_insert(row);
+        }
+    }
+    sort_items(
+        &mut out.dataset.items,
+        &raw.orders,
+        &sort_values,
+        &created_at,
+    );
+    sort_collections(&mut out.dataset, &raw.root_order, &raw.orders, &created_at);
 
     // 2. Wishlists and wishes
     let (wishlists, kept_wishlists) = select_containers(
@@ -472,6 +614,127 @@ pub fn assemble(raw: RawRows, selection: &ExportSelection) -> AssembledExport {
     }
 
     out
+}
+
+/// Sorts by `key` and leaves equal entries in their order, also if the direction is descending.
+fn sort_by<T, K: Ord>(entries: &mut [T], descending: bool, key: impl Fn(&T) -> K) {
+    if descending {
+        entries.sort_by_key(|entry| Reverse(key(entry)));
+    } else {
+        entries.sort_by_key(key);
+    }
+}
+
+/// Sets the positions of items that are sorted by name, like `push_item_order_clause`.
+fn sort_items(
+    items: &mut [ExportItem],
+    orders: &HashMap<String, CollectionOrders>,
+    sort_values: &HashMap<String, SortValueRow>,
+    created_at: &HashMap<String, NaiveDateTime>,
+) {
+    let mut lists: HashMap<String, Vec<&mut ExportItem>> = HashMap::new();
+    for item in items {
+        lists
+            .entry(item.collection_id.clone())
+            .or_default()
+            .push(item);
+    }
+    for (collection_id, mut list) in lists {
+        let default = ListOrder::default();
+        let order = orders.get(&collection_id).map_or(&default, |o| &o.items);
+        let descending = order.descending;
+        let property = order.property.as_deref();
+        if sort_field(property).is_some() {
+            sort_by(&mut list, descending, |i| {
+                sort_values.get(&i.id).map(|v| v.rank)
+            });
+            // In both directions: numbers, texts, items without the field
+            list.sort_by_key(|i| sort_values.get(&i.id).map_or(2, |v| u8::from(!v.is_number)));
+        } else {
+            match property.map(str::trim) {
+                Some(ReservedLabel::QUANTITY) => sort_by(&mut list, descending, |i| i.quantity),
+                Some("createdAt" | "created_at") => sort_by(&mut list, descending, |i| {
+                    (created_at.get(&i.id).copied(), i.id.clone())
+                }),
+                _ if descending => list.reverse(),
+                _ => {}
+            }
+        }
+        for (position, item) in list.into_iter().enumerate() {
+            item.position = position;
+        }
+    }
+}
+
+/// Sorts the root collections and sets the positions of the subcollections, like
+/// `collection_order_clause`. The numbers of entries only count what is published.
+fn sort_collections(
+    dataset: &mut ExportDataset,
+    root_order: &ListOrder,
+    orders: &HashMap<String, CollectionOrders>,
+    created_at: &HashMap<String, NaiveDateTime>,
+) {
+    let parents: HashMap<String, Option<String>> = dataset
+        .collections
+        .iter()
+        .map(|c| (c.id.clone(), c.parent_id.clone()))
+        .collect();
+    let ancestors = |id: &str| {
+        let mut found: Vec<String> = Vec::new();
+        let mut next = parents.get(id).cloned().flatten();
+        while let Some(id) = next.filter(|id| parents.contains_key(id) && !found.contains(id)) {
+            next = parents.get(&id).cloned().flatten();
+            found.push(id);
+        }
+        found
+    };
+    let mut children: HashMap<String, usize> = HashMap::new();
+    let mut items: HashMap<String, usize> = HashMap::new();
+    for collection in &dataset.collections {
+        for id in ancestors(&collection.id) {
+            *children.entry(id).or_default() += 1;
+        }
+    }
+    for item in &dataset.items {
+        for id in ancestors(&item.collection_id) {
+            *items.entry(id).or_default() += 1;
+        }
+        *items.entry(item.collection_id.clone()).or_default() += 1;
+    }
+
+    let sort = |ids: &mut Vec<String>, order: &ListOrder| match order.property.as_deref() {
+        Some(ReservedLabel::NUMBER_OF_ITEMS) => {
+            sort_by(ids, order.descending, |id| items.get(id).copied());
+        }
+        Some(ReservedLabel::NUMBER_OF_CHILDREN) => {
+            sort_by(ids, order.descending, |id| children.get(id).copied());
+        }
+        Some("createdAt" | "created_at") => sort_by(ids, order.descending, |id| {
+            (created_at.get(id).copied(), id.clone())
+        }),
+        _ if order.descending => ids.reverse(),
+        _ => {}
+    };
+    sort(&mut dataset.root_collection_ids, root_order);
+    let mut lists: HashMap<&str, Vec<String>> = HashMap::new();
+    for collection in &dataset.collections {
+        if let Some(parent_id) = collection.parent_id.as_deref() {
+            lists
+                .entry(parent_id)
+                .or_default()
+                .push(collection.id.clone());
+        }
+    }
+    let mut positions: HashMap<String, usize> = HashMap::new();
+    for (parent_id, mut ids) in lists {
+        if let Some(orders) = orders.get(parent_id) {
+            sort(&mut ids, &orders.children);
+        }
+        positions.extend(ids.into_iter().zip(0..));
+    }
+    for collection in &mut dataset.collections {
+        collection.position = positions.get(&collection.id).copied().unwrap_or(0);
+    }
 }
 
 fn trimmed(id: Option<String>) -> Option<String> {
@@ -769,6 +1032,7 @@ mod tests {
             color: "ffffff".to_string(),
             image: None,
             final_visibility: vis.to_string(),
+            created_at: NaiveDateTime::default(),
         }
     }
 
@@ -783,6 +1047,7 @@ mod tests {
             image_small_thumbnail: None,
             image_large_thumbnail: None,
             final_visibility: vis.to_string(),
+            created_at: NaiveDateTime::default(),
         }
     }
 
@@ -932,6 +1197,7 @@ mod tests {
             wishes: vec![wish("wish1", "w1", "internal")],
             albums: vec![container("a1", None, "private")],
             photos: vec![photo("p1", "a1", "private")],
+            ..Default::default()
         };
         let found = non_public(&raw);
         assert_eq!(
@@ -1072,6 +1338,140 @@ mod tests {
         // c2, i2, wish1 and a1; items and photos below a skipped parent are not counted.
         assert_eq!(out.skipped_non_public, 4);
         assert_eq!(kinds_and_ids(&out.skipped_roots), [("album", "a1")]);
+    }
+
+    fn order(property: &str, descending: bool) -> ListOrder {
+        ListOrder {
+            property: Some(property.to_string()),
+            descending,
+        }
+    }
+
+    /// The items of `c1` and the subcollections of `c1` as an export shows them.
+    fn exported_order(raw: &RawRows, public_only: bool) -> (Vec<String>, Vec<String>) {
+        let mut dataset = assemble(raw.clone(), &selection(public_only)).dataset;
+        dataset.items.retain(|i| i.collection_id == "c1");
+        dataset.items.sort_by_key(|i| i.position);
+        dataset
+            .collections
+            .retain(|c| c.parent_id.as_deref() == Some("c1"));
+        dataset.collections.sort_by_key(|c| c.position);
+        (
+            dataset.items.into_iter().map(|i| i.id).collect(),
+            dataset.collections.into_iter().map(|c| c.id).collect(),
+        )
+    }
+
+    #[test]
+    fn items_follow_the_chosen_order() {
+        let mut raw = public_rows();
+        raw.items = ["i1", "i2", "i3", "i4"]
+            .map(|id| item(id, "c1", "public"))
+            .into();
+        raw.items[1].quantity = 5;
+        raw.items[3].created_at -= chrono::Duration::days(1);
+        let mut sorted = |property: &str, descending: bool| {
+            let items = order(property, descending);
+            let orders = CollectionOrders {
+                items,
+                ..Default::default()
+            };
+            raw.orders = [("c1".to_string(), orders)].into();
+            exported_order(&raw, true).0
+        };
+        assert_eq!(sorted("name", false), ["i1", "i2", "i3", "i4"]);
+        assert_eq!(sorted("name", true), ["i4", "i3", "i2", "i1"]);
+        assert_eq!(
+            sorted(ReservedLabel::QUANTITY, true),
+            ["i2", "i1", "i3", "i4"]
+        );
+        assert_eq!(sorted("createdAt", false), ["i4", "i1", "i2", "i3"]);
+        assert_eq!(sorted("createdAt", true), ["i3", "i2", "i1", "i4"]);
+    }
+
+    #[test]
+    fn hidden_values_do_not_influence_the_order_of_items() {
+        let mut raw = public_rows();
+        raw.items = ["i1", "i2", "i3", "i4"]
+            .map(|id| item(id, "c1", "public"))
+            .into();
+        let value = |item: &str, is_number: bool, rank: i64, vis: &str| SortValueRow {
+            item_id: item.to_string(),
+            is_number,
+            rank,
+            final_visibility: vis.to_string(),
+        };
+        raw.sort_values = vec![
+            value("i1", true, 3, "private"),
+            value("i1", true, 9, "public"),
+            value("i2", true, 1, "private"),
+            value("i3", false, 10, "public"),
+            value("i4", true, 4, "public"),
+        ];
+        let mut sorted = |descending: bool, public_only: bool| {
+            let items = order("Rank", descending);
+            let orders = CollectionOrders {
+                items,
+                ..Default::default()
+            };
+            raw.orders = [("c1".to_string(), orders)].into();
+            exported_order(&raw, public_only).0
+        };
+        assert_eq!(sorted(false, true), ["i4", "i1", "i3", "i2"]);
+        assert_eq!(sorted(true, true), ["i1", "i4", "i3", "i2"]);
+        // An export with private content shows these values
+        assert_eq!(sorted(false, false), ["i2", "i1", "i4", "i3"]);
+    }
+
+    #[test]
+    fn numbers_for_sorting_only_count_what_is_published() {
+        let mut raw = public_rows();
+        raw.collections = vec![
+            container("c1", None, "public"),
+            container("full", Some("c1"), "public"),
+            container("hidden", Some("few"), "private"),
+            container("nested", Some("full"), "public"),
+            container("few", Some("c1"), "public"),
+        ];
+        raw.items = vec![
+            item("i1", "nested", "public"),
+            item("i2", "nested", "public"),
+            item("i3", "few", "public"),
+            item("i4", "few", "private"),
+            item("i5", "few", "private"),
+            item("i6", "hidden", "private"),
+        ];
+        let mut sorted = |property: &str, descending: bool, public_only: bool| {
+            let children = order(property, descending);
+            let orders = CollectionOrders {
+                children,
+                ..Default::default()
+            };
+            raw.orders = [("c1".to_string(), orders)].into();
+            exported_order(&raw, public_only).1
+        };
+        assert_eq!(
+            sorted(ReservedLabel::NUMBER_OF_ITEMS, true, true),
+            ["full", "few"]
+        );
+        assert_eq!(
+            sorted(ReservedLabel::NUMBER_OF_ITEMS, false, true),
+            ["few", "full"]
+        );
+        assert_eq!(
+            sorted(ReservedLabel::NUMBER_OF_ITEMS, true, false),
+            ["few", "full"]
+        );
+        assert_eq!(
+            sorted(ReservedLabel::NUMBER_OF_CHILDREN, true, true),
+            ["full", "few"]
+        );
+        assert_eq!(
+            sorted(ReservedLabel::NUMBER_OF_CHILDREN, false, true),
+            ["few", "full"]
+        );
+        // The name of a field says nothing
+        assert_eq!(sorted("Secret", false, true), ["full", "few"]);
     }
 
     #[test]

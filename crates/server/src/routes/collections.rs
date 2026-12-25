@@ -162,7 +162,7 @@ pub async fn hydrate_collection_dtos(
     Ok(dtos)
 }
 
-fn collection_order_clause(sort: Option<&str>, direction: Option<&str>) -> String {
+pub fn collection_order_clause(sort: Option<&str>, direction: Option<&str>) -> String {
     let dir = direction
         .and_then(|d| SortingDirection::from_str(d).ok())
         .unwrap_or(SortingDirection::Asc)

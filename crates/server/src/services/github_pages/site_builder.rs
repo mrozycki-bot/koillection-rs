@@ -42,6 +42,8 @@ pub struct SiteBuildOptions {
 
 #[derive(Debug, Clone)]
 pub struct ExportCollection {
+    /// Place among the subcollections of the same collection.
+    pub position: usize,
     pub id: String,
     pub parent_id: Option<String>,
     pub title: String,
@@ -53,6 +55,8 @@ pub struct ExportCollection {
 
 #[derive(Debug, Clone)]
 pub struct ExportItem {
+    /// Place among the items of the same collection.
+    pub position: usize,
     pub id: String,
     pub collection_id: String,
     pub name: String,
@@ -403,12 +407,18 @@ pub fn build_static_site(
             }
         }
     }
+    for children in child_collections.values_mut() {
+        children.sort_by_key(|c| c.position);
+    }
     let mut items_by_col: HashMap<String, Vec<&ExportItem>> = HashMap::new();
     for item in &dataset.items {
         items_by_col
             .entry(item.collection_id.clone())
             .or_default()
             .push(item);
+    }
+    for items in items_by_col.values_mut() {
+        items.sort_by_key(|i| i.position);
     }
 
     let mut child_wishlists: HashMap<String, Vec<&ExportWishlist>> = HashMap::new();
@@ -1991,6 +2001,7 @@ mod tests {
         ExportDataset {
             root_collection_ids: vec!["col-1".to_string()],
             collections: vec![ExportCollection {
+                position: 0,
                 id: "col-1".to_string(),
                 parent_id: None,
                 title: "Retro Games".to_string(),
@@ -2000,6 +2011,7 @@ mod tests {
                 visibility: "public".to_string(),
             }],
             items: vec![ExportItem {
+                position: 0,
                 id: "item-1".to_string(),
                 collection_id: "col-1".to_string(),
                 name: "Chrono Trigger".to_string(),

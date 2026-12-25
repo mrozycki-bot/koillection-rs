@@ -47,13 +47,26 @@ pub const ITEM_SELECT_COLUMNS_ALIASED: &str = "i.id, i.collection_id, i.owner_id
     i.final_visibility, i.scraped_from_url, i.created_at, i.updated_at";
 
 /// The name of the field that a sort setting stands for, unless it stands for a built-in column.
-fn sort_field(sort: Option<&str>) -> Option<&str> {
+pub fn sort_field(sort: Option<&str>) -> Option<&str> {
     sort.map(str::trim).filter(|name| {
         !matches!(
             *name,
             "" | "name" | "createdAt" | "created_at" | ReservedLabel::QUANTITY
         )
     })
+}
+
+/// The value of a field `d` for sorting, as the columns `number` and `text`. One of them is NULL.
+///
+/// PostgreSQL cannot convert numbers with more than 16383 decimal places. The first digits of such a
+/// long number are enough.
+pub fn sort_value_columns() -> String {
+    let is_number =
+        format!("d.type IN ('number', 'price', 'rating') AND d.value ~ '{NUMBER_PATTERN}'");
+    format!(
+        "CASE WHEN {is_number} THEN LEFT(d.value, 16000)::numeric END AS number, \
+         CASE WHEN {is_number} THEN NULL ELSE COALESCE(d.value, '') END COLLATE koi_natural AS text"
+    )
 }
 
 /// Joins the value that `push_item_order_clause` needs. It belongs directly after `koi_item i`,
@@ -69,14 +82,9 @@ pub fn push_item_sort_join(
     let Some(label) = sort_field(sort) else {
         return;
     };
-    // PostgreSQL cannot convert numbers with more than 16383 decimal places. The first digits of such a
-    // long number are enough.
+    let columns = sort_value_columns();
     qb.push(format!(
-        " LEFT JOIN LATERAL (SELECT \
-              CASE WHEN d.type IN ('number', 'price', 'rating') AND d.value ~ '{NUMBER_PATTERN}' \
-                   THEN LEFT(d.value, 16000)::numeric END AS number, \
-              CASE WHEN d.type IN ('number', 'price', 'rating') AND d.value ~ '{NUMBER_PATTERN}' \
-                   THEN NULL ELSE COALESCE(d.value, '') END COLLATE koi_natural AS text \
+        " LEFT JOIN LATERAL (SELECT {columns} \
           FROM koi_datum d WHERE d.item_id = i.id AND d.label = "
     ));
     qb.push_bind(label.to_string());
