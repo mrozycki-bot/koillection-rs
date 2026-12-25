@@ -42,6 +42,7 @@ Nothing in the stored data changes, and the URLs stay.
   Cyrillic letters: such titles use another font.
 - Custom CSS of administrators may refer to today's variables and classes. The old variable names
   can stay as aliases, but the old classes will not all exist.
-- Labels change ("Add item", "Lent out"), so browser tests need new texts. `data-testid` stays. The
-  tests in `e2e/tests/shared` find elements by texts of the PHP version: those texts must stay, or
-  the adapters must translate them.
+- Labels change ("Add item", "Lent out"). Most browser tests use `data-testid`, which stays. About
+  20 files in `e2e/tests/rust/ui` also look for headings, labels or classes and need the new ones.
+  The tests in `e2e/tests/shared` use the adapters and names that the tests enter, so they should
+  need changes only in `e2e/adapters/yew-spa.ts`, for example where an entry moved into a menu.
