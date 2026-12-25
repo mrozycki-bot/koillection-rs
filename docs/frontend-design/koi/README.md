@@ -21,7 +21,7 @@ All names and entries are invented. `python3 build.py` writes the pages to `out/
   Collections, Search, Add, Wishlists and More.
 - The switch between grid and list stores the display mode that a collection already has. A click on
   a column title sorts for this visit only; the stored order stays in the display settings.
-- The list has a side panel from 1,180 px. Below that, a row opens the item. On the phone, rows show
+- The list has a side panel from 1,320 px. Below that, a row opens the item. On the phone, rows show
   the name and the first two columns.
 - Section headings are the headings that the owner chose.
 - Features that are switched off disappear from menus, forms and buttons.
