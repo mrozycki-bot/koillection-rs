@@ -31,6 +31,7 @@ use crate::routes::display_configurations::{
 use crate::routes::items::{push_item_order_clause, ITEM_SELECT_COLUMNS_ALIASED};
 use crate::routes::tag_categories::TAG_CATEGORY_SELECT_COLUMNS;
 use crate::services::features::require_feature;
+use crate::services::like_pattern::contains_pattern;
 use crate::services::logging::{log_create, log_delete, CLASS_TAG};
 use crate::services::upload::{save_image_with_small_thumbnail, unlink_upload};
 use crate::state::AppState;
@@ -129,7 +130,7 @@ pub async fn list_tags(
     select_qb.push_bind(&owner_id);
 
     if let Some(ref norm) = normalized_label {
-        let pattern = format!("%{norm}%");
+        let pattern = contains_pattern(norm);
         count_qb.push(" AND normalized_label LIKE ");
         count_qb.push_bind(pattern.clone());
         select_qb.push(" AND normalized_label LIKE ");
@@ -195,7 +196,7 @@ pub async fn list_tag_usage(
     let owner_id = auth.user.id.trim();
     let pagination = query.pagination();
     let label = SearchNormalizer::normalize(query.label.as_deref().unwrap_or_default().trim());
-    let label_pattern = format!("%{label}%");
+    let label_pattern = contains_pattern(&label);
 
     let (total, total_items): (i64, i64) = sqlx::query_as(
         "SELECT (SELECT COUNT(*) FROM koi_tag \
@@ -771,7 +772,7 @@ pub async fn list_tag_items(
     select_qb.push_bind(&owner_id);
 
     if let Some(ref norm) = normalized_name {
-        let pattern = format!("%{norm}%");
+        let pattern = contains_pattern(norm);
         count_qb.push(" AND i.normalized_name LIKE ");
         count_qb.push_bind(pattern.clone());
         select_qb.push(" AND i.normalized_name LIKE ");
@@ -1006,7 +1007,7 @@ pub async fn autocomplete_tags(
     }
 
     let rows: Vec<Row> = if let Some(norm) = normalized {
-        let pattern = format!("%{norm}%");
+        let pattern = contains_pattern(&norm);
         sqlx::query_as(
             "SELECT t.id, t.label, c.color \
              FROM koi_tag t \

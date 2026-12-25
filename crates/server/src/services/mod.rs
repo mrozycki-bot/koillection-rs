@@ -16,6 +16,7 @@ pub mod import_archive;
 pub mod import_service;
 pub mod item_list;
 pub mod item_name_guesser;
+pub mod like_pattern;
 pub mod logging;
 pub mod metrics;
 pub mod scraper_engine;

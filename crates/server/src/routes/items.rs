@@ -30,6 +30,7 @@ use crate::routes::tags::{AutocompleteQuery, TAG_SELECT_COLUMNS_ALIASED};
 use crate::services::advanced_search::NUMBER_PATTERN;
 use crate::services::cached_values::recompute_user_collections_cached_values;
 use crate::services::item_list::{item_neighbours, ItemList};
+use crate::services::like_pattern::contains_pattern;
 use crate::services::logging::{log_create, log_delete, CLASS_ITEM};
 use crate::services::source_address::{new_source_address, updated_source_address};
 use crate::services::upload::{save_item_image, unlink_upload};
@@ -141,7 +142,7 @@ pub async fn list_items(
     select_qb.push_bind(&owner_id);
 
     if let Some(ref norm) = normalized_name {
-        let pattern = format!("%{norm}%");
+        let pattern = contains_pattern(norm);
         count_qb.push(" AND normalized_name LIKE ");
         count_qb.push_bind(pattern.clone());
         select_qb.push(" AND i.normalized_name LIKE ");
@@ -1056,7 +1057,7 @@ pub async fn list_item_tags(
     select_qb.push_bind(&owner_id);
 
     if let Some(ref norm) = normalized_label {
-        let pattern = format!("%{norm}%");
+        let pattern = contains_pattern(norm);
         count_qb.push(" AND t.normalized_label LIKE ");
         count_qb.push_bind(pattern.clone());
         select_qb.push(" AND t.normalized_label LIKE ");
@@ -1153,7 +1154,7 @@ pub async fn list_item_related_items(
     select_qb.push_bind(&owner_id);
 
     if let Some(ref norm) = normalized_name {
-        let pattern = format!("%{norm}%");
+        let pattern = contains_pattern(norm);
         count_qb.push(" AND i.normalized_name LIKE ");
         count_qb.push_bind(pattern.clone());
         select_qb.push(" AND i.normalized_name LIKE ");
@@ -1280,7 +1281,7 @@ pub async fn autocomplete_items(
     }
 
     let rows: Vec<Row> = if let Some(norm) = normalized {
-        let pattern = format!("%{norm}%");
+        let pattern = contains_pattern(&norm);
         sqlx::query_as(
             "SELECT id, name, collection_id FROM koi_item \
              WHERE owner_id = $1 AND normalized_name LIKE $2 \

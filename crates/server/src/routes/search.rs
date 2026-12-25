@@ -25,6 +25,7 @@ use crate::routes::items::{ITEM_SELECT_COLUMNS, ITEM_SELECT_COLUMNS_ALIASED};
 use crate::routes::shared::{allowed_visibilities, resolve_shared_user};
 use crate::routes::tags::TAG_SELECT_COLUMNS;
 use crate::routes::wishlists::WISHLIST_SELECT_COLUMNS;
+use crate::services::like_pattern::contains_words_pattern;
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -54,8 +55,7 @@ pub struct GlobalAutocompleteQuery {
 /// matching Legacy PHP `SearchNormalizer::normalize` + `explode(' ')` / `implode('%')`.
 pub fn build_like_pattern(raw_term: &str) -> (String, String) {
     let normalized = SearchNormalizer::normalize(raw_term.trim());
-    let wildcard_inner = normalized.split_whitespace().collect::<Vec<_>>().join("%");
-    let like_pattern = format!("%{wildcard_inner}%");
+    let like_pattern = contains_words_pattern(normalized.split_whitespace());
     (normalized, like_pattern)
 }
 
@@ -974,6 +974,10 @@ mod tests {
         let (kana_norm, kana_pattern) = build_like_pattern("ふりーれん");
         assert_eq!(kana_norm, "フリーレン");
         assert_eq!(kana_pattern, "%フリーレン%");
+
+        let (percent_norm, percent_pattern) = build_like_pattern("100% a_b");
+        assert_eq!(percent_norm, "100% a_b");
+        assert_eq!(percent_pattern, r"%100\%%a\_b%");
     }
 
     #[test]

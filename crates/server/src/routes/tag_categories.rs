@@ -18,6 +18,7 @@ use crate::auth::extractor::AuthUser;
 use crate::models::tag::{TagCategoryRow, TagRow};
 use crate::routes::tags::TAG_SELECT_COLUMNS;
 use crate::services::color_picker::ColorPicker;
+use crate::services::like_pattern::contains_pattern;
 use crate::services::logging::{log_create, log_delete, CLASS_TAG_CATEGORY};
 use crate::state::AppState;
 
@@ -393,7 +394,7 @@ pub async fn list_tag_category_tags(
     select_qb.push_bind(&owner_id);
 
     if let Some(ref norm) = normalized_label {
-        let pattern = format!("%{norm}%");
+        let pattern = contains_pattern(norm);
         count_qb.push(" AND normalized_label LIKE ");
         count_qb.push_bind(pattern.clone());
         select_qb.push(" AND normalized_label LIKE ");

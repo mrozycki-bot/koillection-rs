@@ -10,6 +10,7 @@ use sqlx::PgPool;
 use crate::api::error::ApiError;
 use crate::models::item::ItemRow;
 use crate::routes::items::ITEM_SELECT_COLUMNS_ALIASED;
+use crate::services::like_pattern::contains_pattern;
 
 /// Values that are compared and sorted as numbers. The same values as `is_valid_signed_decimal`.
 pub const NUMBER_PATTERN: &str = "^-?([0-9]+|[0-9]*[.][0-9]+)$";
@@ -218,11 +219,11 @@ fn build_name_filter(
             Ok(format!("i.normalized_name != ${p}"))
         }
         SearchOperator::Contains => {
-            let p = push_param(params, format!("%{normalized}%"));
+            let p = push_param(params, contains_pattern(&normalized));
             Ok(format!("i.normalized_name LIKE ${p}"))
         }
         SearchOperator::DoesNotContain => {
-            let p = push_param(params, format!("%{normalized}%"));
+            let p = push_param(params, contains_pattern(&normalized));
             Ok(format!("i.normalized_name NOT LIKE ${p}"))
         }
         _ => Err(ApiError::bad_request(
@@ -360,18 +361,18 @@ fn build_datum_filter(
         }
         SearchOperator::Contains => {
             let needle = if is_list {
-                format!("%{}%", SearchNormalizer::normalize_list_element(raw_value))
+                contains_pattern(&SearchNormalizer::normalize_list_element(raw_value))
             } else {
-                format!("%{}%", SearchNormalizer::normalize(raw_value))
+                contains_pattern(&SearchNormalizer::normalize(raw_value))
             };
             let p = push_param(params, needle);
             Ok(format!("{alias}.normalized_value LIKE ${p}"))
         }
         SearchOperator::DoesNotContain => {
             let needle = if is_list {
-                format!("%{}%", SearchNormalizer::normalize_list_element(raw_value))
+                contains_pattern(&SearchNormalizer::normalize_list_element(raw_value))
             } else {
-                format!("%{}%", SearchNormalizer::normalize(raw_value))
+                contains_pattern(&SearchNormalizer::normalize(raw_value))
             };
             let p = push_param(params, needle);
             Ok(format!("{alias}.normalized_value NOT LIKE ${p}"))
@@ -647,6 +648,26 @@ mod tests {
             .contains("d_3.image IS NOT NULL AND d_3.image != '' AND d_3.image != '[]'"));
         assert!(built.sql.contains("d_4.id IS NULL"));
         assert_eq!(built.params[9], "%\"sci-fi\"%");
+    }
+
+    #[test]
+    fn wildcards_of_like_are_ordinary_characters() {
+        let blocks = [SearchBlockDto {
+            id: None,
+            condition: None,
+            filters: vec![
+                filter(None, "name", "contains", Some("100%")),
+                filter(None, "name", "does-not-contain", Some("a_b")),
+                datum_filter(None, "Notes", "text", "contains", Some(r"a\b")),
+                // Stored as JSON, so the pattern escapes the backslash of the JSON text
+                datum_filter(None, "Names", "list", "contains", Some(r"a\b")),
+            ],
+        }];
+        let built = build_advanced_search_query("owner-1", &blocks).unwrap();
+        assert_eq!(built.params[1], r"%100\%%");
+        assert_eq!(built.params[2], r"%a\_b%");
+        assert_eq!(built.params[5], r"%a\\b%");
+        assert_eq!(built.params[8], r#"%"a\\\\b"%"#);
     }
 
     #[test]

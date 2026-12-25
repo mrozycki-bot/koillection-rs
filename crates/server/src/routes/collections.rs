@@ -39,6 +39,7 @@ use crate::services::column_values::{
     add_column_values, available_collection_columns, available_item_columns,
 };
 use crate::services::item_name_guesser::ItemNameGuesser;
+use crate::services::like_pattern::contains_pattern;
 use crate::services::logging::{log_create, log_delete, CLASS_COLLECTION, CLASS_ITEM};
 use crate::services::source_address::{new_source_address, updated_source_address};
 use crate::services::subtree::{collect_subtree, fetch_owned_subtree, TreeTable};
@@ -157,15 +158,6 @@ pub async fn hydrate_collection_dtos(
         .collect();
 
     Ok(dtos)
-}
-
-/// A `LIKE` pattern for texts that contain `text`, in which `%`, `_` and `\` are ordinary characters.
-fn contains_pattern(text: &str) -> String {
-    let escaped = text
-        .replace('\\', r"\\")
-        .replace('%', r"\%")
-        .replace('_', r"\_");
-    format!("%{escaped}%")
 }
 
 fn collection_order_clause(sort: Option<&str>, direction: Option<&str>) -> String {
