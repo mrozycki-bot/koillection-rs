@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -11,6 +12,7 @@ use serde::Serialize;
 
 use crate::services::github_pages::image_metadata::{detect, remove_metadata, DETECT_BYTES};
 use crate::services::github_pages::page_time::time_element;
+use crate::services::github_pages::video_metadata;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageMode {
@@ -196,10 +198,19 @@ impl<'a> AssetCopier<'a> {
     }
 
     /// Copies a single upload file into `assets/media/<safe_name>` and returns its site-root-relative path.
-    /// Images are published without their metadata. A file for which that fails, or which is missing
+    /// Images and videos are published without their metadata. A file for which that fails, or which is missing
     /// or too large, is skipped, and reported to the user as part of `owner`, the name of what it
     /// belongs to.
     fn copy_path(&mut self, db_path: &str, owner: &str) -> Option<String> {
+        self.copy_upload(db_path, owner, false)
+    }
+
+    /// Like [`Self::copy_path`], for a file that is not published if it is not a video.
+    fn copy_video(&mut self, db_path: &str, owner: &str) -> Option<String> {
+        self.copy_upload(db_path, owner, true)
+    }
+
+    fn copy_upload(&mut self, db_path: &str, owner: &str, must_be_video: bool) -> Option<String> {
         let trimmed = db_path.trim();
         if trimmed.is_empty() {
             return None;
@@ -225,7 +236,8 @@ impl<'a> AssetCopier<'a> {
         if let Some(parent) = dst_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let published = match publish_file(&src_path, &dst_path, self.max_file_size) {
+        let published = match publish_file(&src_path, &dst_path, self.max_file_size, must_be_video)
+        {
             Ok(()) => Ok(rel_out),
             Err(reason) => {
                 // Do not publish a part of the file
@@ -307,9 +319,14 @@ impl<'a> AssetCopier<'a> {
     }
 }
 
-/// Copies an upload, without the metadata if it is an image. Returns why that is not possible.
-/// `max_size` applies to what is published.
-fn publish_file(src: &Path, dst: &Path, max_size: u64) -> Result<(), &'static str> {
+/// Copies an upload, without the metadata if it is an image or a video. Returns why that is not
+/// possible. `max_size` applies to what is published.
+fn publish_file(
+    src: &Path,
+    dst: &Path,
+    max_size: u64,
+    must_be_video: bool,
+) -> Result<(), &'static str> {
     let size = match fs::metadata(src) {
         Ok(metadata) if metadata.is_file() => metadata.len(),
         _ => return Err("The file is missing"),
@@ -336,10 +353,21 @@ fn publish_file(src: &Path, dst: &Path, max_size: u64) -> Result<(), &'static st
     if has_image_extension(src) {
         return Err("The file is not a valid image, so it may contain metadata");
     }
+    let video = video_metadata::detect(&head);
+    if video.is_none() && (must_be_video || video_metadata::has_video_extension(src)) {
+        return Err(video_metadata::NO_VIDEO);
+    }
+    // Removing the metadata of a video does not change its size
     if size > max_size {
         return Err(TOO_LARGE);
     }
-    fs::copy(src, dst).map(drop).map_err(copy_error)
+    fs::copy(src, dst).map_err(copy_error)?;
+    if let Some(kind) = video {
+        // The upload can be read-only
+        fs::set_permissions(dst, fs::Permissions::from_mode(0o644)).map_err(copy_error)?;
+        video_metadata::remove_metadata(kind, dst)?;
+    }
+    Ok(())
 }
 
 fn has_image_extension(path: &Path) -> bool {
@@ -1469,7 +1497,7 @@ fn render_data_table(
             }
             "video" => {
                 if let Some(ref video) = d.video {
-                    if let Some(rel) = assets.copy_path(video, label) {
+                    if let Some(rel) = assets.copy_video(video, label) {
                         s.push_str(&format!(
                             "<video class=\"datum-video\" src=\"{root_prefix}{}\" controls preload=\"metadata\"></video>",
                             esc(&rel)
@@ -1974,6 +2002,7 @@ const STATIC_JS: &str = r#"(function () {
 mod tests {
     use super::*;
     use crate::services::github_pages::image_metadata::test_images;
+    use crate::services::github_pages::test_videos;
     use crate::services::upload::{
         read_exif_orientation, save_image_with_small_thumbnail, save_raw_file,
     };
@@ -2487,9 +2516,14 @@ mod tests {
         for name in ["cover.png", "item.png", "scan.png", "photo.png", "wish.png"] {
             fs::write(uploads.path().join("u1").join(name), test_images::png(1)).unwrap();
         }
-        for name in ["item.mp4", "shelf.webm", "manual.pdf"] {
-            fs::write(uploads.path().join("u1").join(name), name).unwrap();
+        let videos = [
+            ("item.mp4", test_videos::phone_video(true, b"mp42").0),
+            ("shelf.webm", test_videos::webm_video(false).0),
+        ];
+        for (name, content) in &videos {
+            fs::write(uploads.path().join("u1").join(name), content).unwrap();
         }
+        fs::write(uploads.path().join("u1/manual.pdf"), "manual.pdf").unwrap();
         for image_mode in [ImageMode::Full, ImageMode::ThumbnailsOnly] {
             let site = Site::build(uploads.path(), image_mode, MIB);
             assert_eq!(site.skipped(), []);
@@ -2505,12 +2539,89 @@ mod tests {
                 )));
                 assert!(!html.contains("<script"));
                 let published = site.out.path().join(format!("assets/media/u1_{video}"));
-                assert_eq!(fs::read_to_string(published).unwrap(), video);
+                let published = fs::read(published).unwrap();
+                let secret = test_videos::SECRET.as_bytes();
+                assert!(!test_images::contains(&published, secret));
+                let upload = fs::read(uploads.path().join("u1").join(video)).unwrap();
+                assert_eq!(published.len(), upload.len());
+                assert!(videos.contains(&(video, upload)), "the upload is unchanged");
             }
             assert!(site
                 .page("items/item-1")
                 .contains("<dt>Empty</dt><dd></dd>"));
         }
+    }
+
+    #[test]
+    fn skips_and_reports_videos_that_cannot_be_cleaned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let uploads = tmp.path().join("uploads");
+        let out = tmp.path().join("out");
+        fs::create_dir_all(uploads.join("u1")).unwrap();
+        let (movie, _) = test_videos::phone_video(true, b"qt  ");
+        for (name, content) in [
+            // Uploads with other extensions than those allowed get this one
+            ("movie.bin", &movie[..]),
+            ("cut.mp4", &movie[..movie.len() - 1]),
+            ("cut.bin", &movie[..movie.len() / 2]),
+            ("camera.bin", b"RIFF\0\0\0\0AVI LISTSECRET"),
+            ("text.webm", b"SECRET"),
+            ("sound.mp3", b"ID3 unchanged"),
+        ] {
+            fs::write(uploads.join("u1").join(name), content).unwrap();
+        }
+        // As in a folder with restored backups
+        let read_only = fs::Permissions::from_mode(0o444);
+        fs::set_permissions(uploads.join("u1/movie.bin"), read_only).unwrap();
+
+        let stats = export(
+            ImageMode::Full,
+            &uploads,
+            &out,
+            (None, None),
+            &[
+                ("uploads/u1/movie.bin", "movie.mov"),
+                ("uploads/u1/cut.mp4", "cut.mp4"),
+                ("uploads/u1/cut.bin", "cut.mov"),
+                ("uploads/u1/camera.bin", "camera.avi"),
+                ("uploads/u1/text.webm", "text.webm"),
+                ("uploads/u1/sound.mp3", "sound.mp3"),
+            ],
+        );
+        let skipped: Vec<_> = stats
+            .skipped_files
+            .iter()
+            .map(|file| (file.name.as_str(), file.reason.as_str()))
+            .collect();
+        assert_eq!(
+            skipped,
+            [
+                ("cut.mp4 (cut.mp4)", video_metadata::DAMAGED),
+                ("cut.mov (cut.bin)", video_metadata::DAMAGED),
+                ("camera.avi (camera.bin)", video_metadata::UNSUPPORTED),
+                ("text.webm (text.webm)", video_metadata::NO_VIDEO),
+            ]
+        );
+        let media = out.join("assets/media");
+        assert_eq!(fs::read_dir(&media).unwrap().count(), 2);
+        let published = fs::read(media.join("u1_movie.bin")).unwrap();
+        assert!(!test_images::contains(&published, b"SECRET"));
+        assert_eq!(fs::read(uploads.join("u1/movie.bin")).unwrap(), movie);
+        assert_eq!(
+            fs::read(media.join("u1_sound.mp3")).unwrap(),
+            b"ID3 unchanged"
+        );
+    }
+
+    #[test]
+    fn a_video_field_needs_a_video() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("a.bin"), tmp.path().join("b.bin"));
+        fs::write(&src, "SECRET").unwrap();
+        let no_video = Err(video_metadata::NO_VIDEO);
+        assert_eq!(publish_file(&src, &dst, MIB, true), no_video);
+        assert!(!dst.exists());
+        assert_eq!(publish_file(&src, &dst, MIB, false), Ok(()));
     }
 
     #[test]
@@ -2526,8 +2637,14 @@ mod tests {
         for name in ["cover.png", "item.png", "scan.png", "photo.png", "wish.png"] {
             fs::write(dir.join(name), &image).unwrap();
         }
-        for name in ["item.mp4", "shelf.webm", "manual.pdf"] {
-            fs::write(dir.join(name), vec![b'x'; clean_size as usize + 1]).unwrap();
+        let video_size = test_videos::CLIP_MP4.len() as u64;
+        assert!(video_size > clean_size);
+        for (name, content) in [
+            ("item.mp4", test_videos::CLIP_MP4),
+            ("shelf.webm", test_videos::CLIP_WEBM),
+            ("manual.pdf", &vec![b'x'; clean_size as usize + 1]),
+        ] {
+            fs::write(dir.join(name), content).unwrap();
         }
 
         // The size of an image counts without its metadata
@@ -2555,7 +2672,9 @@ mod tests {
             assert_eq!(fs::read_dir(media).unwrap().count(), 0);
         }
 
-        let site = Site::build(uploads.path(), ImageMode::Full, clean_size + 1);
+        let site = Site::build(uploads.path(), ImageMode::Full, video_size - 1);
+        assert_eq!(site.skipped(), [("Clip (item.mp4)", TOO_LARGE)]);
+        let site = Site::build(uploads.path(), ImageMode::Full, video_size);
         assert_eq!(site.skipped(), []);
     }
 
@@ -2567,9 +2686,9 @@ mod tests {
         let file = fs::OpenOptions::new().write(true).open(&src).unwrap();
         // Reading it would show that it is damaged
         file.set_len(METADATA_ALLOWANCE + 11).unwrap();
-        assert_eq!(publish_file(&src, &dst, 10), Err(TOO_LARGE));
+        assert_eq!(publish_file(&src, &dst, 10, false), Err(TOO_LARGE));
         file.set_len(METADATA_ALLOWANCE + 10).unwrap();
-        assert_ne!(publish_file(&src, &dst, 10), Err(TOO_LARGE));
+        assert_ne!(publish_file(&src, &dst, 10, false), Err(TOO_LARGE));
         assert!(!dst.exists());
     }
 

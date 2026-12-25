@@ -1222,7 +1222,7 @@ pub fn github_pages_export_page() -> Html {
                                         </option>
                                     </select>
                                     <small class="text-muted" data-testid="gh-metadata-note">
-                                        {"Metadata such as the GPS position and the camera model is removed from published images. Other attachments, such as videos, PDF, Office and audio files, are published unchanged. Files from earlier exports stay in the git history of the repository."}
+                                        {"Metadata such as the GPS position and the camera model is removed from published images and videos. Those from which it cannot be removed are left out and listed in the export status. Other attachments, such as PDF, Office and audio files, are published unchanged. Files from earlier exports stay in the git history of the repository, with their metadata."}
                                     </small>
                                 </div>
 

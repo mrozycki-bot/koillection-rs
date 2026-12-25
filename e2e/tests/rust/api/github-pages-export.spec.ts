@@ -101,6 +101,44 @@ async function recordVideo(page: Page): Promise<Buffer> {
   return Buffer.from(base64, 'base64');
 }
 
+/** Adds an empty element at the end of a WebM video, so that it has the given size. */
+function padVideo(video: Buffer, size: number): Buffer {
+  const header = Buffer.from([0xec, 0x01, 0, 0, 0, 0, 0, 0, 0]);
+  const length = size - video.length - header.length;
+  header.writeUInt32BE(length, 5);
+  return Buffer.concat([video, header, Buffer.alloc(length)]);
+}
+
+/** Plays the only video of the open page until its end. */
+async function playVideo(page: Page): Promise<{ width: number; time: number }> {
+  const player = page.locator('video');
+  await expect(player).toHaveCount(1);
+  return player.evaluate(async (element: HTMLVideoElement) => {
+    element.muted = true;
+    const ended = new Promise((resolve) => (element.onended = resolve));
+    await element.play();
+    await ended;
+    return { width: element.videoWidth, time: element.currentTime };
+  });
+}
+
+/** Serves the exported site at http://site.test. */
+async function serveSite(page: Page, repo: RemoteRepo): Promise<void> {
+  const contentTypes = new Map([
+    ['.html', 'text/html'],
+    ['.css', 'text/css'],
+    ['.webm', 'video/webm'],
+    ['.mp4', 'video/mp4'],
+  ]);
+  await page.route('http://site.test/**', (route) => {
+    const file = new URL(route.request().url()).pathname.slice(1);
+    const contentType = contentTypes.get(path.extname(file));
+    return repo.files().has(file)
+      ? route.fulfill({ body: repo.file(file), contentType })
+      : route.fulfill({ status: 404 });
+  });
+}
+
 test.afterAll(async () => {
   await closePool();
 });
@@ -1178,7 +1216,7 @@ test.describe('@api-github-export GitHub Pages export', () => {
     const item = { item: `/api/items/${itemId}` };
     await addFile(item, 'Clip', 'video', video);
     await addFile({ collection: `/api/collections/${collectionId}` }, 'Tour', 'video', video);
-    await addFile(item, 'Large clip', 'video', large);
+    await addFile(item, 'Large clip', 'video', padVideo(video, large.length));
     await addFile(item, 'Large file', 'file', large);
     const missing = await addFile(item, 'Missing clip', 'video', video);
     await getPool().query("UPDATE koi_datum SET video = 'uploads/gone.webm' WHERE id = $1", [
@@ -1198,29 +1236,10 @@ test.describe('@api-github-export GitHub Pages export', () => {
       { name: 'Missing clip (gone.webm)', reason: 'The file is missing' },
     ]);
 
-    const contentTypes = new Map([
-      ['.html', 'text/html'],
-      ['.css', 'text/css'],
-      ['.webm', 'video/webm'],
-    ]);
-    await page.route('http://site.test/**', (route) => {
-      const file = new URL(route.request().url()).pathname.slice(1);
-      const contentType = contentTypes.get(path.extname(file));
-      return repo.files().has(file)
-        ? route.fulfill({ body: repo.file(file), contentType })
-        : route.fulfill({ status: 404 });
-    });
+    await serveSite(page, repo);
     for (const folder of [`items/${itemId}`, `collections/${collectionId}`]) {
       await page.goto(`http://site.test/${folder}/index.html`);
-      const player = page.locator('video');
-      await expect(player).toHaveCount(1);
-      const played = await player.evaluate(async (element: HTMLVideoElement) => {
-        element.muted = true;
-        const ended = new Promise((resolve) => (element.onended = resolve));
-        await element.play();
-        await ended;
-        return { width: element.videoWidth, time: element.currentTime };
-      });
+      const played = await playVideo(page);
       expect(played.width).toBe(64);
       expect(played.time).toBeGreaterThan(0);
     }
@@ -1234,5 +1253,63 @@ test.describe('@api-github-export GitHub Pages export', () => {
       .filter((file) => file.startsWith('assets/media/'))
       .map((file) => repo.file(file).length);
     expect(sizes.filter((size) => size === large.length)).toHaveLength(2);
+  });
+
+  test('publishes videos without metadata and reports the skipped ones @api-github-export', async ({
+    page,
+  }) => {
+    // Made with ffmpeg from its test picture and a tone, with an invented place, a device and a
+    // date. It has VP9 and Opus, because the browser of the tests may not play H.264.
+    const video = fs.readFileSync(path.join(__dirname, '../../../fixtures/rust/phone.mp4'));
+    expect(video.includes('SECRET-PLACE')).toBe(true);
+    const item = `/api/items/${itemId}`;
+    const add = async (label: string, type: 'video' | 'file', name: string, content: Buffer) => {
+      const datum = await created(
+        client.post('/api/data', { item, label, type, visibility: 'public' })
+      );
+      const field = type === 'video' ? 'fileVideo' : 'fileFile';
+      const mime = type === 'video' ? 'video/mp4' : 'application/octet-stream';
+      const upload = client.uploadMultipart(
+        `/api/data/${datum.id}/${type}`,
+        field,
+        name,
+        mime,
+        content
+      );
+      return (await created(upload)) as { id: string; video: string | null };
+    };
+    const clip = await add('Clip', 'video', 'clip.mp4', video);
+    await add('Damaged clip', 'video', 'damaged.mp4', video.subarray(0, -100));
+    await add('Movie', 'file', 'movie.mov', video);
+    const avi = Buffer.from('RIFF\0\0\0\0AVI LIST SECRET-PLACE');
+    await add('Old movie', 'file', 'old.avi', avi);
+
+    const repo = new RemoteRepo('site');
+    allowKey(await generateKey());
+    await configure(repo, {});
+    const result = await runExport();
+    expect(result).toMatchObject({ lastExportStatus: 'success' });
+    expect(result.lastExportStats?.skippedFiles).toEqual([
+      { name: expect.stringMatching(/^Damaged clip /), reason: expect.stringContaining('damaged') },
+      { name: expect.stringMatching(/^old\.avi /), reason: expect.stringContaining('format') },
+    ]);
+    const media = [...repo.files().keys()].filter((file) => file.startsWith('assets/media/'));
+    expect(media).toHaveLength(2);
+    for (const file of media) {
+      expect(repo.file(file).length).toBe(video.length);
+    }
+    expect(repo.content()).not.toMatch(/SECRET|12\.3456/);
+
+    await serveSite(page, repo);
+    await page.goto(`http://site.test/items/${itemId}/index.html`);
+    const played = await playVideo(page);
+    expect(played.width).toBe(64);
+    expect(played.time).toBeGreaterThan(0.9);
+
+    const upload = path.join(UPLOADS_DIR, clip.video!.replace(/^uploads\//, ''));
+    expect(fs.readFileSync(upload).equals(video)).toBe(true);
+    // The same video always gives the same file
+    const again = await runExport();
+    expect(again.lastExportCommit).toBe(result.lastExportCommit);
   });
 });

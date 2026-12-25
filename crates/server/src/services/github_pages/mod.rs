@@ -7,11 +7,16 @@ pub mod git_server_rules;
 mod git_target;
 pub mod host_key;
 mod image_metadata;
+mod mp4_metadata;
 mod page_time;
 pub mod site_builder;
 mod site_sync;
 mod submodules;
+#[cfg(test)]
+mod test_videos;
+mod video_metadata;
 mod waiting_exports;
+mod webm_metadata;
 
 use std::collections::HashSet;
 use std::future::Future;

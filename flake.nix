@@ -59,6 +59,7 @@
               in
               (craneLib.filterCargoSources path type)
               || (lib.hasPrefix "migrations" relPath)
+              || (lib.hasInfix "/test_videos/" relPath)
               || (lib.hasSuffix ".html" relPath)
               || (lib.hasSuffix ".css" relPath)
               || (lib.hasSuffix "Trunk.toml" relPath);
