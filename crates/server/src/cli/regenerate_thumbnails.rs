@@ -6,8 +6,8 @@ use sqlx::PgPool;
 
 use crate::services::configuration::CONFIG_THUMBNAILS_FORMAT;
 use crate::services::upload::{
-    apply_exif_orientation, generate_thumbnail_file, read_exif_orientation, resolve_output_format,
-    resolve_upload_disk_path, unlink_upload,
+    decode_image, generate_thumbnail_file, resolve_output_format, resolve_upload_disk_path,
+    unlink_upload,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -170,8 +170,7 @@ fn regenerate_for_image(
         }
     };
 
-    let orientation = read_exif_orientation(&bytes);
-    let decoded = match image::load_from_memory(&bytes) {
+    let oriented = match decode_image(&bytes) {
         Ok(img) => img,
         Err(err) => {
             tracing::warn!(path = %image_rel, error = %err, "Failed to decode image; skipping");
@@ -179,7 +178,6 @@ fn regenerate_for_image(
             return Ok(None);
         }
     };
-    let oriented = apply_exif_orientation(decoded, orientation);
 
     let stem = disk_path
         .file_stem()

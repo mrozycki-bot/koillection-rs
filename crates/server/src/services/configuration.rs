@@ -14,8 +14,7 @@ use uuid::Uuid;
 use crate::api::error::ApiError;
 use crate::services::github_pages::git_server_rules::GitServerRules;
 use crate::services::upload::{
-    apply_exif_orientation, generate_random_stem, read_exif_orientation, resolve_upload_disk_path,
-    safe_extension,
+    decode_image, generate_random_stem, resolve_upload_disk_path, safe_extension,
 };
 
 pub const CONFIG_APP_NAME: &str = "app-name";
@@ -248,10 +247,8 @@ pub fn save_app_logo_files(
     filename: Option<&str>,
     content_type: Option<&str>,
 ) -> Result<String, ApiError> {
-    let orientation = read_exif_orientation(bytes);
-    let decoded = image::load_from_memory(bytes)
+    let oriented = decode_image(bytes)
         .map_err(|_| ApiError::unprocessable("Invalid or unsupported logo image file.", vec![]))?;
-    let oriented = apply_exif_orientation(decoded, orientation);
 
     let ext = safe_extension(filename, content_type);
     let stem = generate_random_stem();

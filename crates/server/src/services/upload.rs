@@ -3,7 +3,8 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageFormat};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageFormat, ImageResult};
 use rand::distributions::Alphanumeric;
 use rand::Rng;
 
@@ -176,14 +177,17 @@ pub fn read_exif_orientation(bytes: &[u8]) -> u32 {
         .unwrap_or(1)
 }
 
-/// Applies EXIF orientation rotation to a decoded image.
-pub fn apply_exif_orientation(img: DynamicImage, orientation: u32) -> DynamicImage {
-    match orientation {
-        3 => img.rotate180(),
-        6 => img.rotate90(),
-        8 => img.rotate270(),
-        _ => img,
+/// Decodes an image and turns or mirrors it as its EXIF orientation says, so that it looks like the
+/// original in a browser. Images that are encoded again lose their EXIF data.
+pub fn decode_image(bytes: &[u8]) -> ImageResult<DynamicImage> {
+    let mut img = image::load_from_memory(bytes)?;
+    let orientation = u8::try_from(read_exif_orientation(bytes))
+        .ok()
+        .and_then(Orientation::from_exif);
+    if let Some(orientation) = orientation {
+        img.apply_orientation(orientation);
     }
+    Ok(img)
 }
 
 /// Saves a collection cover image: validates image, checks disk quota, crops to `200x200`,
@@ -198,10 +202,8 @@ pub fn save_collection_image(
 ) -> Result<String, ApiError> {
     check_disk_quota(uploads_dir, user_id, disk_space_allowed, bytes.len() as u64)?;
 
-    let orientation = read_exif_orientation(bytes);
-    let decoded = image::load_from_memory(bytes)
+    let oriented = decode_image(bytes)
         .map_err(|_| ApiError::unprocessable("Invalid or unsupported image file.", vec![]))?;
-    let oriented = apply_exif_orientation(decoded, orientation);
 
     let cropped = oriented.resize_to_fill(200, 200, FilterType::Lanczos3);
 
@@ -236,10 +238,8 @@ pub fn save_item_image(
 ) -> Result<UploadedImagePaths, ApiError> {
     check_disk_quota(uploads_dir, user_id, disk_space_allowed, bytes.len() as u64)?;
 
-    let orientation = read_exif_orientation(bytes);
-    let decoded = image::load_from_memory(bytes)
+    let oriented = decode_image(bytes)
         .map_err(|_| ApiError::unprocessable("Invalid or unsupported image file.", vec![]))?;
-    let oriented = apply_exif_orientation(decoded, orientation);
 
     let ext = safe_extension(filename, content_type);
     let stem = generate_random_stem();
@@ -299,10 +299,8 @@ pub fn save_image_with_small_thumbnail(
 ) -> Result<UploadedImagePaths, ApiError> {
     check_disk_quota(uploads_dir, user_id, disk_space_allowed, bytes.len() as u64)?;
 
-    let orientation = read_exif_orientation(bytes);
-    let decoded = image::load_from_memory(bytes)
+    let oriented = decode_image(bytes)
         .map_err(|_| ApiError::unprocessable("Invalid or unsupported image file.", vec![]))?;
-    let oriented = apply_exif_orientation(decoded, orientation);
 
     let ext = safe_extension(filename, content_type);
     let stem = generate_random_stem();
@@ -398,8 +396,119 @@ fn encode_image(img: &DynamicImage, format: ImageFormat) -> Result<Vec<u8>, ApiE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{ImageBuffer, Rgb};
+    use image::codecs::jpeg::JpegEncoder;
+    use image::codecs::png::PngEncoder;
+    use image::codecs::webp::WebPEncoder;
+    use image::{ImageBuffer, ImageEncoder, Rgb, RgbImage};
     use tempfile::tempdir;
+
+    const CORNERS: [[u8; 3]; 4] = [[220, 30, 30], [30, 200, 30], [30, 30, 220], [230, 230, 230]];
+
+    /// How a photo of `width` x `height` pixels is stored when a camera writes this EXIF orientation.
+    /// Every corner of the photo has another color, so no two orientations look the same.
+    fn stored_photo(orientation: u16, width: u32, height: u32) -> RgbImage {
+        let (stored_width, stored_height) = match orientation {
+            1..=4 => (width, height),
+            _ => (height, width),
+        };
+        let (right, bottom) = (width - 1, height - 1);
+        RgbImage::from_fn(stored_width, stored_height, |column, row| {
+            // The EXIF standard says on which side of the photo row 0 and column 0 are
+            let (x, y) = match orientation {
+                1 => (column, row),                  // top, left
+                2 => (right - column, row),          // top, right
+                3 => (right - column, bottom - row), // bottom, right
+                4 => (column, bottom - row),         // bottom, left
+                5 => (row, column),                  // left, top
+                6 => (right - row, column),          // right, top
+                7 => (right - row, bottom - column), // right, bottom
+                8 => (row, bottom - column),         // left, bottom
+                _ => unreachable!(),
+            };
+            let corner = usize::from(x >= width / 2) + 2 * usize::from(y >= height / 2);
+            Rgb(CORNERS[corner])
+        })
+    }
+
+    #[track_caller]
+    fn assert_upright(uploads_dir: &Path, relative_path: &str, label: &str) {
+        let img = image::open(resolve_upload_disk_path(uploads_dir, relative_path))
+            .unwrap()
+            .to_rgb8();
+        let (width, height) = img.dimensions();
+        for (corner, color) in CORNERS.iter().enumerate() {
+            let x = width / 4 + (corner as u32 % 2) * width / 2;
+            let y = height / 4 + (corner as u32 / 2) * height / 2;
+            let Rgb(found) = img.get_pixel(x, y);
+            assert!(
+                found.iter().zip(color).all(|(a, b)| a.abs_diff(*b) < 12),
+                "{label}: corner {corner} is {found:?} instead of {color:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn thumbnails_and_covers_look_like_the_original_for_every_exif_orientation() {
+        let dir = tempdir().unwrap();
+        for orientation in 1..=8 {
+            let photo = stored_photo(orientation, 640, 512);
+            for format in [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP] {
+                let mut bytes = Vec::new();
+                match format {
+                    ImageFormat::Jpeg => {
+                        with_exif(JpegEncoder::new(&mut bytes), &photo, orientation)
+                    }
+                    ImageFormat::Png => with_exif(PngEncoder::new(&mut bytes), &photo, orientation),
+                    _ => with_exif(WebPEncoder::new_lossless(&mut bytes), &photo, orientation),
+                }
+                // Thumbnails are kept only if they are smaller than the original
+                bytes.resize(bytes.len() + 100_000, 0);
+                let mime = Some(format.to_mime_type());
+                let label = format!("{format:?} with orientation {orientation}");
+
+                let item = save_item_image(
+                    dir.path(),
+                    "user",
+                    i64::MAX,
+                    &bytes,
+                    None,
+                    mime,
+                    Some("png"),
+                )
+                .unwrap();
+                for (thumbnail, size) in [
+                    (item.small_thumbnail, (300, 240)),
+                    (item.large_thumbnail, (600, 480)),
+                ] {
+                    let thumbnail = thumbnail.unwrap();
+                    let path = resolve_upload_disk_path(dir.path(), &thumbnail);
+                    assert_eq!(image::image_dimensions(path).unwrap(), size, "{label}");
+                    assert_upright(dir.path(), &thumbnail, &label);
+                }
+
+                let cover = save_collection_image(dir.path(), "user", i64::MAX, &bytes, None, mime)
+                    .unwrap();
+                assert_upright(dir.path(), &cover, &label);
+            }
+        }
+    }
+
+    fn with_exif(mut encoder: impl ImageEncoder, photo: &RgbImage, orientation: u16) {
+        let exif = [
+            &b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01"[..],
+            &orientation.to_be_bytes(),
+            &[0; 6],
+        ];
+        encoder.set_exif_metadata(exif.concat()).unwrap();
+        encoder
+            .write_image(
+                photo,
+                photo.width(),
+                photo.height(),
+                image::ExtendedColorType::Rgb8,
+            )
+            .unwrap();
+    }
 
     fn make_noisy_png(width: u32, height: u32) -> Vec<u8> {
         let img = ImageBuffer::from_fn(width, height, |x, y| {
