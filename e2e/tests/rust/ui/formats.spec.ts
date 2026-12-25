@@ -127,6 +127,29 @@ test.describe("@ui-formats Values follow the user's settings", () => {
     await expect(returned.filter({ hasText: 'Carol' })).toContainText('09/03/2026');
   });
 
+  test('statistics show days in the chosen format @ui-formats', async ({ page }) => {
+    await getPool().query(`UPDATE koi_item SET created_at = '2026-03-09 03:04:05'`);
+    await getPool().query(`UPDATE koi_log SET logged_at = '2026-03-09 03:04:05'`);
+    const expectDay = async (day: string) => {
+      const evolution = page.getByTestId('statistics-evolution');
+      await expect(evolution.locator('.evolution-caption')).toContainText(day);
+      await expect(evolution.locator('circle title').first()).toHaveText(`${day}: 1 items`);
+      const cell = page.getByTestId('statistics-calendar').locator('.calendar-cell');
+      await expect(cell.locator('.calendar-date')).toHaveText(day);
+      await expect(cell).toHaveAttribute('title', `${day}: 1 item(s)`);
+    };
+
+    // The server has already moved the day to the timezone of the user
+    await change({ timezone: 'America/Los_Angeles', dateFormat: 'd/m/Y' });
+    await page.goto('/user/alice/statistics');
+    await expectDay('2026-03-08');
+    await logIn(page);
+    await page.goto('/statistics');
+    await expectDay('08/03/2026');
+    await page.goto('/user/alice/statistics');
+    await expectDay('08/03/2026');
+  });
+
   test("a new loan starts today in the user's timezone @ui-formats", async ({ page }) => {
     await page.clock.setFixedTime('2026-03-09T03:04:05Z');
     await logIn(page);

@@ -103,4 +103,32 @@ test.describe('@ui-advanced-search Form of the advanced search', () => {
     await save(page);
     expect((await savedFilter(id)).value).toBe('0');
   });
+
+  test('a country is chosen by name @ui-advanced-search', async ({ page }) => {
+    await addItem('Dune', 'country', 'Printed in', 'FR');
+    await addItem('Solaris', 'country', 'Printed in', 'PL');
+    await page.goto('/advanced-item-search');
+    await select(page, 0).selectOption('datum');
+    await expect(select(page, 3)).toHaveValue('');
+    await select(page, 3).selectOption({ label: '🇵🇱 Poland' });
+    expect(await search(page)).toBe('PL');
+    await expect(results(page)).toHaveText(['Solaris']);
+  });
+
+  test('a saved unknown country is kept @ui-advanced-search', async ({ page }) => {
+    await addItem('Dune', 'country', 'Printed in', 'FR');
+    const id = await saveSearch({
+      type: 'datum',
+      datumLabel: 'Printed in',
+      datumType: 'country',
+      operator: 'not-equal',
+      value: 'QX',
+    });
+    await page.goto(`/advanced-item-search/${id}`);
+    await expect(select(page, 3)).toHaveValue('QX');
+    await expect(select(page, 3).locator('option:checked')).toHaveText('QX');
+    await expect(results(page)).toHaveText(['Dune']);
+    await save(page);
+    expect(await savedFilter(id)).toMatchObject({ operator: 'not-equal', value: 'QX' });
+  });
 });

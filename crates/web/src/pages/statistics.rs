@@ -7,11 +7,13 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::{AppLayout, SharedLayout};
+use crate::formats::{use_formats, Formats};
 use crate::pages::shared::render_shared_not_found;
 use crate::router::Route;
 
 #[function_component(StatisticsPage)]
 pub fn statistics_page() -> Html {
+    let formats = use_formats();
     let stats = use_state(|| Option::<StatisticsDto>::None);
     let error = use_state(|| Option::<String>::None);
 
@@ -35,7 +37,7 @@ pub fn statistics_page() -> Html {
                 if let Some(ref err) = *error {
                     <div class="alert alert-error">{ err }</div>
                 } else if let Some(ref data) = *stats {
-                    { render_statistics_dashboard(data, None) }
+                    { render_statistics_dashboard(data, &formats, None) }
                 } else {
                     <div class="loading-inline">{"Loading statistics..."}</div>
                 }
@@ -51,6 +53,7 @@ pub struct SharedStatisticsProps {
 
 #[function_component(SharedStatisticsPage)]
 pub fn shared_statistics_page(props: &SharedStatisticsProps) -> Html {
+    let formats = use_formats();
     let stats = use_state(|| Option::<StatisticsDto>::None);
     let error = use_state(|| Option::<String>::None);
     let username = props.username.clone();
@@ -77,7 +80,7 @@ pub fn shared_statistics_page(props: &SharedStatisticsProps) -> Html {
                 if let Some(ref err) = *error {
                     { render_shared_not_found(err) }
                 } else if let Some(ref data) = *stats {
-                    { render_statistics_dashboard(data, Some(&props.username)) }
+                    { render_statistics_dashboard(data, &formats, Some(&props.username)) }
                 } else {
                     <div class="loading-inline">{"Loading statistics..."}</div>
                 }
@@ -86,7 +89,11 @@ pub fn shared_statistics_page(props: &SharedStatisticsProps) -> Html {
     }
 }
 
-fn render_statistics_dashboard(stats: &StatisticsDto, shared_username: Option<&str>) -> Html {
+fn render_statistics_dashboard(
+    stats: &StatisticsDto,
+    formats: &Formats,
+    shared_username: Option<&str>,
+) -> Html {
     let c = &stats.counters;
     let counters = [
         ("collections", "Collections", Some(c.collections)),
@@ -116,7 +123,7 @@ fn render_statistics_dashboard(stats: &StatisticsDto, shared_username: Option<&s
             <div class="stats-grid">
                 <section class="card stats-panel" data-testid="statistics-evolution">
                     <h3>{"Items Evolution"}</h3>
-                    { render_evolution_chart(&stats.items_evolution) }
+                    { render_evolution_chart(&stats.items_evolution, formats) }
                 </section>
 
                 <section class="card stats-panel" data-testid="statistics-tree">
@@ -136,7 +143,7 @@ fn render_statistics_dashboard(stats: &StatisticsDto, shared_username: Option<&s
                 if stats.calendar.is_empty() {
                     <p class="text-muted">{"No item activity yet."}</p>
                 } else {
-                    { for stats.calendar.iter().map(render_calendar_year) }
+                    { for stats.calendar.iter().map(|year| render_calendar_year(year, formats)) }
                 }
             </section>
 
@@ -184,7 +191,7 @@ fn render_tree_node(node: &CollectionTreeNodeDto, shared_username: Option<&str>)
     }
 }
 
-fn render_calendar_year(year: &CalendarYearDto) -> Html {
+fn render_calendar_year(year: &CalendarYearDto, formats: &Formats) -> Html {
     let max_count = year.days.iter().map(|d| d.count).max().unwrap_or(1).max(1);
     html! {
         <div class="calendar-year">
@@ -192,12 +199,13 @@ fn render_calendar_year(year: &CalendarYearDto) -> Html {
             <div class="calendar-cells">
                 { for year.days.iter().map(|day| {
                     let level = ((day.count * 4 + max_count - 1) / max_count).clamp(1, 4);
+                    let date = formats.day(&day.date);
                     html! {
                         <div
                             class={format!("calendar-cell level-{level}")}
-                            title={format!("{}: {} item(s)", day.date, day.count)}
+                            title={format!("{date}: {} item(s)", day.count)}
                         >
-                            <span class="calendar-date">{ &day.date }</span>
+                            <span class="calendar-date">{ date }</span>
                             <span class="calendar-count">{ day.count }</span>
                         </div>
                     }
@@ -226,7 +234,7 @@ fn render_bar_chart(buckets: &[ChartBucketDto]) -> Html {
     }
 }
 
-fn render_evolution_chart(points: &[ItemEvolutionPointDto]) -> Html {
+fn render_evolution_chart(points: &[ItemEvolutionPointDto], formats: &Formats) -> Html {
     if points.is_empty() {
         return html! { <p class="text-muted">{"No item evolution data yet."}</p> };
     }
@@ -257,8 +265,8 @@ fn render_evolution_chart(points: &[ItemEvolutionPointDto]) -> Html {
         .collect::<Vec<_>>()
         .join(" ");
 
-    let first_date = points.first().map(|p| p.date.as_str()).unwrap_or("");
-    let last_date = points.last().map(|p| p.date.as_str()).unwrap_or("");
+    let first_date = points.first().map(|p| formats.day(&p.date));
+    let last_date = points.last().map(|p| formats.day(&p.date));
     let last_total = points.last().map(|p| p.total).unwrap_or(0);
 
     html! {
@@ -273,7 +281,7 @@ fn render_evolution_chart(points: &[ItemEvolutionPointDto]) -> Html {
                 { for coords.iter().zip(points.iter()).map(|((x, y), p)| {
                     html! {
                         <circle cx={format!("{x:.1}")} cy={format!("{y:.1}")} r="3.5" fill="var(--primary, #2563eb)">
-                            <title>{ format!("{}: {} items", p.date, p.total) }</title>
+                            <title>{ format!("{}: {} items", formats.day(&p.date), p.total) }</title>
                         </circle>
                     }
                 }) }

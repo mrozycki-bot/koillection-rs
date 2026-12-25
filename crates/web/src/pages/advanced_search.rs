@@ -14,6 +14,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::country_select::CountrySelect;
 use crate::components::features::use_feature;
 use crate::components::form_state::{
     list_or_warning, unlisted_option, use_page_open, view_load_error, view_loading, view_warnings,
@@ -705,6 +706,13 @@ fn render_filter(
                         <option value="1" selected={current_val == "1"}>{"Checked"}</option>
                         <option value="0" selected={current_val == "0"}>{"Unchecked"}</option>
                     </select>
+                } else if filter_type == SearchFilterType::Datum && filter.datum_type.as_deref() == Some("country") {
+                    <CountrySelect
+                        value={current_val}
+                        test_id={format!("search-country-{b_idx}-{f_idx}")}
+                        empty_label="Select country..."
+                        onchange={on_value_select}
+                    />
                 } else {
                     <input
                         type="text"

@@ -9,6 +9,9 @@ pub struct CountrySelectProps {
     pub value: AttrValue,
     pub test_id: AttrValue,
     pub onchange: Callback<Event>,
+    /// What the entry without a country is called.
+    #[prop_or(AttrValue::Static("None"))]
+    pub empty_label: AttrValue,
 }
 
 /// List of all countries by name. A stored code that is not a country stays selected.
@@ -20,7 +23,7 @@ pub fn country_select(props: &CountrySelectProps) -> Html {
 
     html! {
         <select data-testid={props.test_id.clone()} onchange={props.onchange.clone()}>
-            <option value="" selected={value.is_empty()}>{"None"}</option>
+            <option value="" selected={value.is_empty()}>{ &props.empty_label }</option>
             { unlisted_option(value, countries.iter().map(|(code, _)| *code), value) }
             { for countries.iter().map(|(code, name)| html! {
                 <option value={*code} selected={value == *code}>{ name }</option>
