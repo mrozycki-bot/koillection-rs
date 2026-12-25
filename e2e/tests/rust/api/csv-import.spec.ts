@@ -249,6 +249,62 @@ test.describe('@api-csv-import CSV import', () => {
     expect(await countedItems()).toBe(imported);
   });
 
+  const draftUrl = (draftId: string) => `/api/collections/${collectionId}/imports/${draftId}`;
+
+  test('simultaneous requests import a file once @api-csv-import', async () => {
+    const drafts = 10;
+    for (let i = 0; i < drafts; i++) {
+      const url = `${draftUrl(await upload(['name', `Item ${i}`]))}/execute`;
+      const responses = await Promise.all(
+        Array.from({ length: 5 }, () => client.post(url, { selectedRows: [0] }))
+      );
+      expect(responses.map((res) => res.status()).sort(), `draft ${i}`).toEqual([
+        202, 404, 404, 404, 404,
+      ]);
+    }
+
+    const jobs = async () => (await getPool().query('SELECT status FROM koi_import')).rows;
+    await expect
+      .poll(async () => (await jobs()).filter((job) => job.status === 'done').length)
+      .toBe(drafts);
+    expect(await jobs()).toHaveLength(drafts);
+    expect((await items()).map((item) => item.name)).toEqual(
+      Array.from({ length: drafts }, (_, i) => `Item ${i}`)
+    );
+  });
+
+  test('a refused import can be corrected and started again @api-csv-import', async ({
+    request,
+  }) => {
+    const url = draftUrl(await upload(['name,quantity', 'Dune,many']));
+    const execute = (selectedRows: number[], as = client) =>
+      as.post(`${url}/execute`, { selectedRows });
+
+    await seedUser({ username: 'bob' });
+    const bob = new ApiClient(request);
+    await bob.authenticate('bob', user.password);
+    expect((await execute([0], bob)).status()).toBe(404);
+
+    expect((await execute([0])).status()).toBe(422);
+    const draft = await (await client.get(url)).json();
+    const saved = await client.put(`${url}/mapping`, { ...draft, quantityIndex: null });
+    expect(saved.status(), await saved.text()).toBe(200);
+    expect((await execute([])).status()).toBe(422);
+
+    await getPool().query(
+      `ALTER TABLE koi_import ADD CONSTRAINT no_imports CHECK (filename <> 'items.csv')`
+    );
+    try {
+      expect((await execute([0])).status()).toBe(500);
+    } finally {
+      await getPool().query('ALTER TABLE koi_import DROP CONSTRAINT no_imports');
+    }
+
+    expect((await execute([0])).status()).toBe(202);
+    await expect.poll(async () => (await items()).map((item) => item.name)).toEqual(['Dune']);
+    expect((await client.get(url)).status()).toBe(404);
+  });
+
   test('list fields are rejected @api-csv-import', async () => {
     const draftId = await upload(['name,Authors', 'Dune,Frank Herbert']);
     const url = `/api/collections/${collectionId}/imports/${draftId}`;

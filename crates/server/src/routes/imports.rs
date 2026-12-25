@@ -5,7 +5,7 @@ use std::time::Instant;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::response::IntoResponse;
 use axum::Json;
-use chrono::Utc;
+use chrono::{NaiveDateTime, Utc};
 use http::header::{HeaderValue, CONTENT_TYPE};
 use http::StatusCode;
 use koillection_shared::{
@@ -22,7 +22,7 @@ use crate::models::user::UserRow;
 use crate::services::import_archive::extract_images_zip;
 use crate::services::import_service::{
     build_preview_rows, find_duplicate_rows, parse_csv_bytes, prefill_mapping, validate_draft,
-    validate_mapping_types, ImportJobMessage, StoredImportDraft,
+    validate_mapping_types, ImportJobMessage, StoredImportDraft, TakenDraft,
 };
 use crate::state::AppState;
 
@@ -155,7 +155,7 @@ pub async fn upload_import(
     };
 
     let dto = draft.to_dto();
-    state.import_drafts.insert(draft).await;
+    state.import_drafts.insert(draft);
 
     Ok((StatusCode::CREATED, Json(dto)))
 }
@@ -173,7 +173,6 @@ pub async fn get_import_draft(
     let draft = state
         .import_drafts
         .get(&draft_id, &owner_id, &collection_id)
-        .await
         .ok_or_else(|| ApiError::not_found("Import draft not found or expired"))?;
 
     Ok((StatusCode::OK, Json(draft.to_dto())))
@@ -202,7 +201,6 @@ pub async fn update_import_mapping(
             draft.visibility_index = payload.visibility_index;
             draft.mapping = payload.mapping;
         })
-        .await
         .ok_or_else(|| ApiError::not_found("Import draft not found or expired"))?;
 
     Ok((StatusCode::OK, Json(updated.to_dto())))
@@ -222,7 +220,6 @@ pub async fn preview_import(
     let draft = state
         .import_drafts
         .get(&draft_id, &owner_id, &collection_id)
-        .await
         .ok_or_else(|| ApiError::not_found("Import draft not found or expired"))?;
 
     let errors = validate_draft(&draft);
@@ -282,7 +279,6 @@ pub async fn get_import_draft_image(
     let draft = state
         .import_drafts
         .get(&draft_id, &owner_id, &collection_id)
-        .await
         .ok_or_else(|| ApiError::not_found("Import draft not found or expired"))?;
 
     let entry = draft
@@ -316,10 +312,11 @@ pub async fn execute_import(
     let (collection_title, _) =
         verify_collection_ownership(&state, &collection_id, &owner_id).await?;
 
+    // Taken before anything else, so that a second request cannot import it, too. Every return
+    // before `keep` puts it back
     let draft = state
         .import_drafts
-        .get(&draft_id, &owner_id, &collection_id)
-        .await
+        .take(&draft_id, &owner_id, &collection_id)
         .ok_or_else(|| ApiError::not_found("Import draft not found or expired"))?;
 
     let errors = validate_draft(&draft);
@@ -346,45 +343,20 @@ pub async fn execute_import(
     let import_id = Uuid::now_v7().to_string();
     let now = Utc::now().naive_utc();
     let total_rows = valid_selected.len() as i32;
+    let filename = draft.filename.clone();
 
-    sqlx::query(
-        "INSERT INTO koi_import ( \
-            id, collection_id, owner_id, filename, status, \
-            total_rows, processed_rows, imported_items, errors, created_at, finished_at \
-         ) VALUES ($1, $2, $3, $4, 'pending', $5, 0, 0, '[]'::json, $6, NULL)",
-    )
-    .bind(&import_id)
-    .bind(&collection_id)
-    .bind(&owner_id)
-    .bind(&draft.filename)
-    .bind(total_rows)
-    .bind(now)
-    .execute(&state.pool)
+    // In a task of its own, because a request can be cancelled at any time. That must not leave a
+    // job without its message to the worker
+    tokio::spawn(start_job(
+        state,
+        draft,
+        import_id.clone(),
+        now,
+        valid_selected,
+        auth.user,
+    ))
     .await
-    .map_err(|err| ApiError::internal(format!("Failed to create import job: {err}")))?;
-
-    // Move the draft out of the active store (the worker owns cleanup of its temp files)
-    let owned_draft = state
-        .import_drafts
-        .start_import(&draft_id, &owner_id, &collection_id)
-        .await
-        .unwrap_or(draft);
-
-    let filename = owned_draft.filename.clone();
-
-    let job_msg = ImportJobMessage {
-        import_id: import_id.clone(),
-        draft: owned_draft,
-        selected_rows: valid_selected,
-        owner_currency: auth.user.currency.clone(),
-        disk_space_allowed: auth.user.disk_space_allowed,
-    };
-
-    state
-        .import_tx
-        .send(job_msg)
-        .await
-        .map_err(|err| ApiError::internal(format!("Failed to enqueue import job: {err}")))?;
+    .map_err(|err| ApiError::internal(format!("Task join error: {err}")))??;
 
     let dto = ImportJobDto {
         id: import_id,
@@ -401,6 +373,49 @@ pub async fn execute_import(
     };
 
     Ok((StatusCode::ACCEPTED, Json(dto)))
+}
+
+/// Creates the import job and hands it to the worker.
+async fn start_job(
+    state: AppState,
+    draft: TakenDraft,
+    import_id: String,
+    created_at: NaiveDateTime,
+    selected_rows: Vec<usize>,
+    user: UserRow,
+) -> Result<(), ApiError> {
+    // Before the job is created, because nothing may fail afterwards
+    let queue = state
+        .import_tx
+        .reserve()
+        .await
+        .map_err(|err| ApiError::internal(format!("Failed to enqueue import job: {err}")))?;
+
+    sqlx::query(
+        "INSERT INTO koi_import ( \
+            id, collection_id, owner_id, filename, status, \
+            total_rows, processed_rows, imported_items, errors, created_at, finished_at \
+         ) VALUES ($1, $2, $3, $4, 'pending', $5, 0, 0, '[]'::json, $6, NULL)",
+    )
+    .bind(&import_id)
+    .bind(&draft.collection_id)
+    .bind(&draft.owner_id)
+    .bind(&draft.filename)
+    .bind(selected_rows.len() as i32)
+    .bind(created_at)
+    .execute(&state.pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Failed to create import job: {err}")))?;
+
+    queue.send(ImportJobMessage {
+        import_id,
+        // From here on, the worker cleans up its files
+        draft: draft.keep(),
+        selected_rows,
+        owner_currency: user.currency,
+        disk_space_allowed: user.disk_space_allowed,
+    });
+    Ok(())
 }
 
 /// `GET /api/imports`

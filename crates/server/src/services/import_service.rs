@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{NaiveDate, NaiveDateTime, Utc};
@@ -13,7 +14,7 @@ use koillection_shared::{
     SearchNormalizer, Visibility,
 };
 use sqlx::{PgPool, Postgres, Transaction};
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::api::error::ApiError;
@@ -87,9 +88,30 @@ impl StoredImportDraft {
 
 #[derive(Default)]
 pub struct ImportDraftStore {
-    drafts: RwLock<HashMap<String, StoredImportDraft>>,
-    /// Drafts whose import is queued or running. The worker deletes their files when it is done.
-    importing: RwLock<HashSet<String>>,
+    state: Mutex<DraftStoreState>,
+}
+
+#[derive(Default)]
+struct DraftStoreState {
+    drafts: HashMap<String, StoredImportDraft>,
+    /// Drafts whose import is being started, queued or running. Their files must be kept.
+    importing: HashSet<String>,
+}
+
+impl DraftStoreState {
+    /// The draft, if it belongs to this owner and collection and has not expired.
+    fn find(
+        &mut self,
+        draft_id: &str,
+        owner_id: &str,
+        collection_id: &str,
+    ) -> Option<&mut StoredImportDraft> {
+        self.drafts.get_mut(draft_id).filter(|draft| {
+            draft.owner_id == owner_id
+                && draft.collection_id == collection_id
+                && draft.created_at.elapsed() < DRAFT_TTL
+        })
+    }
 }
 
 impl ImportDraftStore {
@@ -97,84 +119,77 @@ impl ImportDraftStore {
         Self::default()
     }
 
-    pub async fn insert(&self, draft: StoredImportDraft) {
-        let mut guard = self.drafts.write().await;
-        guard.insert(draft.id.clone(), draft);
+    /// No code panics while it holds the lock, so a poisoned lock is still fine to use.
+    fn lock(&self) -> MutexGuard<'_, DraftStoreState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub async fn get(
+    pub fn insert(&self, draft: StoredImportDraft) {
+        self.lock().drafts.insert(draft.id.clone(), draft);
+    }
+
+    pub fn get(
         &self,
         draft_id: &str,
         owner_id: &str,
         collection_id: &str,
     ) -> Option<StoredImportDraft> {
-        let guard = self.drafts.read().await;
-        guard.get(draft_id).and_then(|d| {
-            if d.owner_id == owner_id
-                && d.collection_id == collection_id
-                && d.created_at.elapsed() < DRAFT_TTL
-            {
-                Some(d.clone())
-            } else {
-                None
-            }
-        })
+        self.lock()
+            .find(draft_id, owner_id, collection_id)
+            .map(|draft| draft.clone())
     }
 
-    pub async fn update(
+    pub fn update(
         &self,
         draft_id: &str,
         owner_id: &str,
         collection_id: &str,
         updater: impl FnOnce(&mut StoredImportDraft),
     ) -> Option<StoredImportDraft> {
-        let mut guard = self.drafts.write().await;
-        let draft = guard.get_mut(draft_id)?;
-        if draft.owner_id != owner_id
-            || draft.collection_id != collection_id
-            || draft.created_at.elapsed() >= DRAFT_TTL
-        {
-            return None;
-        }
+        let mut state = self.lock();
+        let draft = state.find(draft_id, owner_id, collection_id)?;
         updater(draft);
         Some(draft.clone())
     }
 
-    /// Takes a draft out of the store to import it. Its files are kept until
-    /// [`finish_import`](Self::finish_import).
-    pub async fn start_import(
-        &self,
+    /// Takes a draft out of the store to import it, so that only one request can. It goes back
+    /// into the store unless [`TakenDraft::keep`] is called.
+    pub fn take(
+        self: &Arc<Self>,
         draft_id: &str,
         owner_id: &str,
         collection_id: &str,
-    ) -> Option<StoredImportDraft> {
-        let mut guard = self.drafts.write().await;
-        let matches = guard
-            .get(draft_id)
-            .is_some_and(|d| d.owner_id == owner_id && d.collection_id == collection_id);
-        if !matches {
-            return None;
-        }
-        self.importing.write().await.insert(draft_id.to_string());
-        guard.remove(draft_id)
+    ) -> Option<TakenDraft> {
+        let mut state = self.lock();
+        state.find(draft_id, owner_id, collection_id)?;
+        let draft = state.drafts.remove(draft_id)?;
+        state.importing.insert(draft.id.clone());
+        Some(TakenDraft {
+            store: Arc::clone(self),
+            draft: Some(draft),
+        })
     }
 
-    pub async fn finish_import(&self, draft_id: &str) {
-        self.importing.write().await.remove(draft_id);
+    fn put_back(&self, draft: StoredImportDraft) {
+        let mut state = self.lock();
+        state.importing.remove(&draft.id);
+        state.drafts.insert(draft.id.clone(), draft);
+    }
+
+    /// The files of the draft are no longer needed.
+    pub fn finish_import(&self, draft_id: &str) {
+        self.lock().importing.remove(draft_id);
     }
 
     /// Removes expired drafts from memory and deletes their temp directories.
-    pub async fn cleanup_expired(&self, drafts_root: &Path) -> usize {
+    pub fn cleanup_expired(&self, drafts_root: &Path) -> usize {
         let mut removed = 0usize;
-        let expired: Vec<StoredImportDraft> = {
-            let mut guard = self.drafts.write().await;
-            let keys: Vec<String> = guard
-                .iter()
-                .filter(|(_, d)| d.created_at.elapsed() >= DRAFT_TTL)
-                .map(|(k, _)| k.clone())
-                .collect();
-            keys.into_iter().filter_map(|k| guard.remove(&k)).collect()
-        };
+        let expired: Vec<StoredImportDraft> = self
+            .lock()
+            .drafts
+            .extract_if(|_, draft| draft.created_at.elapsed() >= DRAFT_TTL)
+            .map(|(_, draft)| draft)
+            .collect();
 
         for draft in expired {
             draft.remove_temp_files();
@@ -184,9 +199,13 @@ impl ImportDraftStore {
         // Also sweep orphaned temp directories older than DRAFT_TTL on disk
         if let Ok(entries) = fs::read_dir(drafts_root) {
             let active_ids: HashSet<String> = {
-                let drafts = self.drafts.read().await;
-                let importing = self.importing.read().await;
-                drafts.keys().chain(importing.iter()).cloned().collect()
+                let state = self.lock();
+                state
+                    .drafts
+                    .keys()
+                    .chain(&state.importing)
+                    .cloned()
+                    .collect()
             };
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -210,6 +229,38 @@ impl ImportDraftStore {
         }
 
         removed
+    }
+}
+
+/// A draft that no other request can use. Dropping it puts it back into the store, so that the user
+/// can try again after any failure, or when the request is cancelled.
+pub struct TakenDraft {
+    store: Arc<ImportDraftStore>,
+    /// Only empty while it is dropped
+    draft: Option<StoredImportDraft>,
+}
+
+impl TakenDraft {
+    /// Keeps the draft out of the store. Its files stay until
+    /// [`ImportDraftStore::finish_import`].
+    pub fn keep(mut self) -> StoredImportDraft {
+        self.draft.take().expect("the draft is taken only once")
+    }
+}
+
+impl Deref for TakenDraft {
+    type Target = StoredImportDraft;
+
+    fn deref(&self) -> &StoredImportDraft {
+        self.draft.as_ref().expect("the draft is taken only once")
+    }
+}
+
+impl Drop for TakenDraft {
+    fn drop(&mut self) {
+        if let Some(draft) = self.draft.take() {
+            self.store.put_back(draft);
+        }
     }
 }
 
@@ -663,7 +714,7 @@ impl ImportWorker {
             process_import_job(&self, &job).await;
             notify_content_changed(&self.pool, &self.github_pages_tx, &job.draft.owner_id).await;
             job.draft.remove_temp_files();
-            self.drafts.finish_import(&job.draft.id).await;
+            self.drafts.finish_import(&job.draft.id);
         }
     }
 }
@@ -695,7 +746,7 @@ pub async fn run_draft_cleanup_task(store: Arc<ImportDraftStore>, uploads_dir: P
     let drafts_root = uploads_dir.join(".import_drafts");
     loop {
         interval.tick().await;
-        let removed = store.cleanup_expired(&drafts_root).await;
+        let removed = store.cleanup_expired(&drafts_root);
         if removed > 0 {
             tracing::info!(removed, "Cleaned up expired import draft files");
         }
@@ -1327,33 +1378,70 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn cleanup_keeps_the_files_of_queued_and_running_imports() {
+    #[test]
+    fn cleanup_keeps_the_files_of_queued_and_running_imports() {
         let root = tempdir().unwrap();
-        let store = ImportDraftStore::new();
+        let store = Arc::new(ImportDraftStore::new());
         let old = SystemTime::now() - DRAFT_TTL * 2;
-        for id in ["importing", "forgotten"] {
+        for id in ["draft-1", "forgotten"] {
             let dir = root.path().join(id);
             fs::create_dir(&dir).unwrap();
             fs::File::open(&dir).unwrap().set_modified(old).unwrap();
         }
-        let mut draft = sample_draft("name\nDune\n");
-        draft.id = "importing".to_string();
-        store.insert(draft).await;
-        assert!(store
-            .start_import("importing", "somebody-else", "col-1")
-            .await
-            .is_none());
-        let started = store.start_import("importing", "user-1", "col-1").await;
-        assert!(started.is_some());
+        store.insert(sample_draft("name\nDune\n"));
+        let taken = store.take("draft-1", "user-1", "col-1").unwrap();
 
-        assert_eq!(store.cleanup_expired(root.path()).await, 1);
-        assert!(root.path().join("importing").exists());
+        assert_eq!(store.cleanup_expired(root.path()), 1);
+        assert!(root.path().join("draft-1").exists());
         assert!(!root.path().join("forgotten").exists());
 
-        store.finish_import("importing").await;
-        assert_eq!(store.cleanup_expired(root.path()).await, 1);
-        assert!(!root.path().join("importing").exists());
+        taken.keep();
+        assert_eq!(store.cleanup_expired(root.path()), 0);
+        store.finish_import("draft-1");
+        assert_eq!(store.cleanup_expired(root.path()), 1);
+        assert!(!root.path().join("draft-1").exists());
+    }
+
+    #[test]
+    fn a_draft_is_taken_once_and_only_by_its_owner() {
+        let store = Arc::new(ImportDraftStore::new());
+        store.insert(sample_draft("name\nDune\n"));
+        let take = || store.take("draft-1", "user-1", "col-1");
+        let is_there = || store.get("draft-1", "user-1", "col-1").is_some();
+
+        assert!(store.take("draft-1", "somebody-else", "col-1").is_none());
+        assert!(store.take("draft-1", "user-1", "another").is_none());
+        assert!(is_there());
+
+        let taken = take().unwrap();
+        assert!(take().is_none());
+        assert!(!is_there());
+        drop(taken);
+        assert!(is_there());
+
+        take().unwrap().keep();
+        assert!(take().is_none());
+        assert!(!is_there());
+    }
+
+    #[test]
+    fn a_draft_that_expires_while_taken_is_cleaned_up_after_its_return() {
+        let root = tempdir().unwrap();
+        let store = Arc::new(ImportDraftStore::new());
+        let mut draft = sample_draft("name\nDune\n");
+        draft.temp_dir = root.path().join("draft-1");
+        fs::create_dir(&draft.temp_dir).unwrap();
+        store.insert(draft);
+
+        let mut taken = store.take("draft-1", "user-1", "col-1").unwrap();
+        taken.draft.as_mut().unwrap().created_at = Instant::now().checked_sub(DRAFT_TTL).unwrap();
+        assert_eq!(store.cleanup_expired(root.path()), 0);
+        assert!(root.path().join("draft-1").exists());
+
+        drop(taken);
+        assert!(store.take("draft-1", "user-1", "col-1").is_none());
+        assert_eq!(store.cleanup_expired(root.path()), 1);
+        assert!(!root.path().join("draft-1").exists());
     }
 
     fn sample_job(csv: &str, disk_space_allowed: i64) -> Arc<ImportJobMessage> {
