@@ -9,7 +9,7 @@ use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::form_state::{unlisted_option, use_edited, use_load, Edited};
 use crate::components::layout::AppLayout;
 use crate::logic::account_changes::me_changes;
-use crate::logic::format::format_day;
+use crate::logic::format::{format_bytes, format_day};
 
 const CURRENCIES: [&str; 10] = [
     "EUR", "USD", "GBP", "CAD", "AUD", "CHF", "JPY", "PLN", "SEK", "BRL",
@@ -38,16 +38,6 @@ fn date_format_label(format: &str) -> String {
         .replace('d', "DD");
     let example = format_day("2026-01-31", format).unwrap_or_default();
     format!("{pattern} ({example})")
-}
-
-fn format_bytes(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
-        format!("{:.2} MiB", bytes as f64 / (1024.0 * 1024.0))
-    } else if bytes >= 1024 {
-        format!("{:.1} KiB", bytes as f64 / 1024.0)
-    } else {
-        format!("{bytes} B")
-    }
 }
 
 #[function_component(ProfilePage)]
