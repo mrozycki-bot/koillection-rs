@@ -91,6 +91,40 @@ fn reset_operator_and_value(filter: &mut SearchFilterDto, filter_type: SearchFil
         .as_str()
         .to_string();
     filter.value = Some(String::new());
+    fill_checkbox_value(filter);
+}
+
+/// Changes the operator of a filter.
+pub fn set_operator(filter: &mut SearchFilterDto, operator: &str) {
+    filter.operator = operator.to_string();
+    fill_checkbox_value(filter);
+}
+
+/// The blocks of a saved search as the form shows them. Earlier versions saved an empty value for
+/// checkbox fields while the form showed "Unchecked".
+pub fn loaded_blocks(mut blocks: Vec<SearchBlockDto>) -> Vec<SearchBlockDto> {
+    for filter in blocks.iter_mut().flat_map(|block| &mut block.filters) {
+        fill_checkbox_value(filter);
+    }
+    if blocks.is_empty() {
+        blocks.push(default_block(true));
+    }
+    blocks
+}
+
+/// Checkbox fields have no empty choice, so they start as "Unchecked", like in Legacy PHP.
+fn fill_checkbox_value(filter: &mut SearchFilterDto) {
+    let is_checkbox = filter.filter_type == SearchFilterType::Datum.as_str()
+        && filter.datum_type.as_deref() == Some("checkbox");
+    let needs_value =
+        SearchOperator::from_str(&filter.operator).map_or(true, SearchOperator::requires_value);
+    let is_empty = filter
+        .value
+        .as_deref()
+        .is_none_or(|value| value.trim().is_empty());
+    if is_checkbox && needs_value && is_empty {
+        filter.value = Some("0".to_string());
+    }
 }
 
 #[cfg(test)]
@@ -195,6 +229,64 @@ mod tests {
         assert!(is_allowed(&filter, SearchFilterType::Datum));
         assert_eq!(filter.value.as_deref(), Some(""));
         assert_eq!(filter.condition.as_deref(), Some("and"));
+    }
+
+    fn checkbox_filter(operator: &str, value: Option<&str>) -> SearchFilterDto {
+        SearchFilterDto {
+            filter_type: "datum".to_string(),
+            datum_label: Some("Signed".to_string()),
+            datum_type: Some("checkbox".to_string()),
+            operator: operator.to_string(),
+            value: value.map(ToString::to_string),
+            ..default_filter(true)
+        }
+    }
+
+    #[test]
+    fn checkbox_filters_start_as_unchecked() {
+        let mut filter = SearchFilterDto {
+            datum_type: Some("text".to_string()),
+            ..checkbox_filter("contains", Some("old"))
+        };
+        set_datum_field(&mut filter, "Signed", "checkbox");
+        assert_eq!(filter.value.as_deref(), Some("0"));
+
+        let signed = DatumLabelOptionDto {
+            label: "Signed".to_string(),
+            datum_type: "checkbox".to_string(),
+        };
+        let mut filter = named_filter("old", true);
+        set_filter_type(&mut filter, SearchFilterType::Datum, Some(&signed));
+        assert_eq!(filter.value.as_deref(), Some("0"));
+
+        let mut filter = checkbox_filter("exists", None);
+        set_operator(&mut filter, "not-equal");
+        assert_eq!(filter.operator, "not-equal");
+        assert_eq!(filter.value.as_deref(), Some("0"));
+
+        let mut filter = checkbox_filter("equal", Some("1"));
+        set_operator(&mut filter, "not-equal");
+        assert_eq!(filter.value.as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn saved_checkbox_filters_without_a_value_mean_unchecked() {
+        let mut block = default_block(true);
+        block.filters = vec![
+            checkbox_filter("equal", Some("")),
+            checkbox_filter("not-equal", None),
+            checkbox_filter("equal", Some("1")),
+            checkbox_filter("exists", None),
+            named_filter("", false),
+        ];
+        let blocks = loaded_blocks(vec![block]);
+        let values: Vec<_> = blocks[0]
+            .filters
+            .iter()
+            .map(|filter| filter.value.as_deref())
+            .collect();
+        assert_eq!(values, [Some("0"), Some("0"), Some("1"), None, Some("")]);
+        assert_eq!(loaded_blocks(Vec::new()), [default_block(true)]);
     }
 
     #[test]

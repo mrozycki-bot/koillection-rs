@@ -19,8 +19,8 @@ use crate::components::form_state::{
 };
 use crate::components::layout::AppLayout;
 use crate::logic::search_builder::{
-    default_block, default_filter, effective_operator, remove_block, remove_filter,
-    set_datum_field, set_filter_type,
+    default_block, default_filter, effective_operator, loaded_blocks, remove_block, remove_filter,
+    set_datum_field, set_filter_type, set_operator,
 };
 use crate::router::Route;
 
@@ -102,11 +102,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                     match saved {
                         Ok(Some(saved)) => {
                             search_name.set(saved.name);
-                            let loaded_blocks = if saved.blocks.is_empty() {
-                                vec![default_block(true)]
-                            } else {
-                                saved.blocks
-                            };
+                            let loaded_blocks = loaded_blocks(saved.blocks);
                             blocks.set(loaded_blocks.clone());
                             let payload = SearchExecuteRequest {
                                 blocks: loaded_blocks,
@@ -560,7 +556,7 @@ fn render_filter(
             let val = e.target_unchecked_into::<HtmlSelectElement>().value();
             let mut next = (*blocks).clone();
             if let Some(f) = next.get_mut(b_idx).and_then(|b| b.filters.get_mut(f_idx)) {
-                f.operator = val;
+                set_operator(f, &val);
             }
             blocks.set(next);
         })
