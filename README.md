@@ -96,9 +96,10 @@ Changes that a web page of another origin sends with the login cookie are refuse
 
 ### Deliberate differences from Legacy PHP
 
-For security, koillection-rs refuses some requests that Legacy PHP accepts:
+For security, koillection-rs differs from Legacy PHP in these points:
 
 - **Address of a wish:** it may not have another scheme than `http` or `https`, because an address such as `javascript:…` runs code when someone clicks it. Creating or changing a wish with such a `url` is answered with status 422. Addresses without a scheme, such as `www.example.com` or `localhost:3000`, are still saved. Unsafe addresses that are already stored stay, and the other fields of these wishes can be edited. The web app links only addresses that start with `http://` or `https://` and shows all others as text.
+- **Scraper headers:** they can contain access tokens. After a redirect, they are sent only to the same scheme, host and port as in the first address, or from `http` to `https` on the default ports of the same host.
 - **Failed logins:** see [Limit for failed logins](#limit-for-failed-logins).
 - **Web pages of other origins:** see [Access from other origins](#access-from-other-origins).
 

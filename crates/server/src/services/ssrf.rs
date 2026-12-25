@@ -288,12 +288,11 @@ async fn download(
     allowed_local: &AllowedLocalServers,
 ) -> Result<FetchedResource, FetchError> {
     let mut url = parse_and_validate_scheme(raw_url)?;
-    let initial_host = url.host_str().map(str::to_string);
+    let first_url = url.clone();
     let custom_headers = build_header_map(custom_headers);
 
     for _ in 0..=MAX_REDIRECTS {
-        // Custom headers can hold credentials, so other hosts do not get them
-        let headers = if url.host_str() == initial_host.as_deref() {
+        let headers = if may_get_custom_headers(&first_url, &url) {
             custom_headers.clone()
         } else {
             HeaderMap::new()
@@ -323,6 +322,20 @@ async fn download(
     }
 
     Err(FetchError::TooManyRedirects)
+}
+
+/// Custom headers can hold credentials, so after a redirect only the server of the first address gets
+/// them: the same scheme, host and port. It may also move from `http` to `https` on the default ports.
+fn may_get_custom_headers(first: &Url, url: &Url) -> bool {
+    // `Url` leaves out the port when it is the default one
+    let is_upgrade = first.scheme() == "http"
+        && url.scheme() == "https"
+        && first.port().is_none()
+        && url.port().is_none();
+    first.host() == url.host()
+        && (is_upgrade
+            || (first.scheme() == url.scheme()
+                && first.port_or_known_default() == url.port_or_known_default()))
 }
 
 /// Skips invalid headers. When a name is repeated, the last value wins.
@@ -897,6 +910,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn custom_headers_need_the_same_scheme_host_and_port() {
+        for (first, next, expected) in [
+            ("http://a.b/x", "http://a.b/y?z", true),
+            ("http://a.b", "http://A.B:80", true),
+            ("https://a.b:443", "https://a.b", true),
+            ("http://a.b:81", "http://a.b:81", true),
+            ("http://a.b", "https://a.b", true),
+            ("http://a.b:80", "https://a.b:443", true),
+            ("https://a.b", "http://a.b", false),
+            ("https://a.b:81", "http://a.b:81", false),
+            ("http://a.b:81", "https://a.b:81", false),
+            ("http://a.b:81", "https://a.b", false),
+            ("http://a.b", "https://a.b:81", false),
+            ("http://a.b", "http://a.b:81", false),
+            ("https://a.b:81", "https://a.b", false),
+            ("http://a.b", "http://c.a.b", false),
+            ("http://a.b", "https://c.d", false),
+        ] {
+            let [first_url, next_url] = [first, next].map(|url| Url::parse(url).unwrap());
+            assert_eq!(
+                may_get_custom_headers(&first_url, &next_url),
+                expected,
+                "{first} to {next}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn custom_headers_stay_on_the_first_host() {
         let echo = |headers: HeaderMap| async move {
@@ -905,10 +946,24 @@ mod tests {
                 .map(|v| v.to_str().unwrap().to_string())
                 .unwrap_or_default()
         };
+        // Another port of the same host. /back returns to the address in the query.
+        let other_port = serve(Router::new().route("/echo", routing::get(echo)).route(
+            "/back",
+            routing::get(|Query(query): Query<HashMap<String, String>>| async move {
+                Redirect::to(&query["url"])
+            }),
+        ))
+        .await;
         let server = serve(
             Router::new()
                 .route("/echo", routing::get(echo))
                 .route("/same", routing::get(|| async { Redirect::to("/echo") }))
+                .route(
+                    "/to",
+                    routing::get(|Query(query): Query<HashMap<String, String>>| async move {
+                        Redirect::to(&query["url"])
+                    }),
+                )
                 .route(
                     "/other",
                     routing::get(|headers: HeaderMap| async move {
@@ -920,11 +975,21 @@ mod tests {
         )
         .await;
         let port = server.rsplit_once(':').unwrap().1;
-        let allowed = AllowedLocalServers::parse(&format!("{server},localhost:{port}"));
+        let allowed =
+            AllowedLocalServers::parse(&format!("{server},localhost:{port},{other_port}"));
+        let to_other_port = format!("/to?url=http://{other_port}/echo");
+        // Back on the first server, the headers are sent again
+        let there_and_back = format!("/to?url=http://{other_port}/back?url=http://{server}/echo");
         let headers = [("X-Token", "replaced"), ("x-token", "abc")]
             .map(|(name, value)| (name.to_string(), value.to_string()));
 
-        for (path, expected) in [("/echo", "abc"), ("/same", "abc"), ("/other", "")] {
+        for (path, expected) in [
+            ("/echo", "abc"),
+            ("/same", "abc"),
+            ("/other", ""),
+            (&to_other_port, ""),
+            (&there_and_back, "abc"),
+        ] {
             let url = format!("http://{server}{path}");
             let resource = ssrf_safe_get(&url, &headers, LIMITS, &allowed)
                 .await
