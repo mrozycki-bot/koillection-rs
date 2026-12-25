@@ -93,6 +93,14 @@ pub fn build_router(state: AppState) -> Router {
                 .delete(collections::delete_collection),
         )
         .route(
+            "/api/collections/counters",
+            get(collections::get_all_counters),
+        )
+        .route(
+            "/api/collections/{id}/totals",
+            get(collections::get_collection_totals),
+        )
+        .route(
             "/api/collections/{id}/delete-impact",
             get(collections::get_collection_delete_impact),
         )

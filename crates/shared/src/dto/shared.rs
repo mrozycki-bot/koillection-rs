@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::dto::{
-    AlbumDto, BreadcrumbItem, CollectionDto, DatumDto, DisplayConfigurationDto, ItemDto, PhotoDto,
-    TagDto, WishDto, WishlistDto,
+    AlbumDto, BreadcrumbItem, CollectionDto, CollectionTotalsDto, DatumDto,
+    DisplayConfigurationDto, ItemDto, PhotoDto, TagDto, WishDto, WishlistDto,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -29,6 +29,7 @@ pub struct SharedProfileDto {
 #[serde(rename_all = "camelCase")]
 pub struct SharedCollectionDetailDto {
     pub collection: CollectionDto,
+    pub totals: CollectionTotalsDto,
     pub breadcrumbs: Vec<BreadcrumbItem>,
     pub children: Vec<CollectionDto>,
     pub items: Vec<ItemDto>,

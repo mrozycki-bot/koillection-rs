@@ -1,4 +1,4 @@
-use koillection_shared::{CollectionDto, ColumnValueDto, ItemDto};
+use koillection_shared::{CollectionCountersDto, CollectionDto, ColumnValueDto, ItemDto};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
@@ -17,6 +17,8 @@ pub struct EntryRow {
     /// `None` for collections
     pub quantity: Option<i32>,
     pub visibility: String,
+    /// `None` for items
+    pub counters: Option<CollectionCountersDto>,
     pub values: Vec<ColumnValueDto>,
 }
 
@@ -31,6 +33,7 @@ impl EntryRow {
             },
             quantity: Some(item.quantity),
             visibility: item.final_visibility.clone(),
+            counters: None,
             values: item.column_values.clone().unwrap_or_default(),
         }
     }
@@ -45,6 +48,7 @@ impl EntryRow {
             },
             quantity: None,
             visibility: collection.final_visibility.clone(),
+            counters: collection.counters,
             values: collection.column_values.clone().unwrap_or_default(),
         }
     }
@@ -58,8 +62,8 @@ pub struct EntryTableProps {
     pub row_test_id: &'static str,
     pub options: ListOptions,
     pub rows: Vec<EntryRow>,
-    /// Asks whether to delete a row. Without it, the table is for visitors, who see neither the
-    /// visibility nor actions.
+    /// Asks whether to delete a row. Without it, the table is for visitors, who see neither
+    /// numbers nor the visibility nor actions.
     #[prop_or_default]
     pub on_delete: Option<Callback<EntryRow>>,
 }
@@ -74,7 +78,11 @@ pub fn entry_table(props: &EntryTableProps) -> Html {
     let show_visibility = options.show_visibility && props.on_delete.is_some();
     let on_delete = props.on_delete.as_ref().filter(|_| options.show_actions);
 
-    // The numbers of children and items belong between the chosen columns and the visibility.
+    let has_counters =
+        props.on_delete.is_some() && props.rows.iter().any(|row| row.counters.is_some());
+    let show_children = has_counters && options.show_number_of_children;
+    let show_items = has_counters && options.show_number_of_items;
+
     html! {
         <div class="table-scroll">
             <table class="entity-table" data-testid={props.test_id}>
@@ -85,6 +93,12 @@ pub fn entry_table(props: &EntryTableProps) -> Html {
                             <th>{"Quantity"}</th>
                         }
                         { for options.columns.iter().map(|name| html! { <th>{ name }</th> }) }
+                        if show_children {
+                            <th>{"Collections"}</th>
+                        }
+                        if show_items {
+                            <th>{"Items"}</th>
+                        }
                         if show_visibility {
                             <th>{"Visibility"}</th>
                         }
@@ -110,6 +124,12 @@ pub fn entry_table(props: &EntryTableProps) -> Html {
                                     </td>
                                 }
                             }) }
+                            if show_children {
+                                <td>{ row.counters.map(|c| c.collections) }</td>
+                            }
+                            if show_items {
+                                <td>{ row.counters.map(|c| c.items) }</td>
+                            }
                             if show_visibility {
                                 <td>
                                     <span class={format!("badge badge-{}", row.visibility)}>

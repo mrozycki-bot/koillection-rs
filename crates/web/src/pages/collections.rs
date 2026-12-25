@@ -1,16 +1,21 @@
-use koillection_shared::{CollectionDto, DisplayConfigurationSpaDto, ReservedLabel};
+use koillection_shared::{
+    CollectionCountersDto, CollectionDto, DisplayConfigurationSpaDto, ReservedLabel,
+};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::collection_totals::{view_card_counter, view_counters};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::entry_table::{EntryRow, EntryTable};
 use crate::components::layout::AppLayout;
 use crate::components::list_options::{ListOptionsFields, OptionsOf};
+use crate::components::name_filter::{use_name_filter, view_no_match};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::formats::{use_formats, Formats};
 use crate::logic::delete_texts::collection_impact_text;
 use crate::logic::display_settings::{sorted_section_patch, ListOptions, SortedSectionSettings};
 use crate::router::Route;
@@ -19,6 +24,14 @@ use crate::router::Route;
 pub fn collections_page() -> Html {
     let collections = use_paged_list::<CollectionDto>();
     let display_config = use_state(|| None::<DisplayConfigurationSpaDto>);
+    let counters = use_state(|| None::<CollectionCountersDto>);
+    let formats = use_formats();
+    let filter = use_name_filter();
+    // The filter of the shown list, and whether the list without a filter has several entries
+    let shown_filter = use_state(String::new);
+    let filterable = use_state(|| false);
+    // The value of `reload_trigger` that the display configuration was loaded for
+    let loaded = use_state(|| None::<u32>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let show_config = use_state(|| false);
@@ -33,8 +46,9 @@ pub fn collections_page() -> Html {
     let cfg_options = use_state(ListOptions::default);
 
     {
-        let collections = collections.clone();
         let display_config = display_config.clone();
+        let counters = counters.clone();
+        let loaded = loaded.clone();
         let loading = loading.clone();
         let error = error.clone();
         let cfg_mode = cfg_mode.clone();
@@ -43,16 +57,14 @@ pub fn collections_page() -> Html {
         let cfg_label = cfg_label.clone();
         let cfg_options = cfg_options.clone();
 
-        use_effect_with(*reload_trigger, move |_| {
+        use_effect_with(*reload_trigger, move |reload| {
+            let reload = *reload;
             loading.set(true);
             spawn_page_task(async move {
                 let root_dc = match api::fetch_root_display_configs().await {
                     Ok(res) => res.collections,
                     Err(_) => None,
                 };
-
-                let sort_prop = root_dc.as_ref().and_then(|c| c.sorting_property.clone());
-                let sort_dir = root_dc.as_ref().map(|c| c.sorting_direction.clone());
 
                 if let Some(ref dc) = root_dc {
                     cfg_mode.set(dc.display_mode.clone());
@@ -63,15 +75,54 @@ pub fn collections_page() -> Html {
                 }
                 display_config.set(root_dc);
 
+                // Only a decoration, so the page works without them
+                counters.set(api::fetch_all_counters().await.ok());
                 error.set(None);
-                loading.set(false);
-                collections
-                    .load(move |page| {
-                        api::fetch_root_collections(sort_prop.as_deref(), sort_dir.as_deref(), page)
-                    })
-                    .await;
+                loaded.set(Some(reload));
             })
         });
+    }
+
+    {
+        let collections = collections.clone();
+        let display_config = display_config.clone();
+        let loading = loading.clone();
+        let shown_filter = shown_filter.clone();
+        let filterable = filterable.clone();
+        let is_loaded = *loaded == Some(*reload_trigger);
+
+        use_effect_with(
+            (is_loaded, *reload_trigger, filter.applied().to_string()),
+            move |(is_loaded, _, filter)| {
+                let filter = filter.clone();
+                let task = is_loaded.then(|| {
+                    spawn_page_task(async move {
+                        let config = (*display_config).clone();
+                        let title = filter.clone();
+                        collections
+                            .replace(move |page| {
+                                api::fetch_root_collections(
+                                    &title,
+                                    config.as_ref().and_then(|c| c.sorting_property.as_deref()),
+                                    config.as_ref().map(|c| c.sorting_direction.as_str()),
+                                    page,
+                                )
+                            })
+                            .await;
+                        if filter.is_empty() {
+                            filterable.set(collections.list().total() > Some(1));
+                        }
+                        shown_filter.set(filter);
+                        loading.set(false);
+                    })
+                });
+                move || {
+                    if let Some(cancel) = task {
+                        cancel();
+                    }
+                }
+            },
+        );
     }
 
     let on_toggle_config = {
@@ -148,7 +199,10 @@ pub fn collections_page() -> Html {
         <AppLayout title={heading.clone()}>
             <div data-testid="collections-dashboard">
                 <div class="page-header">
-                    <h2>{ &heading }</h2>
+                    <div>
+                        <h2>{ &heading }</h2>
+                        { counters.map(|counters| view_counters(&counters, &formats)) }
+                    </div>
                     <div class="page-actions">
                         <button
                             type="button"
@@ -251,22 +305,37 @@ pub fn collections_page() -> Html {
                 if *loading {
                     <div class="empty-state">{"Loading collections..."}</div>
                 } else {
+                    if *filterable {
+                        { filter.view() }
+                    }
                     { collections.view(
                         "collections",
-                        html! {
-                            <div class="empty-state" data-testid="collections-empty">
-                                {"No collections yet. Click \"Add Collection\" to create your first one."}
-                            </div>
-                        },
-                        |collections| if mode == "list" {
-                            render_collections_list(
-                                collections,
-                                display_config.as_ref().map(ListOptions::from).unwrap_or_default(),
-                                |id| Route::CollectionDetail { id },
-                                Some(on_delete_row),
-                            )
+                        if shown_filter.is_empty() {
+                            html! {
+                                <div class="empty-state" data-testid="collections-empty">
+                                    {"No collections yet. Click \"Add Collection\" to create your first one."}
+                                </div>
+                            }
                         } else {
-                            render_collections_grid(collections)
+                            view_no_match()
+                        },
+                        |collections| {
+                            let options =
+                                display_config.as_ref().map(ListOptions::from).unwrap_or_default();
+                            if mode == "list" {
+                                render_collections_list(
+                                    collections,
+                                    options,
+                                    |id| Route::CollectionDetail { id },
+                                    Some(on_delete_row),
+                                )
+                            } else {
+                                render_collections_grid(
+                                    collections,
+                                    options.show_number_of_items,
+                                    &formats,
+                                )
+                            }
                         },
                     ) }
                 }
@@ -276,7 +345,11 @@ pub fn collections_page() -> Html {
     }
 }
 
-pub fn render_collections_grid(collections: &[CollectionDto]) -> Html {
+pub fn render_collections_grid(
+    collections: &[CollectionDto],
+    show_items: bool,
+    formats: &Formats,
+) -> Html {
     html! {
         <div class="entity-grid" data-testid="collections-grid">
             { for collections.iter().map(|col| {
@@ -300,6 +373,7 @@ pub fn render_collections_grid(collections: &[CollectionDto]) -> Html {
                             <div class="entity-card-title">{ &col.title }</div>
                             <div class="entity-card-meta">
                                 <span class={badge_class}>{ &col.final_visibility }</span>
+                                { view_card_counter(col, show_items, formats) }
                             </div>
                         </div>
                     </Link<Route>>

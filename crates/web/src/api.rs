@@ -9,9 +9,10 @@ use koillection_shared::{
     AlbumCreateRequest, AlbumDeleteImpactDto, AlbumDto, AlbumUpdateRequest, ApiErrorBody,
     AuthSessionResponse, AuthStatusResponse, AutocompleteResultDto, BatchTaggingRequest,
     BatchTaggingResponse, BreadcrumbItem, ChoiceListCreateRequest, ChoiceListDto,
-    ChoiceListUpdateRequest, CollectionCreateRequest, CollectionDeleteImpactDto, CollectionDto,
-    CollectionUpdateRequest, ConfirmGitHostKeyRequest, DatumCreateRequest, DatumDto,
-    DatumLabelOptionDto, DatumUpdateRequest, DeleteUnusedTagsResponse, DisplayConfigurationPatch,
+    ChoiceListUpdateRequest, CollectionCountersDto, CollectionCreateRequest,
+    CollectionDeleteImpactDto, CollectionDto, CollectionTotalsDto, CollectionUpdateRequest,
+    ConfirmGitHostKeyRequest, DatumCreateRequest, DatumDto, DatumLabelOptionDto,
+    DatumUpdateRequest, DeleteUnusedTagsResponse, DisplayConfigurationPatch,
     DisplayConfigurationSpaDto, FieldCreateRequest, FieldDto, FieldUpdateRequest,
     FirstConnectionRequest, GenerateSshKeyResponse, GitHubPagesActionResponse,
     GitHubPagesConfigDto, GitHubPagesVisibilityCheckRequest, GitHubPagesVisibilityCheckResponse,
@@ -238,6 +239,7 @@ pub async fn update_display_config(
 // --- Collections ---
 
 pub fn fetch_root_collections(
+    filter: &str,
     sort: Option<&str>,
     direction: Option<&str>,
     page: usize,
@@ -246,9 +248,11 @@ pub fn fetch_root_collections(
         url_with(
             "/api/collections?parent=null",
             &[
+                ("title", Some(filter)),
                 ("sort", sort),
                 ("direction", direction),
                 ("withColumns", Some("true")),
+                ("withCounters", Some("true")),
             ],
         ),
         page,
@@ -270,6 +274,7 @@ pub async fn fetch_collection_if_found(id: &str) -> Result<Option<CollectionDto>
 
 pub fn fetch_collection_children(
     id: &str,
+    filter: &str,
     sort: Option<&str>,
     direction: Option<&str>,
     page: usize,
@@ -278,6 +283,30 @@ pub fn fetch_collection_children(
         url_with(
             &format!("/api/collections/{id}/children"),
             &[
+                ("title", Some(filter)),
+                ("sort", sort),
+                ("direction", direction),
+                ("withColumns", Some("true")),
+                ("withCounters", Some("true")),
+            ],
+        ),
+        page,
+        PAGE_SIZE,
+    )
+}
+
+pub fn fetch_collection_items(
+    id: &str,
+    filter: &str,
+    sort: Option<&str>,
+    direction: Option<&str>,
+    page: usize,
+) -> impl Future<Output = Result<Page<ItemDto>, String>> {
+    get_page(
+        url_with(
+            &format!("/api/collections/{id}/items"),
+            &[
+                ("name", Some(filter)),
                 ("sort", sort),
                 ("direction", direction),
                 ("withColumns", Some("true")),
@@ -288,24 +317,12 @@ pub fn fetch_collection_children(
     )
 }
 
-pub fn fetch_collection_items(
-    id: &str,
-    sort: Option<&str>,
-    direction: Option<&str>,
-    page: usize,
-) -> impl Future<Output = Result<Page<ItemDto>, String>> {
-    get_page(
-        url_with(
-            &format!("/api/collections/{id}/items"),
-            &[
-                ("sort", sort),
-                ("direction", direction),
-                ("withColumns", Some("true")),
-            ],
-        ),
-        page,
-        PAGE_SIZE,
-    )
+pub async fn fetch_all_counters() -> Result<CollectionCountersDto, String> {
+    get_json("/api/collections/counters").await
+}
+
+pub async fn fetch_collection_totals(id: &str) -> Result<CollectionTotalsDto, String> {
+    get_json(&format!("/api/collections/{id}/totals")).await
 }
 
 pub async fn fetch_root_available_columns() -> Result<Vec<String>, String> {

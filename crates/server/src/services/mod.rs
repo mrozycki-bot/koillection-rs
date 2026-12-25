@@ -1,5 +1,6 @@
 pub mod advanced_search;
 pub mod cached_values;
+pub mod collection_totals;
 pub mod color_picker;
 pub mod column_values;
 pub mod configuration;

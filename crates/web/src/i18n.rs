@@ -1,3 +1,5 @@
+use crate::logic::format::format_count;
+
 /// Supported Koillection community locale codes and human-readable names.
 pub const SUPPORTED_LOCALES: [(&str, &str); 14] = [
     ("en", "English"),
@@ -16,10 +18,35 @@ pub const SUPPORTED_LOCALES: [(&str, &str); 14] = [
     ("ko", "한국어"),
 ];
 
+/// What a number on a page counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Counted {
+    Items,
+    Collections,
+}
+
+/// A number with its noun, e.g. `1 item` or `1,240 items`.
+pub fn count_text(locale: &str, counted: Counted, count: i64) -> String {
+    let count = usize::try_from(count).unwrap_or(0);
+    // French also uses the singular for 0
+    let is_one = count == 1 || (count == 0 && is_french(locale));
+    let key = match (counted, is_one) {
+        (Counted::Items, true) => "counter.item",
+        (Counted::Items, false) => "counter.items",
+        (Counted::Collections, true) => "counter.collection",
+        (Counted::Collections, false) => "counter.collections",
+    };
+    format!("{} {}", format_count(count), t(locale, key))
+}
+
+fn is_french(locale: &str) -> bool {
+    let lang = locale.split(['-', '_']).next().unwrap_or("en");
+    lang.eq_ignore_ascii_case("fr")
+}
+
 /// Lightweight i18n translator supporting English (`en`), French (`fr`), and fallback to English.
 pub fn t(locale: &str, key: &'static str) -> &'static str {
-    let lang = locale.split(['-', '_']).next().unwrap_or("en");
-    if lang.eq_ignore_ascii_case("fr") {
+    if is_french(locale) {
         if let Some(val) = translate_fr(key) {
             return val;
         }
@@ -61,6 +88,10 @@ fn translate_fr(key: &str) -> Option<&'static str> {
         "common.cancel" => "Annuler",
         "common.delete" => "Supprimer",
         "common.edit" => "Modifier",
+        "counter.item" => "objet",
+        "counter.items" => "objets",
+        "counter.collection" => "collection",
+        "counter.collections" => "collections",
         _ => return None,
     })
 }
@@ -99,6 +130,10 @@ fn translate_en(key: &'static str) -> &'static str {
         "common.cancel" => "Cancel",
         "common.delete" => "Delete",
         "common.edit" => "Edit",
+        "counter.item" => "item",
+        "counter.items" => "items",
+        "counter.collection" => "collection",
+        "counter.collections" => "collections",
         _ => key,
     }
 }
@@ -119,6 +154,18 @@ mod tests {
         for locale in ["en", "de", "pt-BR", ""] {
             assert_eq!(t(locale, "common.save"), "Save");
         }
+    }
+
+    #[test]
+    fn counters_use_the_singular_of_the_language() {
+        let texts = |locale| [0, 1, 2, 1240].map(|count| count_text(locale, Counted::Items, count));
+        assert_eq!(texts("en"), ["0 items", "1 item", "2 items", "1,240 items"]);
+        assert_eq!(
+            texts("fr_FR"),
+            ["0 objet", "1 objet", "2 objets", "1,240 objets"]
+        );
+        assert_eq!(count_text("en", Counted::Collections, 1), "1 collection");
+        assert_eq!(count_text("en", Counted::Collections, 3), "3 collections");
     }
 
     #[test]

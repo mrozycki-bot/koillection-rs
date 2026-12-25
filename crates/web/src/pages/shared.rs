@@ -1,18 +1,21 @@
 use koillection_shared::{
-    AlbumDto, ItemDto, SharedAlbumDetailDto, SharedCollectionDetailDto, SharedItemDetailDto,
-    SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, TagDto,
-    WishlistDto,
+    AlbumDto, CollectionCountersDto, ItemDto, SharedAlbumDetailDto, SharedCollectionDetailDto,
+    SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto,
+    SignatureDto, TagDto, WishlistDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::collection_totals::{view_card_counter, view_counters, PriceTotals};
 use crate::components::datum_display::DatumDisplayList;
 use crate::components::features::view_not_found;
 use crate::components::layout::SharedLayout;
 use crate::components::markdown::Markdown;
+use crate::components::name_filter::{use_name_filter, view_no_match};
 use crate::formats::use_formats;
+use crate::logic::name_filter::filter_by_name;
 use crate::pages::collection_detail::render_items_list;
 use crate::pages::collections::render_collections_list;
 use crate::router::Route;
@@ -49,6 +52,8 @@ pub struct SharedTagItemProps {
 #[function_component(SharedProfilePage)]
 pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
     let profile = use_state(|| None::<SharedProfileDto>);
+    let formats = use_formats();
+    let filter = use_name_filter();
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
 
@@ -78,6 +83,11 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
         });
     }
 
+    let collections = profile
+        .as_ref()
+        .map(|p| filter_by_name(&p.collections, |c| &c.title, filter.typed()))
+        .unwrap_or_default();
+
     html! {
         <SharedLayout username={props.username.clone()} title={format!("{}'s Collections", props.username)}>
             if *loading {
@@ -88,24 +98,33 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
                 <div data-testid="shared-profile-page">
                     <div class="page-header">
                         <h2>{ format!("{}'s Collections", prof.username) }</h2>
-                        <div style="display:flex;gap:0.75rem;font-size:0.9rem;opacity:0.85;">
-                            <span>{ format!("{} collections", prof.collections_count) }</span>
-                            <span>{ format!("{} items", prof.items_count) }</span>
-                        </div>
+                        { view_counters(
+                            &CollectionCountersDto {
+                                collections: prof.collections_count as i64,
+                                items: prof.items_count as i64,
+                            },
+                            &formats,
+                        ) }
                     </div>
+
+                    if prof.collections.len() > 1 {
+                        { filter.view() }
+                    }
 
                     if prof.collections.is_empty() {
                         <div class="empty-state">{"No visible collections."}</div>
+                    } else if collections.is_empty() {
+                        { view_no_match() }
                     } else if prof.collections_display_configuration.display_mode == "list" {
                         { render_collections_list(
-                            &prof.collections,
+                            &collections,
                             (&prof.collections_display_configuration).into(),
                             collection_route(&props.username),
                             None,
                         ) }
                     } else {
                         <div class="grid-cards">
-                            { for prof.collections.iter().map(|col| {
+                            { for collections.iter().map(|col| {
                                 let uname = props.username.clone();
                                 let cid = col.id.clone();
                                 html! {
@@ -118,6 +137,13 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
                                                 <img loading="lazy" src={format!("/{img}")} alt={col.title.clone()} class="card-thumb" />
                                             }
                                             <div class="card-title">{ &col.title }</div>
+                                            <div class="entity-card-meta">
+                                                { view_card_counter(
+                                                    col,
+                                                    prof.collections_display_configuration.show_number_of_items,
+                                                    &formats,
+                                                ) }
+                                            </div>
                                         </div>
                                     </Link<Route>>
                                 }
@@ -133,6 +159,8 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
 #[function_component(SharedCollectionDetailPage)]
 pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
     let detail = use_state(|| None::<SharedCollectionDetailDto>);
+    let formats = use_formats();
+    let filter = use_name_filter();
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
 
@@ -168,6 +196,15 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
         .as_ref()
         .map(|d| d.collection.title.clone())
         .unwrap_or_else(|| "Collection".to_string());
+    let (children, items) = detail
+        .as_ref()
+        .map(|d| {
+            (
+                filter_by_name(&d.children, |c| &c.title, filter.typed()),
+                filter_by_name(&d.items, |i| &i.name, filter.typed()),
+            )
+        })
+        .unwrap_or_default();
 
     html! {
         <SharedLayout username={props.username.clone()} title={page_title}>
@@ -197,24 +234,29 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
 
                     <div class="page-header">
                         <h2 data-testid="shared-collection-title">{ &d.collection.title }</h2>
+                        { view_counters(&d.totals.counters, &formats) }
                     </div>
 
                     if !d.data.is_empty() {
                         <DatumDisplayList data={d.data.clone()} />
                     }
+                    <PriceTotals prices={d.totals.prices.clone()} />
+                    if d.children.len() + d.items.len() > 1 {
+                        { filter.view() }
+                    }
 
-                    if !d.children.is_empty() {
+                    if !children.is_empty() {
                         <h3 style="margin: 1rem 0 0.5rem;">{"Sub-collections"}</h3>
                         if d.collection.children_display_configuration.display_mode == "list" {
                             { render_collections_list(
-                                &d.children,
+                                &children,
                                 (&d.collection.children_display_configuration).into(),
                                 collection_route(&props.username),
                                 None,
                             ) }
                         } else {
                             <div class="grid-cards">
-                                { for d.children.iter().map(|child| {
+                                { for children.iter().map(|child| {
                                     let uname = props.username.clone();
                                     let cid = child.id.clone();
                                     html! {
@@ -227,6 +269,13 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
                                                     <img loading="lazy" src={format!("/{img}")} alt={child.title.clone()} class="card-thumb" />
                                                 }
                                                 <div class="card-title">{ &child.title }</div>
+                                                <div class="entity-card-meta">
+                                                    { view_card_counter(
+                                                        child,
+                                                        d.collection.children_display_configuration.show_number_of_items,
+                                                        &formats,
+                                                    ) }
+                                                </div>
                                             </div>
                                         </Link<Route>>
                                     }
@@ -235,37 +284,42 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
                         }
                     }
 
-                    <h3 style="margin: 1rem 0 0.5rem;">{ format!("Items ({})", d.items.len()) }</h3>
-                    if d.items.is_empty() {
-                        <div class="empty-state">{"No visible items in this collection."}</div>
-                    } else if d.collection.items_display_configuration.display_mode == "list" {
-                        { render_items_list(
-                            &d.items,
-                            (&d.collection.items_display_configuration).into(),
-                            |id| Route::SharedItemDetail { username: props.username.clone(), id },
-                            None,
-                        ) }
-                    } else {
-                        <div class="grid-cards">
-                            { for d.items.iter().map(|it| {
-                                let uname = props.username.clone();
-                                let iid = it.id.clone();
-                                let thumb = it.image_small_thumbnail.as_deref().or(it.image.as_deref());
-                                html! {
-                                    <Link<Route>
-                                        to={Route::SharedItemDetail { username: uname, id: iid }}
-                                        classes="card-link"
-                                    >
-                                        <div class="entity-card">
-                                            if let Some(img) = thumb {
-                                                <img loading="lazy" src={format!("/{img}")} alt={it.name.clone()} class="card-thumb" />
-                                            }
-                                            <div class="card-title">{ &it.name }</div>
-                                        </div>
-                                    </Link<Route>>
-                                }
-                            }) }
-                        </div>
+                    // A filter hides the lists in which it finds nothing
+                    if !items.is_empty() || filter.typed().trim().is_empty() {
+                        <h3 style="margin: 1rem 0 0.5rem;">{"Items"}</h3>
+                        if items.is_empty() {
+                            <div class="empty-state">{"No visible items in this collection."}</div>
+                        } else if d.collection.items_display_configuration.display_mode == "list" {
+                            { render_items_list(
+                                &items,
+                                (&d.collection.items_display_configuration).into(),
+                                |id| Route::SharedItemDetail { username: props.username.clone(), id },
+                                None,
+                            ) }
+                        } else {
+                            <div class="grid-cards">
+                                { for items.iter().map(|it| {
+                                    let uname = props.username.clone();
+                                    let iid = it.id.clone();
+                                    let thumb = it.image_small_thumbnail.as_deref().or(it.image.as_deref());
+                                    html! {
+                                        <Link<Route>
+                                            to={Route::SharedItemDetail { username: uname, id: iid }}
+                                            classes="card-link"
+                                        >
+                                            <div class="entity-card">
+                                                if let Some(img) = thumb {
+                                                    <img loading="lazy" src={format!("/{img}")} alt={it.name.clone()} class="card-thumb" />
+                                                }
+                                                <div class="card-title">{ &it.name }</div>
+                                            </div>
+                                        </Link<Route>>
+                                    }
+                                }) }
+                            </div>
+                        }
+                    } else if children.is_empty() {
+                        { view_no_match() }
                     }
                 </div>
             }

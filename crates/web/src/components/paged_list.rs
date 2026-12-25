@@ -64,6 +64,19 @@ impl<T: Entry> UsePagedList<T> {
         self.run(ticket).await;
     }
 
+    /// Like [`load`](Self::load), but the old entries stay until the new first page is there.
+    pub async fn replace<F>(&self, fetch: impl Fn(usize) -> F + 'static)
+    where
+        F: Future<Output = Result<Page<T>, String>> + 'static,
+    {
+        let fetch = boxed(fetch);
+        let first = fetch(1).await;
+        self.fetch.replace(Some(fetch));
+        let ticket = self.list.borrow_mut().restart();
+        self.list.borrow_mut().finish(ticket, first);
+        self.update.force_update();
+    }
+
     /// Like [`load`](Self::load) with a first page that is already there.
     pub fn start_with<F>(&self, first: Page<T>, fetch: impl Fn(usize) -> F + 'static)
     where

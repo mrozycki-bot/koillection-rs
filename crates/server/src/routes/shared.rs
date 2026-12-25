@@ -30,6 +30,7 @@ use crate::routes::photos::PHOTO_SELECT_COLUMNS;
 use crate::routes::tags::{TAG_SELECT_COLUMNS, TAG_SELECT_COLUMNS_ALIASED};
 use crate::routes::wishes::WISH_SELECT_COLUMNS;
 use crate::routes::wishlists::WISHLIST_SELECT_COLUMNS;
+use crate::services::collection_totals::{add_counters, collection_totals};
 use crate::services::column_values::{add_column_values, columns_in_use, ListEntry};
 use crate::services::features::require_feature;
 use crate::state::AppState;
@@ -103,12 +104,15 @@ fn public_wish(row: &WishRow) -> WishDto {
 
 async fn public_collections(
     pool: &PgPool,
+    owner_id: &str,
     rows: &[CollectionRow],
+    visibilities: &[String],
 ) -> Result<Vec<CollectionDto>, ApiError> {
     let mut collections = hydrate_collection_dtos(pool, rows).await?;
     for collection in &mut collections {
         hide_private_settings(collection);
     }
+    add_counters(pool, owner_id, &mut collections, Some(visibilities)).await?;
     Ok(collections)
 }
 
@@ -345,7 +349,7 @@ pub async fn get_shared_profile(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let mut collections = public_collections(&state.pool, &root_cols).await?;
+    let mut collections = public_collections(&state.pool, &owner_id, &root_cols, &vis).await?;
     let mut config = root_collections_configuration(&state.pool, &owner_id).await?;
     let columns = config.shown_columns().to_vec();
     hide_field_names(&mut config);
@@ -359,23 +363,9 @@ pub async fn get_shared_profile(
     )
     .await?;
 
-    let collections_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM koi_collection WHERE owner_id = $1 AND final_visibility = ANY($2)",
-    )
-    .bind(&owner_id)
-    .bind(&vis)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-
-    let items_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM koi_item WHERE owner_id = $1 AND final_visibility = ANY($2)",
-    )
-    .bind(&owner_id)
-    .bind(&vis)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    let counters = || collections.iter().filter_map(|c| c.counters);
+    let collections_count = counters().map(|c| 1 + c.collections).sum::<i64>();
+    let items_count = counters().map(|c| c.items).sum::<i64>();
 
     let tags_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*)::bigint FROM koi_tag WHERE owner_id = $1 AND visibility = ANY($2)",
@@ -426,8 +416,8 @@ pub async fn get_shared_profile(
         albums_feature_enabled: user.albums_feature_enabled,
         collections_display_configuration: config,
         collections,
-        collections_count: collections_count.max(0) as u64,
-        items_count: items_count.max(0) as u64,
+        collections_count: collections_count as u64,
+        items_count: items_count as u64,
         tags_count: count_if(user.tags_feature_enabled, tags_count),
         wishlists_count: count_if(user.wishlists_feature_enabled, wishlists_count),
         albums_count: count_if(user.albums_feature_enabled, albums_count),
@@ -473,7 +463,7 @@ pub async fn list_shared_collections(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let dtos = public_collections(&state.pool, &rows).await?;
+    let dtos = public_collections(&state.pool, &owner_id, &rows, &vis).await?;
     Ok(Json(dtos))
 }
 
@@ -527,7 +517,7 @@ pub async fn get_shared_collection(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let mut children = public_collections(&state.pool, &child_rows).await?;
+    let mut children = public_collections(&state.pool, &owner_id, &child_rows, &vis).await?;
     add_public_columns(
         &state.pool,
         &owner_id,
@@ -576,8 +566,11 @@ pub async fn get_shared_collection(
     let breadcrumbs =
         build_visible_collection_breadcrumbs(&state.pool, &owner_id, &col_id, &vis).await?;
 
+    let totals = collection_totals(&state.pool, &owner_id, &col_id, Some(&vis)).await?;
+
     Ok(Json(SharedCollectionDetailDto {
         collection,
+        totals,
         breadcrumbs,
         children,
         items,

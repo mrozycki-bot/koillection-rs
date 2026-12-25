@@ -1,3 +1,4 @@
+pub mod collection_totals;
 pub mod confirm_dialog;
 pub mod country_select;
 pub mod datum_display;
@@ -9,6 +10,7 @@ pub mod host_key_card;
 pub mod layout;
 pub mod list_options;
 pub mod markdown;
+pub mod name_filter;
 pub mod page_task;
 pub mod paged_list;
 pub mod scrape_panel;

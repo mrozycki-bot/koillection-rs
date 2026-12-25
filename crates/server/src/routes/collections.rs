@@ -7,10 +7,10 @@ use axum::Json;
 use chrono::Utc;
 use http::StatusCode;
 use koillection_shared::{
-    collection_iri, extract_id_from_iri, item_iri, BreadcrumbItem, CollectionCreateRequest,
-    CollectionDeleteImpactDto, CollectionDto, CollectionUpdateRequest, ConstraintViolation,
-    DisplayConfigurationDto, GuessItemNameResponse, ReservedLabel, SearchNormalizer,
-    SortingDirection, Visibility,
+    collection_iri, extract_id_from_iri, item_iri, BreadcrumbItem, CollectionCountersDto,
+    CollectionCreateRequest, CollectionDeleteImpactDto, CollectionDto, CollectionTotalsDto,
+    CollectionUpdateRequest, ConstraintViolation, DisplayConfigurationDto, GuessItemNameResponse,
+    ReservedLabel, SearchNormalizer, SortingDirection, Visibility,
 };
 use serde::Deserialize;
 use sqlx::{PgPool, Postgres, QueryBuilder};
@@ -33,6 +33,7 @@ use crate::routes::items::{push_item_order_clause, ITEM_SELECT_COLUMNS_ALIASED};
 use crate::services::cached_values::{
     recompute_user_collections_cached_values, CollectionCachedValues,
 };
+use crate::services::collection_totals::{add_counters, collection_totals, count_all};
 use crate::services::color_picker::ColorPicker;
 use crate::services::column_values::{
     add_column_values, available_collection_columns, available_item_columns,
@@ -64,6 +65,9 @@ pub struct CollectionListQuery {
     /// Adds the values of the columns that are chosen for this list. Not part of the Legacy API.
     #[serde(default, rename = "withColumns")]
     pub with_columns: bool,
+    /// Adds the numbers of nested collections and items. Not part of the Legacy API.
+    #[serde(default, rename = "withCounters")]
+    pub with_counters: bool,
 }
 
 impl CollectionListQuery {
@@ -155,6 +159,15 @@ pub async fn hydrate_collection_dtos(
     Ok(dtos)
 }
 
+/// A `LIKE` pattern for texts that contain `text`, in which `%`, `_` and `\` are ordinary characters.
+fn contains_pattern(text: &str) -> String {
+    let escaped = text
+        .replace('\\', r"\\")
+        .replace('%', r"\%")
+        .replace('_', r"\_");
+    format!("%{escaped}%")
+}
+
 fn collection_order_clause(sort: Option<&str>, direction: Option<&str>) -> String {
     let dir = direction
         .and_then(|d| SortingDirection::from_str(d).ok())
@@ -240,7 +253,7 @@ pub async fn list_collections(
     select_qb.push_bind(&owner_id);
 
     if let Some(ref norm) = normalized_title {
-        let pattern = format!("%{norm}%");
+        let pattern = contains_pattern(norm);
         count_qb.push(" AND normalized_title LIKE ");
         count_qb.push_bind(pattern.clone());
         select_qb.push(" AND normalized_title LIKE ");
@@ -288,6 +301,9 @@ pub async fn list_collections(
         let config = root_collections_configuration(&state.pool, &owner_id).await?;
         let columns = config.shown_columns();
         add_column_values(&state.pool, &owner_id, &mut dtos, columns, None).await?;
+    }
+    if query.with_counters {
+        add_counters(&state.pool, &owner_id, &mut dtos, None).await?;
     }
 
     Ok(collection_response(
@@ -734,6 +750,38 @@ pub async fn update_collection(
     ))
 }
 
+/// `GET /api/collections/counters` (SPA helper: numbers of all collections and items)
+pub async fn get_all_counters(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<CollectionCountersDto>, ApiError> {
+    count_all(&state.pool, auth.user.id.trim()).await.map(Json)
+}
+
+/// `GET /api/collections/{id}/totals` (SPA helper)
+pub async fn get_collection_totals(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<CollectionTotalsDto>, ApiError> {
+    let owner_id = auth.user.id.trim();
+    let id = id.trim();
+    let owned: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM koi_collection WHERE id = $1 AND owner_id = $2)",
+    )
+    .bind(id)
+    .bind(owner_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    if !owned {
+        return Err(ApiError::not_found("Not Found"));
+    }
+    collection_totals(&state.pool, owner_id, id, None)
+        .await
+        .map(Json)
+}
+
 /// `GET /api/collections/{id}/delete-impact` (SPA helper)
 pub async fn get_collection_delete_impact(
     State(state): State<AppState>,
@@ -1046,7 +1094,7 @@ pub async fn list_collection_children(
     select_qb.push_bind(&parent_id);
 
     if let Some(ref norm) = normalized_title {
-        let pattern = format!("%{norm}%");
+        let pattern = contains_pattern(norm);
         count_qb.push(" AND normalized_title LIKE ");
         count_qb.push_bind(pattern.clone());
         select_qb.push(" AND normalized_title LIKE ");
@@ -1081,6 +1129,9 @@ pub async fn list_collection_children(
         )
         .await?;
         add_column_values(&state.pool, &owner_id, &mut dtos, &columns, None).await?;
+    }
+    if query.with_counters {
+        add_counters(&state.pool, &owner_id, &mut dtos, None).await?;
     }
 
     Ok(collection_response(
@@ -1237,7 +1288,7 @@ pub async fn list_collection_items(
     select_qb.push_bind(&collection_id);
 
     if let Some(ref norm) = normalized_name {
-        let pattern = format!("%{norm}%");
+        let pattern = contains_pattern(norm);
         count_qb.push(" AND normalized_name LIKE ");
         count_qb.push_bind(pattern.clone());
         select_qb.push(" AND i.normalized_name LIKE ");
@@ -1497,4 +1548,15 @@ pub async fn extract_multipart_file(
             code: None,
         }],
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wildcards_in_a_filter_are_ordinary_characters() {
+        assert_eq!(contains_pattern("dune"), "%dune%");
+        assert_eq!(contains_pattern(r"100%_\"), r"%100\%\_\\%");
+    }
 }

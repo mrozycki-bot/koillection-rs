@@ -1,6 +1,6 @@
 use koillection_shared::{
-    BreadcrumbItem, CollectionDto, CollectionUpdateRequest, DatumDto, Feature, ItemDto,
-    ReservedLabel,
+    BreadcrumbItem, CollectionDto, CollectionTotalsDto, CollectionUpdateRequest, DatumDto, Feature,
+    ItemDto, ReservedLabel,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
@@ -8,6 +8,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::collection_totals::{view_counters, PriceTotals};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::datum_display::DatumDisplayList;
 use crate::components::entry_table::{EntryRow, EntryTable};
@@ -15,8 +16,10 @@ use crate::components::features::IfFeature;
 use crate::components::form_state::{list_or_warning, view_warnings};
 use crate::components::layout::AppLayout;
 use crate::components::list_options::{ListOptionsFields, OptionsOf};
+use crate::components::name_filter::{use_name_filter, view_no_match};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::formats::use_formats;
 use crate::logic::display_settings::{
     section_patch, sorted_section_patch, ListOptions, SortedSectionSettings,
 };
@@ -46,6 +49,14 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
     let show_config = use_state(|| false);
     let reload_trigger = use_state(|| 0u32);
     let confirm = use_state(|| None::<ConfirmRequest>);
+    let totals = use_state(|| None::<CollectionTotalsDto>);
+    let formats = use_formats();
+    let filter = use_name_filter();
+    // The filter of the shown lists, and whether the lists without a filter have several entries
+    let shown_filter = use_state(String::new);
+    let filterable = use_state(|| false);
+    // The value of `reload_trigger` that the collection was loaded for
+    let loaded = use_state(|| None::<u32>);
 
     // Inline DisplayConfiguration form state
     let children_mode = use_state(|| "grid".to_string());
@@ -60,8 +71,8 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
     {
         let id = props.id.clone();
         let collection = collection.clone();
-        let children = children.clone();
-        let items = items.clone();
+        let totals = totals.clone();
+        let loaded = loaded.clone();
         let data = data.clone();
         let warnings = warnings.clone();
         let breadcrumbs = breadcrumbs.clone();
@@ -76,17 +87,13 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
         let children_options = children_options.clone();
         let items_options = items_options.clone();
 
-        use_effect_with((id, *reload_trigger), move |(col_id, _)| {
+        use_effect_with((id, *reload_trigger), move |(col_id, reload)| {
             let col_id = col_id.clone();
+            let reload = *reload;
             loading.set(true);
             spawn_page_task(async move {
                 match api::fetch_collection(&col_id).await {
                     Ok(col) => {
-                        let c_sort = col.children_display_configuration.sorting_property.clone();
-                        let c_dir = col.children_display_configuration.sorting_direction.clone();
-                        let i_sort = col.items_display_configuration.sorting_property.clone();
-                        let i_dir = col.items_display_configuration.sorting_direction.clone();
-
                         children_mode.set(col.children_display_configuration.display_mode.clone());
                         children_label.set(
                             col.children_display_configuration
@@ -95,8 +102,13 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                 .unwrap_or_default(),
                         );
                         items_mode.set(col.items_display_configuration.display_mode.clone());
-                        items_sort.set(i_sort.clone().unwrap_or_default());
-                        items_dir.set(i_dir.clone());
+                        items_sort.set(
+                            col.items_display_configuration
+                                .sorting_property
+                                .clone()
+                                .unwrap_or_default(),
+                        );
+                        items_dir.set(col.items_display_configuration.sorting_direction.clone());
                         items_label.set(
                             col.items_display_configuration
                                 .label
@@ -113,41 +125,89 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                         if let Ok(crumbs) = api::fetch_collection_breadcrumbs(&col_id).await {
                             breadcrumbs.set(crumbs);
                         }
-                        let id = col_id.clone();
-                        children
-                            .load(move |page| {
-                                api::fetch_collection_children(
-                                    &id,
-                                    c_sort.as_deref(),
-                                    Some(&c_dir),
-                                    page,
-                                )
-                            })
-                            .await;
-                        let id = col_id.clone();
-                        items
-                            .load(move |page| {
-                                api::fetch_collection_items(
-                                    &id,
-                                    i_sort.as_deref(),
-                                    Some(&i_dir),
-                                    page,
-                                )
-                            })
-                            .await;
                         let mut failed = Vec::new();
                         let fields = api::fetch_collection_data(&col_id).await;
                         data.set(list_or_warning(fields, "custom fields", &mut failed));
+                        match api::fetch_collection_totals(&col_id).await {
+                            Ok(found) => totals.set(Some(found)),
+                            Err(err) => {
+                                totals.set(None);
+                                failed.push(format!("The totals could not be loaded: {err}"));
+                            }
+                        }
                         warnings.set(failed);
+                        // Starts the loading of the lists
+                        loaded.set(Some(reload));
                     }
                     Err(err) => {
                         error.set(Some(err));
                         collection.set(None);
+                        loading.set(false);
                     }
                 }
-                loading.set(false);
             })
         });
+    }
+
+    {
+        let id = props.id.clone();
+        let collection = collection.clone();
+        let children = children.clone();
+        let items = items.clone();
+        let loading = loading.clone();
+        let shown_filter = shown_filter.clone();
+        let filterable = filterable.clone();
+        let is_loaded = *loaded == Some(*reload_trigger);
+
+        use_effect_with(
+            (is_loaded, *reload_trigger, filter.applied().to_string()),
+            move |(is_loaded, _, filter)| {
+                let filter = filter.clone();
+                let col = (*collection).clone().filter(|_| *is_loaded);
+                let task = col.map(|col| {
+                    spawn_page_task(async move {
+                        let config = col.children_display_configuration;
+                        let (parent, title) = (id.clone(), filter.clone());
+                        children
+                            .replace(move |page| {
+                                api::fetch_collection_children(
+                                    &parent,
+                                    &title,
+                                    config.sorting_property.as_deref(),
+                                    Some(&config.sorting_direction),
+                                    page,
+                                )
+                            })
+                            .await;
+                        let config = col.items_display_configuration;
+                        let name = filter.clone();
+                        items
+                            .replace(move |page| {
+                                api::fetch_collection_items(
+                                    &id,
+                                    &name,
+                                    config.sorting_property.as_deref(),
+                                    Some(&config.sorting_direction),
+                                    page,
+                                )
+                            })
+                            .await;
+                        if filter.is_empty() {
+                            let total = children.list().total().unwrap_or(0)
+                                + items.list().total().unwrap_or(0);
+                            filterable.set(total > 1);
+                        }
+                        shown_filter.set(filter);
+                        loading.set(false);
+                    })
+                });
+                move || {
+                    if let Some(cancel) = task {
+                        cancel();
+                    }
+                }
+            },
+        );
     }
 
     let on_delete = {
@@ -280,6 +340,9 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                 <span class={format!("badge badge-{}", col.final_visibility)}>
                                     { &col.final_visibility }
                                 </span>
+                                if let Some(totals) = &*totals {
+                                    { view_counters(&totals.counters, &formats) }
+                                }
                             </div>
                             <div class="page-actions">
                                 <button
@@ -452,6 +515,12 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
 
                         { view_warnings(&warnings) }
                         <DatumDisplayList data={(*data).clone()} />
+                        if let Some(totals) = &*totals {
+                            <PriceTotals prices={totals.prices.clone()} />
+                        }
+                        if *filterable {
+                            { filter.view() }
+                        }
 
                         if !children.list().is_known_empty() {
                             <div class="section-header">
@@ -468,39 +537,48 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                         Some(on_delete_child),
                                     )
                                 } else {
-                                    render_collections_grid(children)
+                                    render_collections_grid(
+                                        children,
+                                        col.children_display_configuration.show_number_of_items,
+                                        &formats,
+                                    )
                                 }
                             }) }
                         }
 
-                        <div class="section-header">
-                            <h3>
-                                { col.items_display_configuration.label.as_deref().filter(|s| !s.is_empty()).unwrap_or("Items") }
-                            </h3>
-                        </div>
-                        { items.view(
-                            "items",
-                            html! {
-                                <div class="empty-state" data-testid="collection-items-empty">
-                                    {"No items in this collection yet."}
-                                </div>
-                            },
-                            |items| {
-                                if col.items_display_configuration.display_mode == "list" {
-                                    render_items_list(
-                                        items,
-                                        (&col.items_display_configuration).into(),
-                                        |id| Route::ItemDetail { id },
-                                        Some(on_delete_item),
-                                    )
-                                } else {
-                                    render_items_grid(
-                                        items,
-                                        col.items_display_configuration.show_item_quantities,
-                                    )
-                                }
-                            },
-                        ) }
+                        // A filter hides the lists in which it finds nothing
+                        if shown_filter.is_empty() || !items.list().is_known_empty() {
+                            <div class="section-header">
+                                <h3>
+                                    { col.items_display_configuration.label.as_deref().filter(|s| !s.is_empty()).unwrap_or("Items") }
+                                </h3>
+                            </div>
+                            { items.view(
+                                "items",
+                                html! {
+                                    <div class="empty-state" data-testid="collection-items-empty">
+                                        {"No items in this collection yet."}
+                                    </div>
+                                },
+                                |items| {
+                                    if col.items_display_configuration.display_mode == "list" {
+                                        render_items_list(
+                                            items,
+                                            (&col.items_display_configuration).into(),
+                                            |id| Route::ItemDetail { id },
+                                            Some(on_delete_item),
+                                        )
+                                    } else {
+                                        render_items_grid(
+                                            items,
+                                            col.items_display_configuration.show_item_quantities,
+                                        )
+                                    }
+                                },
+                            ) }
+                        } else if children.list().is_known_empty() {
+                            { view_no_match() }
+                        }
                     </>
                 }
                 <ConfirmDialog request={confirm} />

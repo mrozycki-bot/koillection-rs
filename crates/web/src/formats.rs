@@ -10,6 +10,7 @@ use koillection_shared::{UserSummary, DEFAULT_DATE_FORMAT};
 use yew::prelude::*;
 
 use crate::auth::AuthContext;
+use crate::i18n::{count_text, Counted};
 use crate::logic::countries::{country_codes, flag};
 use crate::logic::format::{format_day, is_midnight, price_decimals};
 
@@ -109,6 +110,10 @@ impl Formats {
             format!("{:0>4}-{}-{}", part("year")?, part("month")?, part("day")?),
             format!("{}:{}:{}", part("hour")?, part("minute")?, part("second")?),
         ))
+    }
+
+    pub fn count(&self, counted: Counted, count: i64) -> String {
+        count_text(&self.locale, counted, count)
     }
 
     /// A price in its own currency. No digits are rounded away.

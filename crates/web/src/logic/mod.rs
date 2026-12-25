@@ -16,6 +16,7 @@ pub mod github_pages_labels;
 pub mod import_messages;
 pub mod item_changes;
 pub mod markdown;
+pub mod name_filter;
 pub mod new_visibility;
 pub mod paging;
 pub mod search_builder;

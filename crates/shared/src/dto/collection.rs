@@ -27,6 +27,42 @@ pub struct CollectionDto {
     /// Only in lists of the web app that show columns, and never in the API of Legacy PHP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column_values: Option<Vec<ColumnValueDto>>,
+    /// Only in lists of the web app, and never in the API of Legacy PHP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counters: Option<CollectionCountersDto>,
+}
+
+/// Numbers of collections and items at all levels below a collection that the viewer may see.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionCountersDto {
+    pub collections: i64,
+    pub items: i64,
+}
+
+/// Response for `GET /api/collections/{id}/totals`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionTotalsDto {
+    pub counters: CollectionCountersDto,
+    pub prices: Vec<PriceTotalDto>,
+}
+
+/// The total of all price fields with the same label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceTotalDto {
+    pub label: String,
+    /// One for each currency, sorted by its code. Prices without a currency are last.
+    pub amounts: Vec<PriceAmountDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceAmountDto {
+    pub currency: Option<String>,
+    /// As text, because a JavaScript number would round it.
+    pub value: String,
 }
 
 /// Request payload for `POST /api/collections`.

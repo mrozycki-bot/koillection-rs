@@ -172,10 +172,10 @@ fn view_page(route: Route) -> Html {
             html! { <AdminErrorDetailPage key={id} id={id.clone()} /> }
         }
         Route::SharedProfile { username } | Route::SharedCollections { username } => {
-            html! { <SharedProfilePage {username} /> }
+            html! { <SharedProfilePage key={username} username={username.clone()} /> }
         }
         Route::SharedCollectionDetail { username, id } => {
-            html! { <SharedCollectionDetailPage {username} {id} /> }
+            html! { <SharedCollectionDetailPage key={id} {username} id={id.clone()} /> }
         }
         Route::SharedCollectionItems { username, id } => {
             html! { <SharedCollectionItemsPage {username} {id} /> }

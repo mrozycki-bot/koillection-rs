@@ -46,6 +46,8 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
   const cells = (page: Page, row: string) => page.getByTestId(row).locator('td');
   const choices = (picker: Locator) => picker.locator('li');
 
+  const noCounters = { showNumberOfChildren: false, showNumberOfItems: false };
+
   /** A collection with a subcollection and two items, of which only the first has fields. */
   async function addShelf(items = {}, children = {}) {
     const root = await create('/api/collections', {
@@ -65,7 +67,7 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
   }
 
   test('columns are chosen and ordered with the keyboard @ui-list-columns', async ({ page }) => {
-    const { root, child, first, second } = await addShelf(list(['Gone']), list([]));
+    const { root, child, first, second } = await addShelf(list(['Gone']), list([], noCounters));
     await logIn(page, alice);
     await page.goto(`/collections/${root}`);
     const items = page.getByTestId('items-list');
@@ -144,13 +146,12 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     await expect(items).toHaveText(['Name', 'Quantity']);
 
     await flip('Subcollections List', 'Show actions');
-    await expect(children).toHaveText(['Title', 'Visibility']);
+    await expect(children).toHaveText(['Title', 'Collections', 'Items', 'Visibility']);
     await flip('Subcollections List', 'Show visibility');
-    await expect(children).toHaveText(['Title']);
+    await expect(children).toHaveText(['Title', 'Collections', 'Items']);
 
-    // These two belong to the counters
     await flip('Subcollections List', 'Show number of collections');
-    await expect(children).toHaveText(['Title']);
+    await expect(children).toHaveText(['Title', 'Items']);
     await flip('Subcollections List', 'Show number of items');
     await expect(children).toHaveText(['Title']);
     const res = await client.get(`/api/collections/${root}`);
@@ -177,7 +178,8 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     await field({ collection: root }, 'Room', 'Cellar');
     // As older versions of PHP stored it
     await getPool().query(
-      `UPDATE koi_display_configuration SET display_mode = 'list', columns = '{"3": "Room", "0": null}'
+      `UPDATE koi_display_configuration SET display_mode = 'list', columns = '{"3": "Room", "0": null}',
+           show_number_of_children = false, show_number_of_items = false
        WHERE id = (SELECT collections_display_configuration_id FROM koi_user WHERE username = 'alice')`
     );
     await logIn(page, alice);

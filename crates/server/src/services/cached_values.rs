@@ -19,6 +19,14 @@ const PRICE_PATTERN: &str = "^([0-9]+|[0-9]*[.][0-9]+)$";
 /// this server could read the stored JSON again.
 const MAX_PRICE_LENGTH: usize = 100;
 
+/// Total of the prices `d` (`koi_datum`) of the items `i`, which counts each copy.
+pub fn price_sum_sql() -> String {
+    format!(
+        "SUM(CASE WHEN d.value ~ '{PRICE_PATTERN}' AND LENGTH(d.value) <= {MAX_PRICE_LENGTH} \
+            THEN d.value::numeric ELSE 0 END * i.quantity)"
+    )
+}
+
 /// Node in a collection hierarchy used for `CachedValuesCalculator`.
 #[derive(Debug, Clone)]
 pub struct TreeNode {
@@ -357,13 +365,12 @@ pub async fn recompute_user_collections_cached_values(
     }
 
     let price_sql = format!(
-        "SELECT i.collection_id, d.final_visibility, d.label, d.currency, \
-                SUM(CASE WHEN d.value ~ '{PRICE_PATTERN}' AND LENGTH(d.value) <= {MAX_PRICE_LENGTH} \
-                    THEN d.value::numeric ELSE 0 END * i.quantity) AS total \
+        "SELECT i.collection_id, d.final_visibility, d.label, d.currency, {} AS total \
          FROM koi_datum d \
          INNER JOIN koi_item i ON d.item_id = i.id \
          WHERE i.owner_id = $1 AND d.type = 'price' AND i.collection_id IS NOT NULL \
-         GROUP BY i.collection_id, d.final_visibility, d.label, d.currency"
+         GROUP BY i.collection_id, d.final_visibility, d.label, d.currency",
+        price_sum_sql()
     );
     let price_rows = sqlx::query_as::<_, PriceRow>(&price_sql)
         .bind(owner_id)
