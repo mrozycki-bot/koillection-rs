@@ -123,28 +123,55 @@ test.describe('@ui-features Switched-off features', () => {
     await expectMenu(page, 'shared-nav-', entries, []);
   });
 
-  test('direct links to a switched-off feature show a 404 page @ui-features', async ({
-    page,
-  }) => {
-    const wishlist = await create('/api/wishlists', { name: 'Wanted' });
-    const wish = await create('/api/wishes', { name: 'Vinyl', wishlist });
-    const album = await create('/api/albums', { title: 'Trips' });
-    const template = await create('/api/templates', { name: 'Book' });
-    const links: [UserFeature, string[]][] = [
-      ['tags', ['/tags', '/tags/add', `/tags/${id(tag)}`, `/tags/${id(tag)}/edit`]],
-      ['tags', ['/tag-categories', `/collections/${id(collection)}/batch-tagging`]],
-      ['wishlists', ['/wishlists', `/wishlists/${id(wishlist)}`, `/wishes/${id(wish)}/edit`]],
-      ['albums', ['/albums', `/albums/${id(album)}`, `/albums/${id(album)}/photos/add`]],
-      ['signs', ['/signatures']],
-      ['statistics', ['/statistics']],
-      ['loans', ['/loans', `/items/${id(item)}/loan`]],
-      ['templates', ['/templates', `/templates/${id(template)}/edit`, '/choice-lists']],
-      ['history', ['/history']],
-      ['import', ['/imports', `/collections/${id(collection)}/import`]],
-      ['scraping', ['/scrapers', '/scrapers/add']],
-    ];
-    await login(page);
-    for (const [feature, urls] of links) {
+  // One test for each feature: a single test for all these pages can run into the time limit
+  const LINKS: [UserFeature, () => Promise<string[]>][] = [
+    [
+      'tags',
+      async () => [
+        '/tags',
+        '/tags/add',
+        `/tags/${id(tag)}`,
+        `/tags/${id(tag)}/edit`,
+        '/tag-categories',
+        `/collections/${id(collection)}/batch-tagging`,
+      ],
+    ],
+    [
+      'wishlists',
+      async () => {
+        const wishlist = await create('/api/wishlists', { name: 'Wanted' });
+        const wish = await create('/api/wishes', { name: 'Vinyl', wishlist });
+        return ['/wishlists', `/wishlists/${id(wishlist)}`, `/wishes/${id(wish)}/edit`];
+      },
+    ],
+    [
+      'albums',
+      async () => {
+        const album = await create('/api/albums', { title: 'Trips' });
+        return ['/albums', `/albums/${id(album)}`, `/albums/${id(album)}/photos/add`];
+      },
+    ],
+    ['signs', async () => ['/signatures']],
+    ['statistics', async () => ['/statistics']],
+    ['loans', async () => ['/loans', `/items/${id(item)}/loan`]],
+    [
+      'templates',
+      async () => {
+        const template = await create('/api/templates', { name: 'Book' });
+        return ['/templates', `/templates/${id(template)}/edit`, '/choice-lists'];
+      },
+    ],
+    ['history', async () => ['/history']],
+    ['import', async () => ['/imports', `/collections/${id(collection)}/import`]],
+    ['scraping', async () => ['/scrapers', '/scrapers/add']],
+  ];
+
+  for (const [feature, createLinks] of LINKS) {
+    test(`direct links to ${feature} show a 404 page if switched off @ui-features`, async ({
+      page,
+    }) => {
+      const urls = await createLinks();
+      await login(page);
       for (const enabled of [true, false]) {
         await setUserFeatures('alice', [feature], enabled);
         for (const url of urls) {
@@ -153,9 +180,8 @@ test.describe('@ui-features Switched-off features', () => {
           await expect(page.getByTestId('not-found'), url).toHaveCount(enabled ? 0 : 1);
         }
       }
-      await setUserFeatures('alice', [feature], true);
-    }
-  });
+    });
+  }
 
   test('buttons of switched-off features are hidden @ui-features', async ({ page }) => {
     await create('/api/templates', { name: 'Book' });
