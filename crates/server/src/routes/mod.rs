@@ -29,12 +29,13 @@ pub mod users;
 pub mod wishes;
 pub mod wishlists;
 
+use std::path::Path as FilePath;
 use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, get_service, post};
 use axum::Router;
 use http::header::{self, HeaderValue};
 use http::{Method, StatusCode};
@@ -639,10 +640,7 @@ pub fn build_router(state: AppState) -> Router {
 
     let index_html_path = state.config.static_dir.join("index.html");
     let spa_router = if index_html_path.exists() {
-        Router::new().fallback_service(
-            ServeDir::new(&state.config.static_dir)
-                .not_found_service(ServeFile::new(index_html_path)),
-        )
+        web_app_router(&state.config.static_dir, &index_html_path)
     } else {
         Router::new().fallback(get(spa_placeholder))
     };
@@ -666,6 +664,31 @@ pub fn build_router(state: AppState) -> Router {
 
 async fn protected_api_fallback(_auth: AuthUser) -> impl IntoResponse {
     ApiError::not_found("Resource not found")
+}
+
+/// Serves the files of the web app, and the app itself for the addresses of its pages.
+fn web_app_router<S>(static_dir: &FilePath, index_html_path: &FilePath) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let app_page = get_service(ServeFile::new(index_html_path))
+        .layer(middleware::from_fn(missing_file_middleware));
+    Router::new().fallback_service(ServeDir::new(static_dir).fallback(app_page))
+}
+
+/// Missing scripts and images also get the page of the app, but with 404. No page of the app has a
+/// dot in the last part of its address: they are fixed words, UUIDs and usernames.
+async fn missing_file_middleware(req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let is_file = path
+        .rsplit('/')
+        .next()
+        .is_some_and(|name| name.contains('.'));
+    let mut resp = next.run(req).await;
+    if is_file {
+        *resp.status_mut() = StatusCode::NOT_FOUND;
+    }
+    resp
 }
 
 async fn spa_placeholder() -> impl IntoResponse {
@@ -736,7 +759,7 @@ async fn github_pages_change_middleware(
 /// - All other `/api` and `/api/*` endpoints return `503 Service Unavailable`.
 /// - Non-API routes serve the SPA frontend (or a fallback HTML upgrade notice if `index.html` is absent).
 pub fn build_legacy_incompatible_router(
-    static_dir: &std::path::Path,
+    static_dir: &FilePath,
     security: &Arc<RequestSecurity>,
     info: koillection_shared::LegacyDbIncompatibleDto,
 ) -> Router {
@@ -775,9 +798,7 @@ pub fn build_legacy_incompatible_router(
 
     let index_html_path = static_dir.join("index.html");
     let spa_router = if index_html_path.exists() {
-        Router::new().fallback_service(
-            ServeDir::new(static_dir).not_found_service(ServeFile::new(index_html_path)),
-        )
+        web_app_router(static_dir, &index_html_path)
     } else {
         Router::new().fallback(get(move || {
             let info = html_fallback_info.clone();
@@ -908,5 +929,36 @@ mod tests {
             .await
             .expect("response");
         assert_eq!(login_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn pages_of_the_app_answer_200_and_missing_files_404() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(tmp.path().join("index.html"), "the app").expect("index.html");
+        std::fs::write(tmp.path().join("app.js"), "a script").expect("app.js");
+        let app = build_legacy_incompatible_router(
+            tmp.path(),
+            &default_security(),
+            sample_incompatible_info(),
+        );
+
+        for (path, status, body) in [
+            ("/", StatusCode::OK, "the app"),
+            ("/collections", StatusCode::OK, "the app"),
+            ("/user/alice", StatusCode::OK, "the app"),
+            ("/search?term=a.b", StatusCode::OK, "the app"),
+            ("/app.js", StatusCode::OK, "a script"),
+            ("/missing.js", StatusCode::NOT_FOUND, "the app"),
+            ("/assets/missing.js", StatusCode::NOT_FOUND, "the app"),
+        ] {
+            let request = http::Request::builder()
+                .uri(path)
+                .body(Body::empty())
+                .expect("request");
+            let resp = app.clone().oneshot(request).await.expect("response");
+            assert_eq!(resp.status(), status, "{path}");
+            let bytes = to_bytes(resp.into_body(), usize::MAX).await.expect("body");
+            assert_eq!(bytes, body, "{path}");
+        }
     }
 }
