@@ -2,6 +2,7 @@ use koillection_shared::list_value::shown_list_entries;
 use koillection_shared::{ColumnValueDto, DatumDto, ImportPreviewDatumDto};
 use yew::prelude::*;
 
+use crate::components::icon::Icon;
 use crate::components::markdown::Markdown;
 use crate::components::marks::view_stars;
 use crate::formats::{use_formats, Formats};
@@ -151,66 +152,77 @@ impl<'a> From<&'a ImportPreviewDatumDto> for FieldValue<'a> {
     }
 }
 
-pub fn view_field_value(field: &FieldValue, formats: &Formats) -> Html {
+/// The value of a field on a page.
+pub fn view_value(field: &FieldValue, formats: &Formats) -> Html {
     let val = field.value;
-    let content = match field.datum_type {
+    match field.datum_type {
         "file" => match field.file {
             Some(path) => html! {
                 <a
                     href={format!("/{path}")}
                     download={field.original_filename.unwrap_or("download").to_string()}
-                    class="btn btn-secondary btn-sm"
+                    class="btn sm"
                 >
+                    { Icon::Download }
                     { field.original_filename.unwrap_or(path) }
                 </a>
             },
-            None => html! { <span class="text-muted">{"No file uploaded"}</span> },
+            None => html! { <span class="mute">{"No file uploaded"}</span> },
         },
-        _ if val.is_empty() && field.datum_type != "rating" && field.datum_type != "checkbox" => {
-            Html::default()
-        }
         "rating" => {
-            let score = val.parse::<u8>().unwrap_or(0).min(10);
-            html! {
-                <>
-                    { view_stars(score) }
-                    <span class="text-muted" style="margin-left: 0.4rem;">
-                        { format!("{score}/10") }
-                    </span>
-                </>
-            }
+            let score = parse_score(val);
+            html! { <>{ view_stars(score) }<small class="score">{ format!("{score}/10") }</small></> }
         }
-        "price" => html! { <strong>{ formats.price(val, field.currency) }</strong> },
+        "checkbox" if val == "1" => html! { <span class="st ok">{ Icon::Check }{"Yes"}</span> },
+        "checkbox" => html! { <span class="st mute">{ Icon::Close }{"No"}</span> },
+        _ if val.is_empty() => Html::default(),
+        "price" => html! { <b>{ formats.price(val, field.currency) }</b> },
         "date" => html! { formats.day(val) },
-        "checkbox" => {
-            let checked = val == "1";
-            html! {
-                <span class={if checked { "badge badge-public" } else { "badge" }}>
-                    { if checked { "Yes ✓" } else { "No ✗" } }
-                </span>
-            }
-        }
         // Visitors see links that another user has entered
         "link" => match safe_url(val) {
             Some(url) => html! {
-                <a href={url.to_string()} target="_blank" rel="noopener noreferrer">{ val }</a>
+                <a class="a" href={url.to_string()} target="_blank" rel="noopener noreferrer">
+                    { val }
+                </a>
             },
             None => html! { val },
         },
-        "country" => html! { <span class="badge">{ formats.country(val) }</span> },
-        "list" | "choice-list" => {
-            let entries = shown_list_entries(val);
-            html! {
-                <div class="datum-chips">
-                    { for entries.iter().map(|entry| html! { <span class="badge">{ entry }</span> }) }
-                </div>
-            }
-        }
-        "textarea" => html! { <div style="white-space: pre-wrap;">{ val }</div> },
+        "country" => html! { formats.country(val) },
+        "list" => html! {
+            <ul class="entry-list">
+                { for shown_list_entries(val).iter().map(|entry| html! { <li>{ entry }</li> }) }
+            </ul>
+        },
+        "choice-list" => html! {
+            <span class="chips">
+                { for shown_list_entries(val).iter().map(|entry| html! {
+                    <span class="chip">{ entry }</span>
+                }) }
+            </span>
+        },
+        "textarea" => html! { <div class="pre">{ val }</div> },
         "markdown" => html! { <Markdown text={val.to_string()} /> },
         _ => html! { val },
-    };
-    html! { <div class="datum-value">{ content }</div> }
+    }
+}
+
+/// The value for a cell of a table, where numbers next to stars and bold prices are too much.
+pub fn view_cell(field: &FieldValue, formats: &Formats) -> Html {
+    match field.datum_type {
+        "rating" => view_stars(parse_score(field.value)),
+        "price" if !field.value.is_empty() => {
+            html! { formats.price(field.value, field.currency) }
+        }
+        _ => view_value(field, formats),
+    }
+}
+
+fn parse_score(value: &str) -> u8 {
+    value.parse().unwrap_or(0).min(10)
+}
+
+pub fn view_field_value(field: &FieldValue, formats: &Formats) -> Html {
+    html! { <div class="datum-value">{ view_value(field, formats) }</div> }
 }
 
 /// A field below the name of an entry: one line, without its label unless the value alone says
@@ -219,7 +231,7 @@ pub fn view_short_value(field: &ColumnValueDto, formats: &Formats) -> Html {
     let value = field.value.as_deref().unwrap_or_default();
     let label = &field.label;
     let text = match field.datum_type.as_str() {
-        "rating" => return view_stars(value.parse::<u8>().unwrap_or(0).min(10)),
+        "rating" => return view_stars(parse_score(value)),
         "checkbox" => format!("{label}: {}", if value == "1" { "Yes" } else { "No" }),
         "price" => formats.price(value, field.currency.as_deref()),
         "date" => formats.day(value),

@@ -41,7 +41,7 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     }
   }
 
-  const heads = (table: Locator) => table.locator('th');
+  const heads = (table: Locator) => table.locator('th:not(.im)');
   const form = (page: Page) => page.getByTestId('advanced-search-form');
   const mode = (page: Page) => form(page).getByLabel('Display Mode');
   const options = (page: Page) => page.getByRole('group', { name: 'Results List' });
@@ -78,7 +78,7 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     await page.getByTestId('advanced-search-run-btn').click();
     const table = page.getByTestId('items-list');
     await expect(heads(table)).toHaveText(['Name', 'Pages', 'Actions']);
-    await expect(table.locator('tbody tr').first().locator('td').nth(1)).toHaveText('412');
+    await expect(table.locator('tbody tr').first().locator('td:not(.im)').nth(1)).toHaveText('412');
 
     await page.getByTestId('advanced-search-name-input').fill('Long');
     await save(page);
@@ -96,7 +96,8 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     await expect(mode(page)).toHaveValue('list');
     await expect(options(page).getByLabel('Pages', { exact: true })).toBeChecked();
 
-    await table.getByRole('button', { name: 'Delete Dune' }).click();
+    await table.getByRole('button', { name: 'Actions for Dune' }).click();
+    await table.locator('.menu-list').getByRole('button', { name: 'Delete' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(table.locator('tbody tr')).toHaveCount(1);
     await expect(table).toContainText('Emma');
@@ -122,7 +123,7 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     await logIn();
     await page.goto(`/advanced-item-search/${id}`);
     const table = page.getByTestId('items-list');
-    await expect(heads(table)).toHaveText(['Name', 'Quantity', 'Gone', 'Pages', 'Visibility']);
+    await expect(heads(table)).toHaveText(['Name', 'Gone', 'Pages', 'Quantity']);
     await save(page);
     expect(await savedSearch(id)).toMatchObject(stored);
 

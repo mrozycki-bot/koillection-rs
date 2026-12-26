@@ -315,7 +315,6 @@ pub fn render_collections_list(
         .collect();
     html! {
         <EntryTable
-            name_heading="Title"
             test_id="collections-list"
             row_test_id="collection-row"
             {options}

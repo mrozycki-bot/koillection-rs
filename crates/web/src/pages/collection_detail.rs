@@ -31,6 +31,7 @@ use crate::components::states::{Empty, LoadError, Message, MessageKind, Outline,
 use crate::formats::use_formats;
 use crate::i18n::Counted;
 use crate::logic::display_settings::{changed_mode_patch, ListOptions};
+use crate::logic::table_sort::TableSort;
 use crate::navigation::{entry_crumbs, Crumb};
 use crate::pages::collection_form::NewCollectionQuery;
 use crate::pages::collections::{delete_collection_request, render_collections_list};
@@ -122,6 +123,10 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
     // The filter of the shown lists, and the number of entries in both without a filter
     let shown_filter = use_state(String::new);
     let entry_count = use_state(|| 0usize);
+    // The order that was chosen with the headings, for this visit only
+    let visit_sort = use_state(|| None::<TableSort>);
+    // What the subcollections were loaded for, because sorting the items leaves them alone
+    let children_loaded = use_mut_ref(|| None::<(u32, String)>);
     // The value of `reload_trigger` that the collection was loaded for
     let loaded = use_state(|| None::<u32>);
 
@@ -180,37 +185,48 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
         let loading = loading.clone();
         let shown_filter = shown_filter.clone();
         let entry_count = entry_count.clone();
+        let children_loaded = children_loaded.clone();
         let is_loaded = *loaded == Some(*reload_trigger);
 
         use_effect_with(
-            (is_loaded, *reload_trigger, filter.applied().to_string()),
-            move |(is_loaded, _, filter)| {
-                let filter = filter.clone();
+            (
+                is_loaded,
+                *reload_trigger,
+                filter.applied().to_string(),
+                (*visit_sort).clone(),
+            ),
+            move |(is_loaded, reload, filter, visit_sort)| {
+                let (reload, filter, visit_sort) = (*reload, filter.clone(), visit_sort.clone());
                 let col = (*collection).clone().filter(|_| *is_loaded);
                 let task = col.map(|col| {
                     spawn_page_task(async move {
-                        let config = col.children_display_configuration;
-                        let (parent, title) = (id.clone(), filter.clone());
-                        children
-                            .replace(move |page| {
-                                api::fetch_collection_children(
-                                    &parent,
-                                    &title,
-                                    config.sorting_property.as_deref(),
-                                    Some(&config.sorting_direction),
-                                    page,
-                                )
-                            })
-                            .await;
-                        let config = col.items_display_configuration;
+                        let wanted = Some((reload, filter.clone()));
+                        if *children_loaded.borrow() != wanted {
+                            let config = col.children_display_configuration;
+                            let (parent, title) = (id.clone(), filter.clone());
+                            children
+                                .replace(move |page| {
+                                    api::fetch_collection_children(
+                                        &parent,
+                                        &title,
+                                        config.sorting_property.as_deref(),
+                                        Some(&config.sorting_direction),
+                                        page,
+                                    )
+                                })
+                                .await;
+                            children_loaded.replace(wanted);
+                        }
+                        let sort = visit_sort
+                            .unwrap_or_else(|| stored_sort(&col.items_display_configuration));
                         let name = filter.clone();
                         items
                             .replace(move |page| {
                                 api::fetch_collection_items(
                                     &id,
                                     &name,
-                                    config.sorting_property.as_deref(),
-                                    Some(&config.sorting_direction),
+                                    sort.property(),
+                                    Some(sort.direction()),
                                     page,
                                 )
                             })
@@ -267,6 +283,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
         let saving = saving.clone();
         let save_error = save_error.clone();
         let reload_trigger = reload_trigger.clone();
+        let visit_sort = visit_sort.clone();
         Callback::from(move |patches: Vec<DisplayConfigurationPatch>| {
             // In the order of the parts of the dialog
             let mut patches = patches.into_iter();
@@ -280,12 +297,14 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
             let saving = saving.clone();
             let save_error = save_error.clone();
             let reload_trigger = reload_trigger.clone();
+            let visit_sort = visit_sort.clone();
             saving.set(true);
             spawn_local(async move {
                 match api::update_collection(&id, &request).await {
                     Ok(_) => {
                         save_error.set(None);
                         show_config.set(false);
+                        visit_sort.set(None);
                         reload_trigger.set(*reload_trigger + 1);
                     }
                     Err(err) => save_error.set(Some(err)),
@@ -529,12 +548,20 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                         let config = &col.items_display_configuration;
                         let options = ListOptions::from(config);
                         if config.display_mode == "list" {
-                            render_items_list(
-                                items,
-                                options,
-                                |id| Route::ItemDetail { id },
-                                Some(on_delete_item),
-                            )
+                            let sort = (*visit_sort).clone();
+                            let on_sort = Callback::from(move |sort| visit_sort.set(Some(sort)));
+                            html! {
+                                <EntryTable
+                                    test_id="items-list"
+                                    row_test_id="item-row"
+                                    {options}
+                                    rows={item_rows(items, |id| Route::ItemDetail { id })}
+                                    on_delete={on_delete_item}
+                                    sort={sort.unwrap_or_else(|| stored_sort(config))}
+                                    {on_sort}
+                                    panel=true
+                                />
+                            }
                         } else {
                             view_item_grid(items, &options, preferences.names_in_grid, &formats)
                         }
@@ -607,6 +634,18 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
     }
 }
 
+fn stored_sort(config: &DisplayConfigurationDto) -> TableSort {
+    TableSort::stored(
+        config.sorting_property.as_deref(),
+        &config.sorting_direction,
+    )
+}
+
+fn item_rows(items: &[ItemDto], route: impl Fn(String) -> Route) -> Vec<EntryRow> {
+    let row = |item: &ItemDto| EntryRow::item(item, route(item.id.clone()));
+    items.iter().map(row).collect()
+}
+
 /// `on_delete` is `None` on pages for visitors.
 pub fn render_items_list(
     items: &[ItemDto],
@@ -614,17 +653,12 @@ pub fn render_items_list(
     route: impl Fn(String) -> Route,
     on_delete: Option<Callback<EntryRow>>,
 ) -> Html {
-    let rows: Vec<EntryRow> = items
-        .iter()
-        .map(|item| EntryRow::item(item, route(item.id.clone())))
-        .collect();
     html! {
         <EntryTable
-            name_heading="Name"
             test_id="items-list"
             row_test_id="item-row"
             {options}
-            {rows}
+            rows={item_rows(items, route)}
             {on_delete}
         />
     }

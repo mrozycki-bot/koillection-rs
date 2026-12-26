@@ -80,7 +80,7 @@ test.describe('@ui-csv-import CSV import pages', () => {
 
     const previewed = page.getByTestId('import-preview-datum');
     await expect(previewed).toHaveCount(2);
-    await expect(previewed.nth(0).locator('.badge')).toHaveText(['Herbert, Frank', 'Ann']);
+    await expect(previewed.nth(0).locator('.entry-list li')).toHaveText(['Herbert, Frank', 'Ann']);
     await expect(previewed.nth(1).locator('strong')).toHaveText('Great');
 
     await page.getByTestId('import-execute-submit').click();
@@ -88,7 +88,7 @@ test.describe('@ui-csv-import CSV import pages', () => {
     await page.goto(`/collections/${collectionId}`);
     await page.getByText('Dune').click();
     const data = page.getByTestId('datum-list');
-    await expect(data.locator('.badge')).toHaveText(['Herbert, Frank', 'Ann']);
+    await expect(data.locator('.entry-list li')).toHaveText(['Herbert, Frank', 'Ann']);
     await expect(data.locator('strong')).toHaveText('Great');
   });
 

@@ -21,6 +21,7 @@ pub mod name_filter;
 pub mod new_visibility;
 pub mod paging;
 pub mod search_builder;
+pub mod table_sort;
 pub mod template_changes;
 pub mod upload_choice;
 pub mod url_pattern;

@@ -42,8 +42,13 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
   }
 
   const list = (columns: string[], extra = {}) => ({ displayMode: 'list', columns, ...extra });
-  const heads = (table: Locator) => table.locator('th');
-  const cells = (page: Page, row: string) => page.getByTestId(row).locator('td');
+  // Without the picture
+  const heads = (table: Locator) => table.locator('th:not(.im)');
+  const cells = (page: Page, row: string) => page.getByTestId(row).locator('td:not(.im)');
+  const deleteRow = async (page: Page, name: string) => {
+    await page.getByRole('button', { name: `Actions for ${name}` }).click();
+    await page.locator('.menu-list').getByRole('button', { name: 'Delete' }).click();
+  };
   const choices = (picker: Locator) => picker.locator('li');
 
   const noCounters = { showNumberOfChildren: false, showNumberOfItems: false };
@@ -81,7 +86,7 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
       [first, '["Red, dark",2.50,-1]', ['Red, dark', '2.50', '-1']],
       [second, '["Red",null]', ['["Red",null]']],
     ] as const;
-    const badges = (parent: Locator) => parent.locator('.datum-chips .badge');
+    const badges = (parent: Locator) => parent.locator('.entry-list li');
     const ids: string[] = [];
     for (const [item, value] of values) {
       const id = await field({ item }, 'Tags', '["Red"]', { type: 'list' });
@@ -106,7 +111,7 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     await page.goto(`/collections/${root}`);
     const items = page.getByTestId('items-list');
     // A chosen field that does not exist anymore stays, as in PHP
-    await expect(heads(items)).toHaveText(['Name', 'Gone', 'Visibility', 'Actions']);
+    await expect(heads(items)).toHaveText(['Name', 'Gone', 'Actions']);
 
     await page.getByTestId('collection-display-config-btn').click();
     const section = await displaySettings(page, 'Items');
@@ -137,18 +142,18 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     await children.getByLabel('Lamp').click();
     await page.getByRole('button', { name: 'Save display' }).click();
 
-    await expect(heads(items)).toHaveText(['Name', 'Pages', 'Author', 'Visibility', 'Actions']);
+    await expect(heads(items)).toHaveText(['Name', 'Pages', 'Author', 'Actions']);
     await expect(cells(page, `item-row-${first}`)).toHaveText([
-      'Dune', '412', 'Frank Herbert', 'Public', /Edit\s*Delete/,
+      'Dune', '412', 'Frank Herbert', 'Actions for Dune',
     ]);
     await expect(cells(page, `item-row-${second}`)).toHaveText([
-      'Emma', '', '', 'Public', /Edit\s*Delete/,
+      'Emma', '', '', 'Actions for Emma',
     ]);
     await expect(heads(page.getByTestId('collections-list'))).toHaveText([
-      'Title', 'Room', 'Lamp', 'Visibility', 'Actions',
+      'Name', 'Room', 'Lamp', 'Visibility', 'Actions',
     ]);
     await expect(cells(page, `collection-row-${child}`)).toHaveText([
-      'Shelf', 'Attic', 'Yes ✓', 'Public', /Edit\s*Delete/,
+      'Shelf', 'Attic', 'Yes', 'Public', 'Actions for Shelf',
     ]);
 
     const { rows } = await getPool().query(
@@ -158,7 +163,8 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
   });
 
   test('each switch hides its part @ui-list-columns', async ({ page }) => {
-    const { root, first } = await addShelf(list([]), list([]));
+    const { root, first, second } = await addShelf(list([]), list([]));
+    await client.patch(`/api/items/${second}`, { visibility: 'private' });
     await logIn(page, alice);
     await page.goto(`/collections/${root}`);
     const settings = page.getByTestId('collection-display-config-btn');
@@ -170,24 +176,27 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
       await (await displaySettings(page, list)).getByLabel(label, { exact: true }).click();
       await page.getByRole('button', { name: 'Save display' }).click();
     }
-    await expect(items).toHaveText(['Name', 'Visibility', 'Actions']);
+    await expect(items).toHaveText(['Name', 'Actions']);
     await flip('Items', 'Quantities');
-    await expect(items).toHaveText(['Name', 'Quantity', 'Visibility', 'Actions']);
-    await expect(cells(page, `item-row-${first}`).nth(1)).toHaveText('3');
-    await flip('Items', 'Visibility');
     await expect(items).toHaveText(['Name', 'Quantity', 'Actions']);
+    await expect(cells(page, `item-row-${first}`).nth(1)).toHaveText('3');
+    // The visibility of an item is an icon next to its name
+    const privateMark = page.getByTestId(`item-row-${second}`).getByText('Private');
+    await expect(privateMark).toHaveCount(1);
+    await flip('Items', 'Visibility');
+    await expect(privateMark).toHaveCount(0);
     await flip('Items', 'Actions');
     await expect(items).toHaveText(['Name', 'Quantity']);
 
     await flip('Subcollections', 'Actions');
-    await expect(children).toHaveText(['Title', 'Collections', 'Items', 'Visibility']);
+    await expect(children).toHaveText(['Name', 'Items', 'Subcollections', 'Visibility']);
     await flip('Subcollections', 'Visibility');
-    await expect(children).toHaveText(['Title', 'Collections', 'Items']);
+    await expect(children).toHaveText(['Name', 'Items', 'Subcollections']);
 
     await flip('Subcollections', 'Number of subcollections');
-    await expect(children).toHaveText(['Title', 'Items']);
+    await expect(children).toHaveText(['Name', 'Items']);
     await flip('Subcollections', 'Number of items');
-    await expect(children).toHaveText(['Title']);
+    await expect(children).toHaveText(['Name']);
     const res = await client.get(`/api/collections/${root}`);
     expect(await res.json()).toMatchObject({
       childrenDisplayConfiguration: { showNumberOfChildren: false, showNumberOfItems: false },
@@ -219,9 +228,10 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     await logIn(page, alice);
     await page.goto('/collections');
     await expect(cells(page, `collection-row-${root}`)).toHaveText([
-      'Books', 'Cellar', 'Public', /Edit\s*Delete/,
+      'Books', 'Cellar', 'Public', 'Actions for Books',
     ]);
-    await expect(page.getByRole('link', { name: 'Edit Books' })).toHaveAttribute(
+    await page.getByRole('button', { name: 'Actions for Books' }).click();
+    await expect(page.locator('.menu-list').getByRole('link', { name: 'Edit' })).toHaveAttribute(
       'href',
       `/collections/${root}/edit`
     );
@@ -229,7 +239,7 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     await expect(page.getByTestId('column-picker').getByLabel('Room', { exact: true })).toBeChecked();
     await page.getByRole('button', { name: 'Cancel' }).click();
 
-    await page.getByRole('button', { name: 'Delete Books' }).click();
+    await deleteRow(page, 'Books');
     const dialog = page.getByTestId('confirm-dialog');
     await expect(dialog).toContainText('1 subcollection and 2 items');
     await dialog.getByRole('button', { name: 'Delete' }).click();
@@ -240,7 +250,7 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     const { root, first, second } = await addShelf(list([]));
     await logIn(page, alice);
     await page.goto(`/collections/${root}`);
-    await page.getByRole('button', { name: 'Delete Dune' }).click();
+    await deleteRow(page, 'Dune');
     await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(page.getByTestId(`item-row-${first}`)).toHaveCount(0);
     await expect(page.getByTestId(`item-row-${second}`)).toBeVisible();
@@ -254,8 +264,8 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
       ['date', '2026-03-09', '09/03/2026'],
       ['price', '1234.5', '€1,234.50', { currency: 'EUR' }],
       ['country', 'FR', /France/],
-      ['rating', '7', /7\/10/],
-      ['checkbox', '0', 'No ✗'],
+      ['rating', '7', ''],
+      ['checkbox', '0', 'No'],
       ['list', '["Red, dark","Blue"]', 'Red, darkBlue'],
       ['choice-list', '["Mint"]', 'Mint', { choiceList }],
       ['link', 'https://example.com/a', 'https://example.com/a'],
@@ -283,6 +293,9 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     await page.goto(`/collections/${root}`);
     const row = cells(page, `item-row-${first}`);
     await expect(row).toHaveText(['Dune', ...values.map(([, , text]) => text), 'javascript:alert(1)']);
+    await expect(row.nth(columns.indexOf('rating') + 1).getByRole('img')).toHaveAccessibleName(
+      '7 of 10'
+    );
     await expect(row.nth(columns.indexOf('link') + 1).locator('a')).toHaveAttribute(
       'href',
       'https://example.com/a'
@@ -343,9 +356,9 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
       const names = ['Author', ...(member ? ['For members'] : [])];
       const values = member ? ['Members value'] : [];
       // Visitors see neither the visibility nor actions
-      await expect(heads(visitor.getByTestId('items-list'))).toHaveText(['Name', 'Quantity', ...names]);
-      await expect(cells(visitor, `item-row-${first}`)).toHaveText(['Dune', '3', 'Frank Herbert', ...values]);
-      await expect(heads(visitor.getByTestId('collections-list'))).toHaveText(['Title', ...names]);
+      await expect(heads(visitor.getByTestId('items-list'))).toHaveText(['Name', ...names, 'Quantity']);
+      await expect(cells(visitor, `item-row-${first}`)).toHaveText(['Dune', 'Frank Herbert', ...values, '3']);
+      await expect(heads(visitor.getByTestId('collections-list'))).toHaveText(['Name', ...names]);
       await expect(cells(visitor, `collection-row-${child}`)).toHaveText(['Shelf', 'Various', ...values]);
       await visitor.getByRole('link', { name: 'Dune' }).click();
       await expect(visitor).toHaveURL(new RegExp(`/user/alice/items/${first}$`));
@@ -365,36 +378,44 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     const roots = await (await client.get('/api/me/display-configurations', 'application/json')).json();
     await client.patch(`/api/display-configurations/${roots.collections.id}`, list(['Safe', 'Room']));
     await page.goto('/user/alice');
-    await expect(heads(page.getByTestId('collections-list'))).toHaveText(['Title', 'Room']);
+    await expect(heads(page.getByTestId('collections-list'))).toHaveText(['Name', 'Room']);
     await page.getByRole('link', { name: 'Books' }).click();
     await expect(page.getByTestId('shared-collection-title')).toHaveText('Books');
   });
 
-  test('a wide table scrolls on its own on a phone @ui-list-columns', async ({ page }) => {
+  test('a wide table scrolls on its own @ui-list-columns', async ({ page }) => {
     const columns = Array.from({ length: 10 }, (_, i) => `Long column ${i}`);
     const { root, first } = await addShelf(list(columns));
     for (const label of columns) {
       await field({ item: first }, label, 'x'.repeat(200));
     }
     await logIn(page, alice);
-    await page.setViewportSize({ width: 375, height: 700 });
     const pageWidth = () => page.locator('html').evaluate((html) => html.scrollWidth);
-    for (const path of [`/collections/${root}`, `/user/alice/collections/${root}`]) {
-      await client.patch(`/api/collections/${root}`, { itemsDisplayConfiguration: { columns } });
-      await page.goto(path);
-      const table = page.getByTestId('items-list');
-      await expect(heads(table).nth(columns.length)).toBeAttached();
-      const [content, visible] = await table.evaluate((t) => {
-        const box = t.parentElement!;
-        return [box.scrollWidth, box.clientWidth];
-      });
-      expect(content).toBeGreaterThan(visible);
-      const wide = await pageWidth();
+    // A phone shows the values below each other instead
+    for (const [width, scrolls] of [
+      [900, true],
+      [375, false],
+    ] as const) {
+      await page.setViewportSize({ width, height: 700 });
+      for (const path of [`/collections/${root}`, `/user/alice/collections/${root}`]) {
+        await client.patch(`/api/collections/${root}`, { itemsDisplayConfiguration: { columns } });
+        await page.goto(path);
+        const table = page.getByTestId('items-list');
+        await expect(heads(table).nth(columns.length)).toBeAttached();
+        const [content, visible] = await table.evaluate((t) => {
+          const box = t.parentElement!;
+          return [box.scrollWidth, box.clientWidth];
+        });
+        expect(content > visible, `${path} at ${width}`).toBe(scrolls);
+        const wide = await pageWidth();
 
-      await client.patch(`/api/collections/${root}`, { itemsDisplayConfiguration: { columns: [] } });
-      await page.reload();
-      await expect(table).toBeVisible();
-      expect(wide).toBe(await pageWidth());
+        await client.patch(`/api/collections/${root}`, {
+          itemsDisplayConfiguration: { columns: [] },
+        });
+        await page.reload();
+        await expect(table).toBeVisible();
+        expect(wide).toBe(await pageWidth());
+      }
     }
   });
 });

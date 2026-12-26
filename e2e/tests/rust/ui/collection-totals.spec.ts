@@ -42,6 +42,10 @@ test.describe('@ui-collection-totals Counters, price totals and the name filter'
   const field = (page: Page) => page.getByRole('searchbox', { name: 'Filter by name' });
   const counters = (page: Page) => page.getByTestId('collection-counters').locator('span');
   const cards = (page: Page) => page.locator('.rounds b, .items b, .entity-card .card-title');
+  const deleteRow = async (page: Page, name: string) => {
+    await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+    await page.locator('.menu-list').getByRole('button', { name: 'Delete' }).click();
+  };
   const noMatch = (page: Page) => page.getByTestId('name-filter-empty');
 
   /** "Main" with two items, and "Shelf" below it with an own subcollection and two items. */
@@ -107,19 +111,19 @@ test.describe('@ui-collection-totals Counters, price totals and the name filter'
     });
     await logIn(page);
     await page.goto(`/collections/${main}`);
-    const heads = (id: string) => page.getByTestId(id).locator('th');
-    await expect(heads('collections-list')).toHaveText(['Title', 'Collections', 'Items', 'Visibility', 'Actions']);
-    await expect(heads('items-list')).toHaveText(['Name', 'Visibility', 'Actions']);
-    await expect(page.getByTestId(`collection-row-${shelf}`).locator('td')).toHaveText([
-      'Shelf', '1', '2', 'Public', /Edit\s*Delete/,
+    const heads = (id: string) => page.getByTestId(id).locator('th:not(.im)');
+    await expect(heads('collections-list')).toHaveText(['Name', 'Items', 'Subcollections', 'Visibility', 'Actions']);
+    await expect(heads('items-list')).toHaveText(['Name', 'Actions']);
+    await expect(page.getByTestId(`collection-row-${shelf}`).locator('td:not(.im)')).toHaveText([
+      'Shelf', '2', '1', 'Public', 'Actions for Shelf',
     ]);
 
-    await page.getByRole('button', { name: 'Delete Dune' }).click();
+    await deleteRow(page, 'Dune');
     await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(page.getByTestId(`item-row-${items[1]}`)).toHaveCount(0);
     await expect(counters(page)).toHaveText(['3 items', '2 subcollections']);
     await expect(page.getByTestId('price-totals').locator('.total-value').first()).toHaveText('€0.30');
-    await page.getByRole('button', { name: 'Delete Shelf' }).click();
+    await deleteRow(page, 'Shelf');
     await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(counters(page)).toHaveText(['1 item', '0 subcollections']);
     await expect(page.getByTestId('price-totals').locator('.total-value')).toHaveText(['€0.10']);
@@ -157,10 +161,10 @@ test.describe('@ui-collection-totals Counters, price totals and the name filter'
     expect(requests).toEqual(['BOOK']);
     await expect(field(page)).toBeFocused();
     const rows = page.getByTestId('items-list').locator('tbody tr');
-    await expect(rows.first().locator('td').first()).toHaveText('Book 229');
+    await expect(rows.first().locator('.nm')).toHaveText('Book 229');
     await page.getByTestId('items-load-more').click();
     await expect(rows).toHaveCount(230);
-    await expect(rows.last().locator('td').nth(1)).toHaveText('1000');
+    await expect(rows.last().locator('td').nth(2)).toHaveText('1000');
 
     await field(page).fill('book 000');
     await expect(rows).toHaveCount(1);
@@ -254,7 +258,7 @@ test.describe('@ui-collection-totals Counters, price totals and the name filter'
     await field(page).fill('dune');
     const rows = page.getByTestId('items-list').locator('tbody tr');
     await expect(rows).toHaveCount(2);
-    await page.getByRole('button', { name: 'Delete Dune', exact: true }).click();
+    await deleteRow(page, 'Dune');
     await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText('Dune 2');

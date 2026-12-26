@@ -99,6 +99,8 @@ pub struct LinkButtonProps {
     #[prop_or_default]
     pub icon: Option<Icon>,
     #[prop_or_default]
+    pub small: bool,
+    #[prop_or_default]
     pub test_id: Option<AttrValue>,
 }
 
@@ -108,7 +110,7 @@ pub fn link_button(props: &LinkButtonProps) -> Html {
     html! {
         <NavLink
             to={props.to.clone()}
-            class={button_classes(props.kind, false, false)}
+            class={button_classes(props.kind, props.small, false)}
             test_id={props.test_id.clone()}
         >
             { for props.icon }
