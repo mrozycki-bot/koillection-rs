@@ -1,5 +1,12 @@
 import { test, expect } from '@playwright/test';
-import { resetDatabase, seedUser, closePool, SeededUser } from '../../../fixtures/shared/db';
+import {
+  resetDatabase,
+  seedUser,
+  setUserFeatures,
+  setUserVisibility,
+  closePool,
+  SeededUser,
+} from '../../../fixtures/shared/db';
 import { insertMany } from '../../../fixtures/shared/bulk';
 import { ApiClient } from '../../../fixtures/shared/api-client';
 
@@ -9,7 +16,7 @@ test.afterAll(async () => {
 
 type Collection = { id: string; title: string };
 
-test.describe('@api-public-order Order of collections on public pages', () => {
+test.describe('@api-public-order Order of lists on public pages', () => {
   let alice: SeededUser;
   let owner: ApiClient;
   let member: ApiClient;
@@ -142,4 +149,74 @@ test.describe('@api-public-order Order of collections on public pages', () => {
       expect(answer, path).not.toContain('Secret rank');
     }
   });
+
+  for (const { kind, name, entries } of [
+    { kind: 'wishlist', name: 'name', entries: 'wish' },
+    { kind: 'album', name: 'title', entries: 'photo' },
+  ]) {
+    test(`root ${kind}s follow the chosen order and heading, and hidden entries do not count @api-public-order`, async () => {
+      const lists = `${kind}s`;
+      const shared = `/api/shared/alice/${lists}`;
+      const add = (label: string, parent: string | null = null, visibility = 'public') =>
+        create(`/api/${lists}`, { [name]: label, visibility, ...(parent && { parent }) });
+      const fill = (id: string, count: number, visibility = 'public') =>
+        insertMany(`koi_${entries}`, alice.id, count, (i) => ({
+          [name]: `Entry ${i}`,
+          [`${kind}_id`]: id,
+          visibility,
+          final_visibility: visibility,
+        }));
+
+      // Visible to everyone 1, 3 and 2 entries; to members 4, 3 and 2; to alice 4, 3 and 8
+      const ten = await add('Box 10');
+      await fill(ten, 1);
+      await fill(ten, 3, 'internal');
+      const two = await add('Box 2');
+      await fill(await add('Inside', two), 3);
+      const three = await add('Box 3');
+      await fill(three, 2);
+      const secret = await add('Secret', three, 'private');
+      await fill(secret, 6, 'private');
+      await add('Deeper', secret);
+
+      const configs = await read('/api/me/display-configurations');
+      const set = async (settings: object) => {
+        const res = await owner.patch(`/api/display-configurations/${configs[lists].id}`, settings);
+        expect(res.status(), await res.text()).toBe(200);
+      };
+      const order = async (viewer: ApiClient) =>
+        (await read(shared, viewer)).map((list: Record<string, string>) => list[name]);
+
+      for (const [sortingProperty, forVisitor, forMember] of [
+        [null, ['Box 2', 'Box 3', 'Box 10'], ['Box 2', 'Box 3', 'Box 10']],
+        ['createdAt', ['Box 10', 'Box 2', 'Box 3'], ['Box 10', 'Box 2', 'Box 3']],
+        ['koi-number-of-items', ['Box 10', 'Box 3', 'Box 2'], ['Box 3', 'Box 2', 'Box 10']],
+      ] as const) {
+        for (const sortingDirection of ['ASC', 'DESC']) {
+          await set({ sortingProperty, sortingDirection });
+          const expected = (all: readonly string[]) =>
+            sortingDirection === 'ASC' ? all : [...all].reverse();
+          const message = `${sortingProperty} ${sortingDirection}`;
+          expect(await order(visitor), message).toEqual(expected(forVisitor));
+          expect(await order(member), message).toEqual(expected(forMember));
+        }
+      }
+      // Two hidden lists do not count. Equal numbers are sorted by name
+      await set({ sortingProperty: 'koi-number-of-children', sortingDirection: 'DESC' });
+      expect(await order(visitor)).toEqual(['Box 2', 'Box 3', 'Box 10']);
+
+      const headings = async (viewer: ApiClient) => read('/api/shared/alice/headings', viewer);
+      expect(await headings(visitor)).toEqual({ wishlists: null, albums: null });
+      await set({ label: 'My boxes', sortingProperty: 'Secret rank' });
+      const chosen = { wishlists: null, albums: null, [lists]: 'My boxes' };
+      expect(await headings(visitor)).toEqual(chosen);
+      expect(await visitor.get(shared).then((res) => res.text())).not.toContain('Secret rank');
+
+      await setUserFeatures('alice', [lists as 'wishlists' | 'albums'], false);
+      expect(await headings(visitor)).toEqual({ wishlists: null, albums: null });
+      await setUserVisibility('alice', 'internal');
+      expect((await visitor.get('/api/shared/alice/headings')).status()).toBe(404);
+      expect((await member.get('/api/shared/alice/headings')).status()).toBe(200);
+    });
+  }
 });

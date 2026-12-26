@@ -152,6 +152,8 @@ pub struct SortValueRow {
 #[derive(Debug, Clone, Default)]
 pub struct RawRows {
     pub root_order: ListOrder,
+    pub root_wishlists_order: ListOrder,
+    pub root_albums_order: ListOrder,
     /// By the id of the collection.
     pub orders: HashMap<String, CollectionOrders>,
     pub collections: Vec<ContainerRow>,
@@ -258,6 +260,8 @@ pub async fn load_raw_rows(
         .await
         .map_err(|e| format!("DB error loading wishlists: {e}"))?;
 
+        raw.root_wishlists_order = load_root_order(&mut *conn, owner_id, "wishlists").await?;
+
         raw.wishes = sqlx::query_as(
             "SELECT id, wishlist_id, name, url, price, currency, comment, image, \
              image_small_thumbnail, final_visibility \
@@ -279,6 +283,8 @@ pub async fn load_raw_rows(
         .await
         .map_err(|e| format!("DB error loading albums: {e}"))?;
 
+        raw.root_albums_order = load_root_order(&mut *conn, owner_id, "albums").await?;
+
         raw.photos = sqlx::query_as(
             "SELECT id, album_id, title, comment, place, image, image_small_thumbnail, \
              taken_at, final_visibility \
@@ -293,23 +299,32 @@ pub async fn load_raw_rows(
     Ok(raw)
 }
 
+/// `list` is `collections`, `wishlists` or `albums`.
+async fn load_root_order(
+    conn: &mut PgConnection,
+    owner_id: &str,
+    list: &str,
+) -> Result<ListOrder, String> {
+    let row: Option<(Option<String>, String)> = sqlx::query_as(&format!(
+        "SELECT o.sorting_property, o.sorting_direction FROM koi_user u \
+         INNER JOIN koi_display_configuration o ON o.id = u.{list}_display_configuration_id \
+         WHERE u.id = $1"
+    ))
+    .bind(owner_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|e| format!("DB error loading the order of the {list}: {e}"))?;
+    Ok(row
+        .map(|(property, direction)| ListOrder::new(property, Some(direction)))
+        .unwrap_or_default())
+}
+
 async fn load_orders(
     conn: &mut PgConnection,
     owner_id: &str,
     raw: &mut RawRows,
 ) -> Result<(), String> {
-    let root: Option<(Option<String>, String)> = sqlx::query_as(
-        "SELECT o.sorting_property, o.sorting_direction FROM koi_user u \
-         INNER JOIN koi_display_configuration o ON o.id = u.collections_display_configuration_id \
-         WHERE u.id = $1",
-    )
-    .bind(owner_id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(|e| format!("DB error loading the order of the collections: {e}"))?;
-    if let Some((property, direction)) = root {
-        raw.root_order = ListOrder::new(property, Some(direction));
-    }
+    raw.root_order = load_root_order(&mut *conn, owner_id, "collections").await?;
 
     type Row = (
         String,
@@ -379,7 +394,12 @@ pub fn assemble(raw: RawRows, selection: &ExportSelection) -> AssembledExport {
 
     // 1. Collections, items, tags, related items and custom data
     let mut created_at: HashMap<String, NaiveDateTime> = HashMap::new();
-    for row in &raw.collections {
+    for row in raw
+        .collections
+        .iter()
+        .chain(&raw.wishlists)
+        .chain(&raw.albums)
+    {
         created_at.insert(row.id.trim().to_string(), row.created_at);
     }
     let (collections, kept_cols) = select_containers(
@@ -569,6 +589,17 @@ pub fn assemble(raw: RawRows, selection: &ExportSelection) -> AssembledExport {
         });
     }
 
+    let numbers = Numbers::count(
+        out.dataset.wishlists.iter().map(|w| (&w.id, &w.parent_id)),
+        out.dataset.wishes.iter().map(|w| &w.wishlist_id),
+    );
+    sort_lists(
+        &mut out.dataset.root_wishlist_ids,
+        &raw.root_wishlists_order,
+        &numbers,
+        &created_at,
+    );
+
     // 3. Albums and photos
     let (albums, kept_albums) = select_containers(
         raw.albums,
@@ -612,6 +643,16 @@ pub fn assemble(raw: RawRows, selection: &ExportSelection) -> AssembledExport {
             visibility: row.final_visibility,
         });
     }
+    let numbers = Numbers::count(
+        out.dataset.albums.iter().map(|a| (&a.id, &a.parent_id)),
+        out.dataset.photos.iter().map(|p| &p.album_id),
+    );
+    sort_lists(
+        &mut out.dataset.root_album_ids,
+        &raw.root_albums_order,
+        &numbers,
+        &created_at,
+    );
 
     out
 }
@@ -666,6 +707,69 @@ fn sort_items(
     }
 }
 
+/// How many published lists and entries are in each collection, wishlist or album, on all levels.
+#[derive(Default)]
+struct Numbers {
+    children: HashMap<String, usize>,
+    entries: HashMap<String, usize>,
+}
+
+impl Numbers {
+    /// `lists` are ids and parents, `entries` the lists in which the entries are.
+    fn count<'a>(
+        lists: impl Iterator<Item = (&'a String, &'a Option<String>)>,
+        entries: impl Iterator<Item = &'a String>,
+    ) -> Self {
+        let parents: HashMap<&String, &Option<String>> = lists.collect();
+        let ancestors = |id: &String| {
+            let parent = |id: &String| parents.get(id).and_then(|parent| parent.as_ref());
+            let mut found: Vec<&String> = Vec::new();
+            let mut next = parent(id);
+            while let Some(id) = next.filter(|id| parents.contains_key(id) && !found.contains(id)) {
+                next = parent(id);
+                found.push(id);
+            }
+            found
+        };
+        let mut numbers = Self::default();
+        for id in parents.keys() {
+            for ancestor in ancestors(id) {
+                *numbers.children.entry(ancestor.clone()).or_default() += 1;
+            }
+        }
+        for list in entries {
+            for id in ancestors(list).into_iter().chain([list]) {
+                *numbers.entries.entry(id.clone()).or_default() += 1;
+            }
+        }
+        numbers
+    }
+}
+
+/// Sorts lists that are sorted by name, like the order clauses of the lists in the app.
+fn sort_lists(
+    ids: &mut [String],
+    order: &ListOrder,
+    numbers: &Numbers,
+    created_at: &HashMap<String, NaiveDateTime>,
+) {
+    match order.property.as_deref() {
+        Some(ReservedLabel::NUMBER_OF_ITEMS) => {
+            sort_by(ids, order.descending, |id| numbers.entries.get(id).copied());
+        }
+        Some(ReservedLabel::NUMBER_OF_CHILDREN) => {
+            sort_by(ids, order.descending, |id| {
+                numbers.children.get(id).copied()
+            });
+        }
+        Some("createdAt" | "created_at") => sort_by(ids, order.descending, |id| {
+            (created_at.get(id).copied(), id.clone())
+        }),
+        _ if order.descending => ids.reverse(),
+        _ => {}
+    }
+}
+
 /// Sorts the root collections and sets the positions of the subcollections, like
 /// `collection_order_clause`. The numbers of entries only count what is published.
 fn sort_collections(
@@ -674,46 +778,12 @@ fn sort_collections(
     orders: &HashMap<String, CollectionOrders>,
     created_at: &HashMap<String, NaiveDateTime>,
 ) {
-    let parents: HashMap<String, Option<String>> = dataset
-        .collections
-        .iter()
-        .map(|c| (c.id.clone(), c.parent_id.clone()))
-        .collect();
-    let ancestors = |id: &str| {
-        let mut found: Vec<String> = Vec::new();
-        let mut next = parents.get(id).cloned().flatten();
-        while let Some(id) = next.filter(|id| parents.contains_key(id) && !found.contains(id)) {
-            next = parents.get(&id).cloned().flatten();
-            found.push(id);
-        }
-        found
-    };
-    let mut children: HashMap<String, usize> = HashMap::new();
-    let mut items: HashMap<String, usize> = HashMap::new();
-    for collection in &dataset.collections {
-        for id in ancestors(&collection.id) {
-            *children.entry(id).or_default() += 1;
-        }
-    }
-    for item in &dataset.items {
-        for id in ancestors(&item.collection_id) {
-            *items.entry(id).or_default() += 1;
-        }
-        *items.entry(item.collection_id.clone()).or_default() += 1;
-    }
-
-    let sort = |ids: &mut Vec<String>, order: &ListOrder| match order.property.as_deref() {
-        Some(ReservedLabel::NUMBER_OF_ITEMS) => {
-            sort_by(ids, order.descending, |id| items.get(id).copied());
-        }
-        Some(ReservedLabel::NUMBER_OF_CHILDREN) => {
-            sort_by(ids, order.descending, |id| children.get(id).copied());
-        }
-        Some("createdAt" | "created_at") => sort_by(ids, order.descending, |id| {
-            (created_at.get(id).copied(), id.clone())
-        }),
-        _ if order.descending => ids.reverse(),
-        _ => {}
+    let numbers = Numbers::count(
+        dataset.collections.iter().map(|c| (&c.id, &c.parent_id)),
+        dataset.items.iter().map(|i| &i.collection_id),
+    );
+    let sort = |ids: &mut Vec<String>, order: &ListOrder| {
+        sort_lists(ids, order, &numbers, created_at);
     };
     sort(&mut dataset.root_collection_ids, root_order);
     let mut lists: HashMap<&str, Vec<String>> = HashMap::new();
@@ -1472,6 +1542,58 @@ mod tests {
         );
         // The name of a field says nothing
         assert_eq!(sorted("Secret", false, true), ["full", "few"]);
+    }
+
+    #[test]
+    fn wishlists_and_albums_on_the_first_page_follow_the_chosen_order() {
+        let lists = |[few, full, hidden]: [&str; 3]| {
+            vec![
+                container(few, None, "public"),
+                container(full, None, "public"),
+                container(hidden, Some(few), "private"),
+                container("inside", Some(full), "public"),
+            ]
+        };
+        let mut raw = RawRows {
+            wishlists: lists(["w1", "w2", "w3"]),
+            wishes: vec![
+                wish("1", "w1", "private"),
+                wish("2", "w1", "private"),
+                wish("3", "inside", "public"),
+            ],
+            albums: lists(["a1", "a2", "a3"]),
+            photos: vec![
+                photo("1", "a1", "private"),
+                photo("2", "a1", "private"),
+                photo("3", "inside", "public"),
+            ],
+            ..Default::default()
+        };
+        raw.wishlists[0].created_at += chrono::Duration::days(1);
+        raw.albums[0].created_at += chrono::Duration::days(1);
+        let mut sorted = |property: &str, descending: bool, public_only: bool| {
+            raw.root_wishlists_order = order(property, descending);
+            raw.root_albums_order = order(property, descending);
+            let selection = ExportSelection {
+                wishlist_ids: vec!["w1".into(), "w2".into()],
+                album_ids: vec!["a1".into(), "a2".into()],
+                public_only,
+                ..Default::default()
+            };
+            let dataset = assemble(raw.clone(), &selection).dataset;
+            let number = |ids: Vec<String>| -> String { ids.iter().map(|id| &id[1..]).collect() };
+            let wishlists = number(dataset.root_wishlist_ids);
+            assert_eq!(wishlists, number(dataset.root_album_ids));
+            wishlists
+        };
+        assert_eq!(sorted("name", false, true), "12");
+        assert_eq!(sorted("name", true, true), "21");
+        assert_eq!(sorted("createdAt", false, true), "21");
+        // Only what is published counts
+        assert_eq!(sorted(ReservedLabel::NUMBER_OF_ITEMS, true, true), "21");
+        assert_eq!(sorted(ReservedLabel::NUMBER_OF_ITEMS, true, false), "12");
+        assert_eq!(sorted(ReservedLabel::NUMBER_OF_CHILDREN, true, true), "21");
+        assert_eq!(sorted(ReservedLabel::NUMBER_OF_CHILDREN, true, false), "12");
     }
 
     #[test]

@@ -1,0 +1,4970 @@
+200 
+{
+ "username": "alice",
+ "avatar": null,
+ "visibility": "public",
+ "wishlistsFeatureEnabled": true,
+ "tagsFeatureEnabled": true,
+ "signsFeatureEnabled": true,
+ "albumsFeatureEnabled": true,
+ "collectionsDisplayConfiguration": {
+  "label": "My shelves",
+  "displayMode": "list",
+  "sortingProperty": null,
+  "sortingType": null,
+  "sortingDirection": "ASC",
+  "showVisibility": true,
+  "showActions": true,
+  "showNumberOfChildren": true,
+  "showNumberOfItems": true,
+  "showItemQuantities": false,
+  "columns": []
+ },
+ "collections": [
+  {
+   "id": "<internal collection>",
+   "title": "internal collection",
+   "childrenDisplayConfiguration": {
+    "label": "Parts",
+    "displayMode": "list",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "parent": null,
+   "owner": "/api/users/<alice>",
+   "itemsDisplayConfiguration": {
+    "label": "Records",
+    "displayMode": "list",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "color": "<color>",
+   "image": null,
+   "seenCounter": 0,
+   "itemsDefaultTemplate": null,
+   "visibility": "internal",
+   "parentVisibility": null,
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null,
+   "columnValues": [],
+   "counters": {
+    "collections": 2,
+    "items": 4
+   }
+  },
+  {
+   "id": "<public collection>",
+   "title": "public collection",
+   "childrenDisplayConfiguration": {
+    "label": "Parts",
+    "displayMode": "list",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "parent": null,
+   "owner": "/api/users/<alice>",
+   "itemsDisplayConfiguration": {
+    "label": "Records",
+    "displayMode": "list",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "color": "<color>",
+   "image": null,
+   "seenCounter": 0,
+   "itemsDefaultTemplate": null,
+   "visibility": "public",
+   "parentVisibility": null,
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null,
+   "columnValues": [],
+   "counters": {
+    "collections": 2,
+    "items": 4
+   }
+  }
+ ],
+ "collectionsCount": 6,
+ "itemsCount": 8,
+ "tagsCount": 6,
+ "wishlistsCount": 6,
+ "albumsCount": 6,
+ "signaturesCount": 8
+}
+200 /features
+{
+ "wishlists": true,
+ "tags": true,
+ "signs": true,
+ "albums": true,
+ "statistics": true
+}
+200 /collections
+[
+ {
+  "id": "<internal collection>",
+  "title": "internal collection",
+  "childrenDisplayConfiguration": {
+   "label": "Parts",
+   "displayMode": "list",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "parent": null,
+  "owner": "/api/users/<alice>",
+  "itemsDisplayConfiguration": {
+   "label": "Records",
+   "displayMode": "list",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "color": "<color>",
+  "image": null,
+  "seenCounter": 0,
+  "itemsDefaultTemplate": null,
+  "visibility": "internal",
+  "parentVisibility": null,
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null,
+  "counters": {
+   "collections": 2,
+   "items": 4
+  }
+ },
+ {
+  "id": "<public collection>",
+  "title": "public collection",
+  "childrenDisplayConfiguration": {
+   "label": "Parts",
+   "displayMode": "list",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "parent": null,
+  "owner": "/api/users/<alice>",
+  "itemsDisplayConfiguration": {
+   "label": "Records",
+   "displayMode": "list",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "color": "<color>",
+  "image": null,
+  "seenCounter": 0,
+  "itemsDefaultTemplate": null,
+  "visibility": "public",
+  "parentVisibility": null,
+  "finalVisibility": "public",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null,
+  "counters": {
+   "collections": 2,
+   "items": 4
+  }
+ }
+]
+200 /tags
+[
+ {
+  "id": "<internal in internal: tag>",
+  "label": "internal in internal: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ {
+  "id": "<internal in private: tag>",
+  "label": "internal in private: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ {
+  "id": "<internal in public: tag>",
+  "label": "internal in public: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ {
+  "id": "<public in internal: tag>",
+  "label": "public in internal: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ {
+  "id": "<public in private: tag>",
+  "label": "public in private: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ {
+  "id": "<public in public: tag>",
+  "label": "public in public: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ }
+]
+200 /wishlists
+[
+ {
+  "id": "<internal wishlist>",
+  "name": "internal wishlist",
+  "owner": "/api/users/<alice>",
+  "color": "<color>",
+  "parent": null,
+  "image": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": null,
+  "finalVisibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ {
+  "id": "<public wishlist>",
+  "name": "public wishlist",
+  "owner": "/api/users/<alice>",
+  "color": "<color>",
+  "parent": null,
+  "image": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": null,
+  "finalVisibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ }
+]
+200 /albums
+[
+ {
+  "id": "<internal album>",
+  "title": "internal album",
+  "color": "<color>",
+  "image": null,
+  "owner": "/api/users/<alice>",
+  "parent": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": null,
+  "finalVisibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ {
+  "id": "<public album>",
+  "title": "public album",
+  "color": "<color>",
+  "image": null,
+  "owner": "/api/users/<alice>",
+  "parent": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": null,
+  "finalVisibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ }
+]
+200 /signatures
+[
+ {
+  "id": "<public sign>",
+  "label": "public sign",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "itemId": "<internal in internal: item>",
+  "itemName": "internal in internal: item",
+  "visibility": "public",
+  "finalVisibility": "internal"
+ },
+ {
+  "id": "<internal sign>",
+  "label": "internal sign",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "itemId": "<internal in internal: item>",
+  "itemName": "internal in internal: item",
+  "visibility": "internal",
+  "finalVisibility": "internal"
+ },
+ {
+  "id": "<public sign>",
+  "label": "public sign",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "itemId": "<internal in public: item>",
+  "itemName": "internal in public: item",
+  "visibility": "public",
+  "finalVisibility": "internal"
+ },
+ {
+  "id": "<internal sign>",
+  "label": "internal sign",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "itemId": "<internal in public: item>",
+  "itemName": "internal in public: item",
+  "visibility": "internal",
+  "finalVisibility": "internal"
+ },
+ {
+  "id": "<public sign>",
+  "label": "public sign",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "itemId": "<public in internal: item>",
+  "itemName": "public in internal: item",
+  "visibility": "public",
+  "finalVisibility": "internal"
+ },
+ {
+  "id": "<internal sign>",
+  "label": "internal sign",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "itemId": "<public in internal: item>",
+  "itemName": "public in internal: item",
+  "visibility": "internal",
+  "finalVisibility": "internal"
+ },
+ {
+  "id": "<public sign>",
+  "label": "public sign",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "itemId": "<public in public: item>",
+  "itemName": "public in public: item",
+  "visibility": "public",
+  "finalVisibility": "public"
+ },
+ {
+  "id": "<internal sign>",
+  "label": "internal sign",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "itemId": "<public in public: item>",
+  "itemName": "public in public: item",
+  "visibility": "internal",
+  "finalVisibility": "internal"
+ }
+]
+200 /statistics
+{
+ "counters": {
+  "collections": 6,
+  "items": 8,
+  "tags": 6,
+  "signs": 8,
+  "wishlists": 6,
+  "wishes": 4,
+  "albums": 6,
+  "photos": 4
+ },
+ "calendar": [
+  {
+   "year": 2025,
+   "days": [
+    {
+     "date": "2025-03-04",
+     "count": 8
+    }
+   ]
+  }
+ ],
+ "tree": {
+  "id": "",
+  "name": "",
+  "children": [
+   {
+    "id": "<internal collection>",
+    "name": "internal collection",
+    "children": [
+     {
+      "id": "<internal in internal: collection>",
+      "name": "internal in intern...",
+      "children": []
+     },
+     {
+      "id": "<public in internal: collection>",
+      "name": "public in internal...",
+      "children": []
+     }
+    ]
+   },
+   {
+    "id": "<public collection>",
+    "name": "public collection",
+    "children": [
+     {
+      "id": "<internal in public: collection>",
+      "name": "internal in public...",
+      "children": []
+     },
+     {
+      "id": "<public in public: collection>",
+      "name": "public in public: ...",
+      "children": []
+     }
+    ]
+   }
+  ]
+ },
+ "hoursChart": [
+  {
+   "abscissa": "0",
+   "count": 0
+  },
+  {
+   "abscissa": "1",
+   "count": 0
+  },
+  {
+   "abscissa": "2",
+   "count": 0
+  },
+  {
+   "abscissa": "3",
+   "count": 0
+  },
+  {
+   "abscissa": "4",
+   "count": 0
+  },
+  {
+   "abscissa": "5",
+   "count": 8
+  },
+  {
+   "abscissa": "6",
+   "count": 0
+  },
+  {
+   "abscissa": "7",
+   "count": 0
+  },
+  {
+   "abscissa": "8",
+   "count": 0
+  },
+  {
+   "abscissa": "9",
+   "count": 0
+  },
+  {
+   "abscissa": "10",
+   "count": 0
+  },
+  {
+   "abscissa": "11",
+   "count": 0
+  },
+  {
+   "abscissa": "12",
+   "count": 0
+  },
+  {
+   "abscissa": "13",
+   "count": 0
+  },
+  {
+   "abscissa": "14",
+   "count": 0
+  },
+  {
+   "abscissa": "15",
+   "count": 0
+  },
+  {
+   "abscissa": "16",
+   "count": 0
+  },
+  {
+   "abscissa": "17",
+   "count": 0
+  },
+  {
+   "abscissa": "18",
+   "count": 0
+  },
+  {
+   "abscissa": "19",
+   "count": 0
+  },
+  {
+   "abscissa": "20",
+   "count": 0
+  },
+  {
+   "abscissa": "21",
+   "count": 0
+  },
+  {
+   "abscissa": "22",
+   "count": 0
+  },
+  {
+   "abscissa": "23",
+   "count": 0
+  }
+ ],
+ "weekDaysChart": [
+  {
+   "abscissa": "Sun",
+   "count": 0
+  },
+  {
+   "abscissa": "Mon",
+   "count": 0
+  },
+  {
+   "abscissa": "Tue",
+   "count": 8
+  },
+  {
+   "abscissa": "Wed",
+   "count": 0
+  },
+  {
+   "abscissa": "Thu",
+   "count": 0
+  },
+  {
+   "abscissa": "Fri",
+   "count": 0
+  },
+  {
+   "abscissa": "Sat",
+   "count": 0
+  }
+ ],
+ "monthDaysChart": [
+  {
+   "abscissa": "1",
+   "count": 0
+  },
+  {
+   "abscissa": "2",
+   "count": 0
+  },
+  {
+   "abscissa": "3",
+   "count": 0
+  },
+  {
+   "abscissa": "4",
+   "count": 8
+  },
+  {
+   "abscissa": "5",
+   "count": 0
+  },
+  {
+   "abscissa": "6",
+   "count": 0
+  },
+  {
+   "abscissa": "7",
+   "count": 0
+  },
+  {
+   "abscissa": "8",
+   "count": 0
+  },
+  {
+   "abscissa": "9",
+   "count": 0
+  },
+  {
+   "abscissa": "10",
+   "count": 0
+  },
+  {
+   "abscissa": "11",
+   "count": 0
+  },
+  {
+   "abscissa": "12",
+   "count": 0
+  },
+  {
+   "abscissa": "13",
+   "count": 0
+  },
+  {
+   "abscissa": "14",
+   "count": 0
+  },
+  {
+   "abscissa": "15",
+   "count": 0
+  },
+  {
+   "abscissa": "16",
+   "count": 0
+  },
+  {
+   "abscissa": "17",
+   "count": 0
+  },
+  {
+   "abscissa": "18",
+   "count": 0
+  },
+  {
+   "abscissa": "19",
+   "count": 0
+  },
+  {
+   "abscissa": "20",
+   "count": 0
+  },
+  {
+   "abscissa": "21",
+   "count": 0
+  },
+  {
+   "abscissa": "22",
+   "count": 0
+  },
+  {
+   "abscissa": "23",
+   "count": 0
+  },
+  {
+   "abscissa": "24",
+   "count": 0
+  },
+  {
+   "abscissa": "25",
+   "count": 0
+  },
+  {
+   "abscissa": "26",
+   "count": 0
+  },
+  {
+   "abscissa": "27",
+   "count": 0
+  },
+  {
+   "abscissa": "28",
+   "count": 0
+  },
+  {
+   "abscissa": "29",
+   "count": 0
+  },
+  {
+   "abscissa": "30",
+   "count": 0
+  },
+  {
+   "abscissa": "31",
+   "count": 0
+  }
+ ],
+ "monthsChart": [
+  {
+   "abscissa": "Jan",
+   "count": 0
+  },
+  {
+   "abscissa": "Feb",
+   "count": 0
+  },
+  {
+   "abscissa": "Mar",
+   "count": 8
+  },
+  {
+   "abscissa": "Apr",
+   "count": 0
+  },
+  {
+   "abscissa": "May",
+   "count": 0
+  },
+  {
+   "abscissa": "Jun",
+   "count": 0
+  },
+  {
+   "abscissa": "Jul",
+   "count": 0
+  },
+  {
+   "abscissa": "Aug",
+   "count": 0
+  },
+  {
+   "abscissa": "Sep",
+   "count": 0
+  },
+  {
+   "abscissa": "Oct",
+   "count": 0
+  },
+  {
+   "abscissa": "Nov",
+   "count": 0
+  },
+  {
+   "abscissa": "Dec",
+   "count": 0
+  }
+ ],
+ "itemsEvolution": [
+  {
+   "date": "2025-03-04",
+   "total": 8
+  }
+ ]
+}
+200 /search?term=public
+{
+ "term": "public",
+ "searchInData": false,
+ "collections": [
+  {
+   "id": "<internal in public: collection>",
+   "title": "internal in public: collection",
+   "childrenDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": "text",
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "parent": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "itemsDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": "text",
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "color": "<color>",
+   "image": null,
+   "seenCounter": 0,
+   "itemsDefaultTemplate": null,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public collection>",
+   "title": "public collection",
+   "childrenDisplayConfiguration": {
+    "label": "Parts",
+    "displayMode": "list",
+    "sortingProperty": "Secret field",
+    "sortingType": "text",
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": [
+     "Artist",
+     "Secret field"
+    ]
+   },
+   "parent": null,
+   "owner": "/api/users/<alice>",
+   "itemsDisplayConfiguration": {
+    "label": "Records",
+    "displayMode": "list",
+    "sortingProperty": "Secret field",
+    "sortingType": "text",
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": [
+     "Artist",
+     "Secret field"
+    ]
+   },
+   "color": "<color>",
+   "image": null,
+   "seenCounter": 0,
+   "itemsDefaultTemplate": null,
+   "visibility": "public",
+   "parentVisibility": null,
+   "finalVisibility": "public",
+   "scrapedFromUrl": "https://shop.example/collection?token=SECRET-ADDRESS",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in internal: collection>",
+   "title": "public in internal: collection",
+   "childrenDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": "text",
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "parent": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "itemsDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": "text",
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "color": "<color>",
+   "image": null,
+   "seenCounter": 0,
+   "itemsDefaultTemplate": null,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in public: collection>",
+   "title": "public in public: collection",
+   "childrenDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": "text",
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "parent": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "itemsDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": "text",
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "color": "<color>",
+   "image": null,
+   "seenCounter": 0,
+   "itemsDefaultTemplate": null,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "items": [
+  {
+   "id": "<internal in public: item>",
+   "name": "internal in public: item",
+   "quantity": 1,
+   "description": "internal in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": "https://shop.example/item?token=SECRET-ADDRESS",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal in public: nested item>",
+   "name": "internal in public: nested item",
+   "quantity": 1,
+   "description": null,
+   "collection": "/api/collections/<internal in public: collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in internal: item>",
+   "name": "public in internal: item",
+   "quantity": 1,
+   "description": "public in internal: description",
+   "collection": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": "https://shop.example/item?token=SECRET-ADDRESS",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in internal: nested item>",
+   "name": "public in internal: nested item",
+   "quantity": 1,
+   "description": null,
+   "collection": "/api/collections/<public in internal: collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in public: item>",
+   "name": "public in public: item",
+   "quantity": 1,
+   "description": "public in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": "https://shop.example/item?token=SECRET-ADDRESS",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": "<time>"
+  },
+  {
+   "id": "<public in public: nested item>",
+   "name": "public in public: nested item",
+   "quantity": 1,
+   "description": null,
+   "collection": "/api/collections/<public in public: collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "tags": [
+  {
+   "id": "<internal in public: tag>",
+   "label": "internal in public: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in internal: tag>",
+   "label": "public in internal: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in private: tag>",
+   "label": "public in private: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in public: tag>",
+   "label": "public in public: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "albums": [
+  {
+   "id": "<internal in public: album>",
+   "title": "internal in public: album",
+   "color": "<color>",
+   "image": null,
+   "owner": "/api/users/<alice>",
+   "parent": "/api/albums/<public album>",
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public album>",
+   "title": "public album",
+   "color": "<color>",
+   "image": null,
+   "owner": "/api/users/<alice>",
+   "parent": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": null,
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in internal: album>",
+   "title": "public in internal: album",
+   "color": "<color>",
+   "image": null,
+   "owner": "/api/users/<alice>",
+   "parent": "/api/albums/<internal album>",
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in public: album>",
+   "title": "public in public: album",
+   "color": "<color>",
+   "image": null,
+   "owner": "/api/users/<alice>",
+   "parent": "/api/albums/<public album>",
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "wishlists": [
+  {
+   "id": "<internal in public: wishlist>",
+   "name": "internal in public: wishlist",
+   "owner": "/api/users/<alice>",
+   "color": "<color>",
+   "parent": "/api/wishlists/<public wishlist>",
+   "image": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in internal: wishlist>",
+   "name": "public in internal: wishlist",
+   "owner": "/api/users/<alice>",
+   "color": "<color>",
+   "parent": "/api/wishlists/<internal wishlist>",
+   "image": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in public: wishlist>",
+   "name": "public in public: wishlist",
+   "owner": "/api/users/<alice>",
+   "color": "<color>",
+   "parent": "/api/wishlists/<public wishlist>",
+   "image": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public wishlist>",
+   "name": "public wishlist",
+   "owner": "/api/users/<alice>",
+   "color": "<color>",
+   "parent": null,
+   "image": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": null,
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "totals": {
+  "collections": 4,
+  "items": 6,
+  "tags": 4,
+  "albums": 4,
+  "wishlists": 4
+ }
+}
+200 /search/autocomplete?term=public
+{
+ "results": [
+  {
+   "id": "<internal in public: album>",
+   "label": "internal in public: album",
+   "type": "album",
+   "url": "/user/alice/albums/<internal in public: album>"
+  },
+  {
+   "id": "<internal in public: collection>",
+   "label": "internal in public: collection",
+   "type": "collection",
+   "url": "/user/alice/collections/<internal in public: collection>"
+  },
+  {
+   "id": "<internal in public: item>",
+   "label": "internal in public: item",
+   "type": "item",
+   "url": "/user/alice/items/<internal in public: item>"
+  },
+  {
+   "id": "<internal in public: nested item>",
+   "label": "internal in public: nested item",
+   "type": "item",
+   "url": "/user/alice/items/<internal in public: nested item>"
+  },
+  {
+   "id": "<internal in public: tag>",
+   "label": "internal in public: tag",
+   "type": "tag",
+   "url": "/user/alice/tags/<internal in public: tag>"
+  }
+ ],
+ "totalResultsCounter": 22
+}
+200 /collections/<public collection>
+{
+ "collection": {
+  "id": "<public collection>",
+  "title": "public collection",
+  "childrenDisplayConfiguration": {
+   "label": "Parts",
+   "displayMode": "list",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "parent": null,
+  "owner": "/api/users/<alice>",
+  "itemsDisplayConfiguration": {
+   "label": "Records",
+   "displayMode": "list",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": [
+    "Artist"
+   ]
+  },
+  "color": "<color>",
+  "image": null,
+  "seenCounter": 0,
+  "itemsDefaultTemplate": null,
+  "visibility": "public",
+  "parentVisibility": null,
+  "finalVisibility": "public",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "totals": {
+  "counters": {
+   "collections": 2,
+   "items": 4
+  },
+  "prices": [
+   {
+    "label": "internal price",
+    "amounts": [
+     {
+      "currency": "EUR",
+      "value": "32"
+     }
+    ]
+   },
+   {
+    "label": "public price",
+    "amounts": [
+     {
+      "currency": "EUR",
+      "value": "30"
+     }
+    ]
+   }
+  ]
+ },
+ "breadcrumbs": [
+  {
+   "id": "<public collection>",
+   "title": "public collection"
+  }
+ ],
+ "children": [
+  {
+   "id": "<internal in public: collection>",
+   "title": "internal in public: collection",
+   "childrenDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "parent": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "itemsDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "color": "<color>",
+   "image": null,
+   "seenCounter": 0,
+   "itemsDefaultTemplate": null,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null,
+   "columnValues": [],
+   "counters": {
+    "collections": 0,
+    "items": 1
+   }
+  },
+  {
+   "id": "<public in public: collection>",
+   "title": "public in public: collection",
+   "childrenDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "parent": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "itemsDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "color": "<color>",
+   "image": null,
+   "seenCounter": 0,
+   "itemsDefaultTemplate": null,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null,
+   "columnValues": [],
+   "counters": {
+    "collections": 0,
+    "items": 1
+   }
+  }
+ ],
+ "items": [
+  {
+   "id": "<internal in public: item>",
+   "name": "internal in public: item",
+   "quantity": 1,
+   "description": "internal in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null,
+   "columnValues": [
+    {
+     "label": "Artist",
+     "type": "text",
+     "value": "10",
+     "currency": null,
+     "file": null,
+     "originalFilename": null
+    }
+   ]
+  },
+  {
+   "id": "<public in public: item>",
+   "name": "public in public: item",
+   "quantity": 1,
+   "description": "public in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": "<time>",
+   "columnValues": [
+    {
+     "label": "Artist",
+     "type": "text",
+     "value": "10",
+     "currency": null,
+     "file": null,
+     "originalFilename": null
+    }
+   ]
+  }
+ ],
+ "data": [
+  {
+   "id": "<public in public: field of a collection>",
+   "item": null,
+   "collection": "/api/collections/<public collection>",
+   "type": "text",
+   "label": "public in public: field of a collection",
+   "value": "value",
+   "position": null,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal in public: field of a collection>",
+   "item": null,
+   "collection": "/api/collections/<public collection>",
+   "type": "text",
+   "label": "internal in public: field of a collection",
+   "value": "value",
+   "position": null,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ]
+}
+200 /collections/<public collection>/items
+[
+ {
+  "id": "<internal in public: item>",
+  "name": "internal in public: item",
+  "quantity": 1,
+  "description": "internal in public: description",
+  "collection": "/api/collections/<public collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "public",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ {
+  "id": "<public in public: item>",
+  "name": "public in public: item",
+  "quantity": 1,
+  "description": "public in public: description",
+  "collection": "/api/collections/<public collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "public",
+  "finalVisibility": "public",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": "<time>"
+ }
+]
+200 /collections/<public in public: collection>
+{
+ "collection": {
+  "id": "<public in public: collection>",
+  "title": "public in public: collection",
+  "childrenDisplayConfiguration": {
+   "label": null,
+   "displayMode": "grid",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "parent": "/api/collections/<public collection>",
+  "owner": "/api/users/<alice>",
+  "itemsDisplayConfiguration": {
+   "label": null,
+   "displayMode": "grid",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "color": "<color>",
+  "image": null,
+  "seenCounter": 0,
+  "itemsDefaultTemplate": null,
+  "visibility": "public",
+  "parentVisibility": "public",
+  "finalVisibility": "public",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "totals": {
+  "counters": {
+   "collections": 0,
+   "items": 1
+  },
+  "prices": []
+ },
+ "breadcrumbs": [
+  {
+   "id": "<public collection>",
+   "title": "public collection"
+  },
+  {
+   "id": "<public in public: collection>",
+   "title": "public in public: collection"
+  }
+ ],
+ "children": [],
+ "items": [
+  {
+   "id": "<public in public: nested item>",
+   "name": "public in public: nested item",
+   "quantity": 1,
+   "description": null,
+   "collection": "/api/collections/<public in public: collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "data": []
+}
+200 /collections/<public in public: collection>/items
+[
+ {
+  "id": "<public in public: nested item>",
+  "name": "public in public: nested item",
+  "quantity": 1,
+  "description": null,
+  "collection": "/api/collections/<public in public: collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "public",
+  "finalVisibility": "public",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ }
+]
+200 /collections/<internal in public: collection>
+{
+ "collection": {
+  "id": "<internal in public: collection>",
+  "title": "internal in public: collection",
+  "childrenDisplayConfiguration": {
+   "label": null,
+   "displayMode": "grid",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "parent": "/api/collections/<public collection>",
+  "owner": "/api/users/<alice>",
+  "itemsDisplayConfiguration": {
+   "label": null,
+   "displayMode": "grid",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "color": "<color>",
+  "image": null,
+  "seenCounter": 0,
+  "itemsDefaultTemplate": null,
+  "visibility": "internal",
+  "parentVisibility": "public",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "totals": {
+  "counters": {
+   "collections": 0,
+   "items": 1
+  },
+  "prices": []
+ },
+ "breadcrumbs": [
+  {
+   "id": "<public collection>",
+   "title": "public collection"
+  },
+  {
+   "id": "<internal in public: collection>",
+   "title": "internal in public: collection"
+  }
+ ],
+ "children": [],
+ "items": [
+  {
+   "id": "<internal in public: nested item>",
+   "name": "internal in public: nested item",
+   "quantity": 1,
+   "description": null,
+   "collection": "/api/collections/<internal in public: collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "data": []
+}
+200 /collections/<internal in public: collection>/items
+[
+ {
+  "id": "<internal in public: nested item>",
+  "name": "internal in public: nested item",
+  "quantity": 1,
+  "description": null,
+  "collection": "/api/collections/<internal in public: collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ }
+]
+404 /collections/<private in public: collection>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /collections/<private in public: collection>/items
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /collections/<internal collection>
+{
+ "collection": {
+  "id": "<internal collection>",
+  "title": "internal collection",
+  "childrenDisplayConfiguration": {
+   "label": "Parts",
+   "displayMode": "list",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "parent": null,
+  "owner": "/api/users/<alice>",
+  "itemsDisplayConfiguration": {
+   "label": "Records",
+   "displayMode": "list",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": [
+    "Artist"
+   ]
+  },
+  "color": "<color>",
+  "image": null,
+  "seenCounter": 0,
+  "itemsDefaultTemplate": null,
+  "visibility": "internal",
+  "parentVisibility": null,
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "totals": {
+  "counters": {
+   "collections": 2,
+   "items": 4
+  },
+  "prices": [
+   {
+    "label": "internal price",
+    "amounts": [
+     {
+      "currency": "EUR",
+      "value": "32"
+     }
+    ]
+   },
+   {
+    "label": "public price",
+    "amounts": [
+     {
+      "currency": "EUR",
+      "value": "30"
+     }
+    ]
+   }
+  ]
+ },
+ "breadcrumbs": [
+  {
+   "id": "<internal collection>",
+   "title": "internal collection"
+  }
+ ],
+ "children": [
+  {
+   "id": "<internal in internal: collection>",
+   "title": "internal in internal: collection",
+   "childrenDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "parent": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "itemsDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "color": "<color>",
+   "image": null,
+   "seenCounter": 0,
+   "itemsDefaultTemplate": null,
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null,
+   "columnValues": [],
+   "counters": {
+    "collections": 0,
+    "items": 1
+   }
+  },
+  {
+   "id": "<public in internal: collection>",
+   "title": "public in internal: collection",
+   "childrenDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "parent": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "itemsDisplayConfiguration": {
+    "label": null,
+    "displayMode": "grid",
+    "sortingProperty": null,
+    "sortingType": null,
+    "sortingDirection": "ASC",
+    "showVisibility": true,
+    "showActions": true,
+    "showNumberOfChildren": true,
+    "showNumberOfItems": true,
+    "showItemQuantities": false,
+    "columns": []
+   },
+   "color": "<color>",
+   "image": null,
+   "seenCounter": 0,
+   "itemsDefaultTemplate": null,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null,
+   "columnValues": [],
+   "counters": {
+    "collections": 0,
+    "items": 1
+   }
+  }
+ ],
+ "items": [
+  {
+   "id": "<internal in internal: item>",
+   "name": "internal in internal: item",
+   "quantity": 1,
+   "description": "internal in internal: description",
+   "collection": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null,
+   "columnValues": [
+    {
+     "label": "Artist",
+     "type": "text",
+     "value": "10",
+     "currency": null,
+     "file": null,
+     "originalFilename": null
+    }
+   ]
+  },
+  {
+   "id": "<public in internal: item>",
+   "name": "public in internal: item",
+   "quantity": 1,
+   "description": "public in internal: description",
+   "collection": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null,
+   "columnValues": [
+    {
+     "label": "Artist",
+     "type": "text",
+     "value": "10",
+     "currency": null,
+     "file": null,
+     "originalFilename": null
+    }
+   ]
+  }
+ ],
+ "data": [
+  {
+   "id": "<public in internal: field of a collection>",
+   "item": null,
+   "collection": "/api/collections/<internal collection>",
+   "type": "text",
+   "label": "public in internal: field of a collection",
+   "value": "value",
+   "position": null,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal in internal: field of a collection>",
+   "item": null,
+   "collection": "/api/collections/<internal collection>",
+   "type": "text",
+   "label": "internal in internal: field of a collection",
+   "value": "value",
+   "position": null,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ]
+}
+200 /collections/<internal collection>/items
+[
+ {
+  "id": "<internal in internal: item>",
+  "name": "internal in internal: item",
+  "quantity": 1,
+  "description": "internal in internal: description",
+  "collection": "/api/collections/<internal collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ {
+  "id": "<public in internal: item>",
+  "name": "public in internal: item",
+  "quantity": 1,
+  "description": "public in internal: description",
+  "collection": "/api/collections/<internal collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ }
+]
+200 /collections/<public in internal: collection>
+{
+ "collection": {
+  "id": "<public in internal: collection>",
+  "title": "public in internal: collection",
+  "childrenDisplayConfiguration": {
+   "label": null,
+   "displayMode": "grid",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "parent": "/api/collections/<internal collection>",
+  "owner": "/api/users/<alice>",
+  "itemsDisplayConfiguration": {
+   "label": null,
+   "displayMode": "grid",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "color": "<color>",
+  "image": null,
+  "seenCounter": 0,
+  "itemsDefaultTemplate": null,
+  "visibility": "public",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "totals": {
+  "counters": {
+   "collections": 0,
+   "items": 1
+  },
+  "prices": []
+ },
+ "breadcrumbs": [
+  {
+   "id": "<internal collection>",
+   "title": "internal collection"
+  },
+  {
+   "id": "<public in internal: collection>",
+   "title": "public in internal: collection"
+  }
+ ],
+ "children": [],
+ "items": [
+  {
+   "id": "<public in internal: nested item>",
+   "name": "public in internal: nested item",
+   "quantity": 1,
+   "description": null,
+   "collection": "/api/collections/<public in internal: collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "data": []
+}
+200 /collections/<public in internal: collection>/items
+[
+ {
+  "id": "<public in internal: nested item>",
+  "name": "public in internal: nested item",
+  "quantity": 1,
+  "description": null,
+  "collection": "/api/collections/<public in internal: collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ }
+]
+200 /collections/<internal in internal: collection>
+{
+ "collection": {
+  "id": "<internal in internal: collection>",
+  "title": "internal in internal: collection",
+  "childrenDisplayConfiguration": {
+   "label": null,
+   "displayMode": "grid",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "parent": "/api/collections/<internal collection>",
+  "owner": "/api/users/<alice>",
+  "itemsDisplayConfiguration": {
+   "label": null,
+   "displayMode": "grid",
+   "sortingProperty": null,
+   "sortingType": null,
+   "sortingDirection": "ASC",
+   "showVisibility": true,
+   "showActions": true,
+   "showNumberOfChildren": true,
+   "showNumberOfItems": true,
+   "showItemQuantities": false,
+   "columns": []
+  },
+  "color": "<color>",
+  "image": null,
+  "seenCounter": 0,
+  "itemsDefaultTemplate": null,
+  "visibility": "internal",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "totals": {
+  "counters": {
+   "collections": 0,
+   "items": 1
+  },
+  "prices": []
+ },
+ "breadcrumbs": [
+  {
+   "id": "<internal collection>",
+   "title": "internal collection"
+  },
+  {
+   "id": "<internal in internal: collection>",
+   "title": "internal in internal: collection"
+  }
+ ],
+ "children": [],
+ "items": [
+  {
+   "id": "<internal in internal: nested item>",
+   "name": "internal in internal: nested item",
+   "quantity": 1,
+   "description": null,
+   "collection": "/api/collections/<internal in internal: collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "data": []
+}
+200 /collections/<internal in internal: collection>/items
+[
+ {
+  "id": "<internal in internal: nested item>",
+  "name": "internal in internal: nested item",
+  "quantity": 1,
+  "description": null,
+  "collection": "/api/collections/<internal in internal: collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ }
+]
+404 /collections/<private in internal: collection>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /collections/<private in internal: collection>/items
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /collections/<private collection>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /collections/<private collection>/items
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /collections/<public in private: collection>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /collections/<public in private: collection>/items
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /collections/<internal in private: collection>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /collections/<internal in private: collection>/items
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /collections/<private in private: collection>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /collections/<private in private: collection>/items
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /items/<public in public: nested item>
+{
+ "item": {
+  "id": "<public in public: nested item>",
+  "name": "public in public: nested item",
+  "quantity": 1,
+  "description": null,
+  "collection": "/api/collections/<public in public: collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "public",
+  "finalVisibility": "public",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "neighbours": {
+  "previous": null,
+  "next": null
+ },
+ "collectionTitle": "public in public: collection",
+ "breadcrumbs": [
+  {
+   "id": "<public collection>",
+   "title": "public collection"
+  },
+  {
+   "id": "<public in public: collection>",
+   "title": "public in public: collection"
+  }
+ ],
+ "data": [],
+ "tags": [],
+ "relatedItems": []
+}
+200 /items/<public in public: item>
+{
+ "item": {
+  "id": "<public in public: item>",
+  "name": "public in public: item",
+  "quantity": 1,
+  "description": "public in public: description",
+  "collection": "/api/collections/<public collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "public",
+  "finalVisibility": "public",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": "<time>"
+ },
+ "neighbours": {
+  "previous": {
+   "id": "<internal in public: item>",
+   "name": "internal in public: item"
+  },
+  "next": null
+ },
+ "collectionTitle": "public collection",
+ "breadcrumbs": [
+  {
+   "id": "<public collection>",
+   "title": "public collection"
+  }
+ ],
+ "data": [
+  {
+   "id": "<Artist>",
+   "item": "/api/items/<public in public: item>",
+   "collection": null,
+   "type": "text",
+   "label": "Artist",
+   "value": "10",
+   "position": 0,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public sign>",
+   "item": "/api/items/<public in public: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "public sign",
+   "value": null,
+   "position": 2,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal sign>",
+   "item": "/api/items/<public in public: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "internal sign",
+   "value": null,
+   "position": 3,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public price>",
+   "item": "/api/items/<public in public: item>",
+   "collection": null,
+   "type": "price",
+   "label": "public price",
+   "value": "15",
+   "position": 5,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal price>",
+   "item": "/api/items/<public in public: item>",
+   "collection": null,
+   "type": "price",
+   "label": "internal price",
+   "value": "16",
+   "position": 6,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "tags": [
+  {
+   "id": "<public in public: tag>",
+   "label": "public in public: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "relatedItems": [
+  {
+   "id": "<internal in internal: item>",
+   "name": "internal in internal: item",
+   "quantity": 1,
+   "description": "internal in internal: description",
+   "collection": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal in public: item>",
+   "name": "internal in public: item",
+   "quantity": 1,
+   "description": "internal in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in internal: item>",
+   "name": "public in internal: item",
+   "quantity": 1,
+   "description": "public in internal: description",
+   "collection": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ]
+}
+200 /items/<internal in public: nested item>
+{
+ "item": {
+  "id": "<internal in public: nested item>",
+  "name": "internal in public: nested item",
+  "quantity": 1,
+  "description": null,
+  "collection": "/api/collections/<internal in public: collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "neighbours": {
+  "previous": null,
+  "next": null
+ },
+ "collectionTitle": "internal in public: collection",
+ "breadcrumbs": [
+  {
+   "id": "<public collection>",
+   "title": "public collection"
+  },
+  {
+   "id": "<internal in public: collection>",
+   "title": "internal in public: collection"
+  }
+ ],
+ "data": [],
+ "tags": [],
+ "relatedItems": []
+}
+200 /items/<internal in public: item>
+{
+ "item": {
+  "id": "<internal in public: item>",
+  "name": "internal in public: item",
+  "quantity": 1,
+  "description": "internal in public: description",
+  "collection": "/api/collections/<public collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "public",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "neighbours": {
+  "previous": null,
+  "next": {
+   "id": "<public in public: item>",
+   "name": "public in public: item"
+  }
+ },
+ "collectionTitle": "public collection",
+ "breadcrumbs": [
+  {
+   "id": "<public collection>",
+   "title": "public collection"
+  }
+ ],
+ "data": [
+  {
+   "id": "<Artist>",
+   "item": "/api/items/<internal in public: item>",
+   "collection": null,
+   "type": "text",
+   "label": "Artist",
+   "value": "10",
+   "position": 0,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public sign>",
+   "item": "/api/items/<internal in public: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "public sign",
+   "value": null,
+   "position": 2,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal sign>",
+   "item": "/api/items/<internal in public: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "internal sign",
+   "value": null,
+   "position": 3,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public price>",
+   "item": "/api/items/<internal in public: item>",
+   "collection": null,
+   "type": "price",
+   "label": "public price",
+   "value": "15",
+   "position": 5,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal price>",
+   "item": "/api/items/<internal in public: item>",
+   "collection": null,
+   "type": "price",
+   "label": "internal price",
+   "value": "16",
+   "position": 6,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "tags": [
+  {
+   "id": "<internal in public: tag>",
+   "label": "internal in public: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "relatedItems": [
+  {
+   "id": "<public in public: item>",
+   "name": "public in public: item",
+   "quantity": 1,
+   "description": "public in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": "<time>"
+  }
+ ]
+}
+404 /items/<private in public: nested item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /items/<private in public: item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /items/<public in internal: nested item>
+{
+ "item": {
+  "id": "<public in internal: nested item>",
+  "name": "public in internal: nested item",
+  "quantity": 1,
+  "description": null,
+  "collection": "/api/collections/<public in internal: collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "neighbours": {
+  "previous": null,
+  "next": null
+ },
+ "collectionTitle": "public in internal: collection",
+ "breadcrumbs": [
+  {
+   "id": "<internal collection>",
+   "title": "internal collection"
+  },
+  {
+   "id": "<public in internal: collection>",
+   "title": "public in internal: collection"
+  }
+ ],
+ "data": [],
+ "tags": [],
+ "relatedItems": []
+}
+200 /items/<public in internal: item>
+{
+ "item": {
+  "id": "<public in internal: item>",
+  "name": "public in internal: item",
+  "quantity": 1,
+  "description": "public in internal: description",
+  "collection": "/api/collections/<internal collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "neighbours": {
+  "previous": {
+   "id": "<internal in internal: item>",
+   "name": "internal in internal: item"
+  },
+  "next": null
+ },
+ "collectionTitle": "internal collection",
+ "breadcrumbs": [
+  {
+   "id": "<internal collection>",
+   "title": "internal collection"
+  }
+ ],
+ "data": [
+  {
+   "id": "<Artist>",
+   "item": "/api/items/<public in internal: item>",
+   "collection": null,
+   "type": "text",
+   "label": "Artist",
+   "value": "10",
+   "position": 0,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public sign>",
+   "item": "/api/items/<public in internal: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "public sign",
+   "value": null,
+   "position": 2,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal sign>",
+   "item": "/api/items/<public in internal: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "internal sign",
+   "value": null,
+   "position": 3,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public price>",
+   "item": "/api/items/<public in internal: item>",
+   "collection": null,
+   "type": "price",
+   "label": "public price",
+   "value": "15",
+   "position": 5,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal price>",
+   "item": "/api/items/<public in internal: item>",
+   "collection": null,
+   "type": "price",
+   "label": "internal price",
+   "value": "16",
+   "position": 6,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "tags": [
+  {
+   "id": "<public in internal: tag>",
+   "label": "public in internal: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "relatedItems": [
+  {
+   "id": "<public in public: item>",
+   "name": "public in public: item",
+   "quantity": 1,
+   "description": "public in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": "<time>"
+  }
+ ]
+}
+200 /items/<internal in internal: nested item>
+{
+ "item": {
+  "id": "<internal in internal: nested item>",
+  "name": "internal in internal: nested item",
+  "quantity": 1,
+  "description": null,
+  "collection": "/api/collections/<internal in internal: collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "neighbours": {
+  "previous": null,
+  "next": null
+ },
+ "collectionTitle": "internal in internal: collection",
+ "breadcrumbs": [
+  {
+   "id": "<internal collection>",
+   "title": "internal collection"
+  },
+  {
+   "id": "<internal in internal: collection>",
+   "title": "internal in internal: collection"
+  }
+ ],
+ "data": [],
+ "tags": [],
+ "relatedItems": []
+}
+200 /items/<internal in internal: item>
+{
+ "item": {
+  "id": "<internal in internal: item>",
+  "name": "internal in internal: item",
+  "quantity": 1,
+  "description": "internal in internal: description",
+  "collection": "/api/collections/<internal collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "neighbours": {
+  "previous": null,
+  "next": {
+   "id": "<public in internal: item>",
+   "name": "public in internal: item"
+  }
+ },
+ "collectionTitle": "internal collection",
+ "breadcrumbs": [
+  {
+   "id": "<internal collection>",
+   "title": "internal collection"
+  }
+ ],
+ "data": [
+  {
+   "id": "<Artist>",
+   "item": "/api/items/<internal in internal: item>",
+   "collection": null,
+   "type": "text",
+   "label": "Artist",
+   "value": "10",
+   "position": 0,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public sign>",
+   "item": "/api/items/<internal in internal: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "public sign",
+   "value": null,
+   "position": 2,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal sign>",
+   "item": "/api/items/<internal in internal: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "internal sign",
+   "value": null,
+   "position": 3,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public price>",
+   "item": "/api/items/<internal in internal: item>",
+   "collection": null,
+   "type": "price",
+   "label": "public price",
+   "value": "15",
+   "position": 5,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal price>",
+   "item": "/api/items/<internal in internal: item>",
+   "collection": null,
+   "type": "price",
+   "label": "internal price",
+   "value": "16",
+   "position": 6,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "tags": [
+  {
+   "id": "<internal in internal: tag>",
+   "label": "internal in internal: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "relatedItems": [
+  {
+   "id": "<public in public: item>",
+   "name": "public in public: item",
+   "quantity": 1,
+   "description": "public in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": "<time>"
+  }
+ ]
+}
+404 /items/<private in internal: nested item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /items/<private in internal: item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /items/<public in private: nested item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /items/<public in private: item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /items/<internal in private: nested item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /items/<internal in private: item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /items/<private in private: nested item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /items/<private in private: item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /tags/<public in public: tag>
+{
+ "tag": {
+  "id": "<public in public: tag>",
+  "label": "public in public: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "itemsLabel": null,
+ "items": [
+  {
+   "id": "<public in public: item>",
+   "name": "public in public: item",
+   "quantity": 1,
+   "description": "public in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": "<time>"
+  }
+ ]
+}
+200 /tags/<internal in public: tag>
+{
+ "tag": {
+  "id": "<internal in public: tag>",
+  "label": "internal in public: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "itemsLabel": null,
+ "items": [
+  {
+   "id": "<internal in public: item>",
+   "name": "internal in public: item",
+   "quantity": 1,
+   "description": "internal in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ]
+}
+404 /tags/<private in public: tag>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /tags/<public in internal: tag>
+{
+ "tag": {
+  "id": "<public in internal: tag>",
+  "label": "public in internal: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "itemsLabel": null,
+ "items": [
+  {
+   "id": "<public in internal: item>",
+   "name": "public in internal: item",
+   "quantity": 1,
+   "description": "public in internal: description",
+   "collection": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ]
+}
+200 /tags/<internal in internal: tag>
+{
+ "tag": {
+  "id": "<internal in internal: tag>",
+  "label": "internal in internal: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "itemsLabel": null,
+ "items": [
+  {
+   "id": "<internal in internal: item>",
+   "name": "internal in internal: item",
+   "quantity": 1,
+   "description": "internal in internal: description",
+   "collection": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ]
+}
+404 /tags/<private in internal: tag>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /tags/<public in private: tag>
+{
+ "tag": {
+  "id": "<public in private: tag>",
+  "label": "public in private: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "itemsLabel": null,
+ "items": []
+}
+200 /tags/<internal in private: tag>
+{
+ "tag": {
+  "id": "<internal in private: tag>",
+  "label": "internal in private: tag",
+  "description": null,
+  "image": null,
+  "imageSmallThumbnail": null,
+  "owner": "/api/users/<alice>",
+  "category": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "itemsLabel": null,
+ "items": []
+}
+404 /tags/<private in private: tag>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /wishlists/<public wishlist>
+{
+ "wishlist": {
+  "id": "<public wishlist>",
+  "name": "public wishlist",
+  "owner": "/api/users/<alice>",
+  "color": "<color>",
+  "parent": null,
+  "image": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": null,
+  "finalVisibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<public wishlist>",
+   "title": "public wishlist"
+  }
+ ],
+ "children": [
+  {
+   "id": "<internal in public: wishlist>",
+   "name": "internal in public: wishlist",
+   "owner": "/api/users/<alice>",
+   "color": "<color>",
+   "parent": "/api/wishlists/<public wishlist>",
+   "image": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in public: wishlist>",
+   "name": "public in public: wishlist",
+   "owner": "/api/users/<alice>",
+   "color": "<color>",
+   "parent": "/api/wishlists/<public wishlist>",
+   "image": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "wishes": [
+  {
+   "id": "<public in public: wish>",
+   "name": "public in public: wish",
+   "url": "https://shop.example/wish",
+   "price": "12.50",
+   "currency": "EUR",
+   "wishlist": "/api/wishlists/<public wishlist>",
+   "owner": "/api/users/<alice>",
+   "comment": "public in public: comment",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "position": 0,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal in public: wish>",
+   "name": "internal in public: wish",
+   "url": "https://shop.example/wish",
+   "price": "12.50",
+   "currency": "EUR",
+   "wishlist": "/api/wishlists/<public wishlist>",
+   "owner": "/api/users/<alice>",
+   "comment": "internal in public: comment",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "position": 1,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ]
+}
+200 /wishlists/<public in public: wishlist>
+{
+ "wishlist": {
+  "id": "<public in public: wishlist>",
+  "name": "public in public: wishlist",
+  "owner": "/api/users/<alice>",
+  "color": "<color>",
+  "parent": "/api/wishlists/<public wishlist>",
+  "image": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "public",
+  "finalVisibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<public wishlist>",
+   "title": "public wishlist"
+  },
+  {
+   "id": "<public in public: wishlist>",
+   "title": "public in public: wishlist"
+  }
+ ],
+ "children": [],
+ "wishes": []
+}
+200 /wishlists/<internal in public: wishlist>
+{
+ "wishlist": {
+  "id": "<internal in public: wishlist>",
+  "name": "internal in public: wishlist",
+  "owner": "/api/users/<alice>",
+  "color": "<color>",
+  "parent": "/api/wishlists/<public wishlist>",
+  "image": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "public",
+  "finalVisibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<public wishlist>",
+   "title": "public wishlist"
+  },
+  {
+   "id": "<internal in public: wishlist>",
+   "title": "internal in public: wishlist"
+  }
+ ],
+ "children": [],
+ "wishes": []
+}
+404 /wishlists/<private in public: wishlist>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /wishlists/<internal wishlist>
+{
+ "wishlist": {
+  "id": "<internal wishlist>",
+  "name": "internal wishlist",
+  "owner": "/api/users/<alice>",
+  "color": "<color>",
+  "parent": null,
+  "image": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": null,
+  "finalVisibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<internal wishlist>",
+   "title": "internal wishlist"
+  }
+ ],
+ "children": [
+  {
+   "id": "<internal in internal: wishlist>",
+   "name": "internal in internal: wishlist",
+   "owner": "/api/users/<alice>",
+   "color": "<color>",
+   "parent": "/api/wishlists/<internal wishlist>",
+   "image": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in internal: wishlist>",
+   "name": "public in internal: wishlist",
+   "owner": "/api/users/<alice>",
+   "color": "<color>",
+   "parent": "/api/wishlists/<internal wishlist>",
+   "image": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "wishes": [
+  {
+   "id": "<public in internal: wish>",
+   "name": "public in internal: wish",
+   "url": "https://shop.example/wish",
+   "price": "12.50",
+   "currency": "EUR",
+   "wishlist": "/api/wishlists/<internal wishlist>",
+   "owner": "/api/users/<alice>",
+   "comment": "public in internal: comment",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "position": 0,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal in internal: wish>",
+   "name": "internal in internal: wish",
+   "url": "https://shop.example/wish",
+   "price": "12.50",
+   "currency": "EUR",
+   "wishlist": "/api/wishlists/<internal wishlist>",
+   "owner": "/api/users/<alice>",
+   "comment": "internal in internal: comment",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "position": 1,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ]
+}
+200 /wishlists/<public in internal: wishlist>
+{
+ "wishlist": {
+  "id": "<public in internal: wishlist>",
+  "name": "public in internal: wishlist",
+  "owner": "/api/users/<alice>",
+  "color": "<color>",
+  "parent": "/api/wishlists/<internal wishlist>",
+  "image": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<internal wishlist>",
+   "title": "internal wishlist"
+  },
+  {
+   "id": "<public in internal: wishlist>",
+   "title": "public in internal: wishlist"
+  }
+ ],
+ "children": [],
+ "wishes": []
+}
+200 /wishlists/<internal in internal: wishlist>
+{
+ "wishlist": {
+  "id": "<internal in internal: wishlist>",
+  "name": "internal in internal: wishlist",
+  "owner": "/api/users/<alice>",
+  "color": "<color>",
+  "parent": "/api/wishlists/<internal wishlist>",
+  "image": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<internal wishlist>",
+   "title": "internal wishlist"
+  },
+  {
+   "id": "<internal in internal: wishlist>",
+   "title": "internal in internal: wishlist"
+  }
+ ],
+ "children": [],
+ "wishes": []
+}
+404 /wishlists/<private in internal: wishlist>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /wishlists/<private wishlist>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /wishlists/<public in private: wishlist>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /wishlists/<internal in private: wishlist>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /wishlists/<private in private: wishlist>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /albums/<public album>
+{
+ "album": {
+  "id": "<public album>",
+  "title": "public album",
+  "color": "<color>",
+  "image": null,
+  "owner": "/api/users/<alice>",
+  "parent": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": null,
+  "finalVisibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<public album>",
+   "title": "public album"
+  }
+ ],
+ "children": [
+  {
+   "id": "<internal in public: album>",
+   "title": "internal in public: album",
+   "color": "<color>",
+   "image": null,
+   "owner": "/api/users/<alice>",
+   "parent": "/api/albums/<public album>",
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in public: album>",
+   "title": "public in public: album",
+   "color": "<color>",
+   "image": null,
+   "owner": "/api/users/<alice>",
+   "parent": "/api/albums/<public album>",
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "photos": [
+  {
+   "id": "<internal in public: photo>",
+   "title": "internal in public: photo",
+   "comment": "internal in public: comment",
+   "place": "internal in public: place",
+   "album": "/api/albums/<public album>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "takenAt": "2025-06-01T10:00:00+00:00",
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in public: photo>",
+   "title": "public in public: photo",
+   "comment": "public in public: comment",
+   "place": "public in public: place",
+   "album": "/api/albums/<public album>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "takenAt": "2025-06-01T10:00:00+00:00",
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ]
+}
+200 /albums/<public in public: album>
+{
+ "album": {
+  "id": "<public in public: album>",
+  "title": "public in public: album",
+  "color": "<color>",
+  "image": null,
+  "owner": "/api/users/<alice>",
+  "parent": "/api/albums/<public album>",
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "public",
+  "finalVisibility": "public",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<public album>",
+   "title": "public album"
+  },
+  {
+   "id": "<public in public: album>",
+   "title": "public in public: album"
+  }
+ ],
+ "children": [],
+ "photos": []
+}
+200 /albums/<internal in public: album>
+{
+ "album": {
+  "id": "<internal in public: album>",
+  "title": "internal in public: album",
+  "color": "<color>",
+  "image": null,
+  "owner": "/api/users/<alice>",
+  "parent": "/api/albums/<public album>",
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "public",
+  "finalVisibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<public album>",
+   "title": "public album"
+  },
+  {
+   "id": "<internal in public: album>",
+   "title": "internal in public: album"
+  }
+ ],
+ "children": [],
+ "photos": []
+}
+404 /albums/<private in public: album>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /albums/<internal album>
+{
+ "album": {
+  "id": "<internal album>",
+  "title": "internal album",
+  "color": "<color>",
+  "image": null,
+  "owner": "/api/users/<alice>",
+  "parent": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": null,
+  "finalVisibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<internal album>",
+   "title": "internal album"
+  }
+ ],
+ "children": [
+  {
+   "id": "<internal in internal: album>",
+   "title": "internal in internal: album",
+   "color": "<color>",
+   "image": null,
+   "owner": "/api/users/<alice>",
+   "parent": "/api/albums/<internal album>",
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in internal: album>",
+   "title": "public in internal: album",
+   "color": "<color>",
+   "image": null,
+   "owner": "/api/users/<alice>",
+   "parent": "/api/albums/<internal album>",
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "photos": [
+  {
+   "id": "<internal in internal: photo>",
+   "title": "internal in internal: photo",
+   "comment": "internal in internal: comment",
+   "place": "internal in internal: place",
+   "album": "/api/albums/<internal album>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "takenAt": "2025-06-01T10:00:00+00:00",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in internal: photo>",
+   "title": "public in internal: photo",
+   "comment": "public in internal: comment",
+   "place": "public in internal: place",
+   "album": "/api/albums/<internal album>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "takenAt": "2025-06-01T10:00:00+00:00",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ]
+}
+200 /albums/<public in internal: album>
+{
+ "album": {
+  "id": "<public in internal: album>",
+  "title": "public in internal: album",
+  "color": "<color>",
+  "image": null,
+  "owner": "/api/users/<alice>",
+  "parent": "/api/albums/<internal album>",
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<internal album>",
+   "title": "internal album"
+  },
+  {
+   "id": "<public in internal: album>",
+   "title": "public in internal: album"
+  }
+ ],
+ "children": [],
+ "photos": []
+}
+200 /albums/<internal in internal: album>
+{
+ "album": {
+  "id": "<internal in internal: album>",
+  "title": "internal in internal: album",
+  "color": "<color>",
+  "image": null,
+  "owner": "/api/users/<alice>",
+  "parent": "/api/albums/<internal album>",
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "breadcrumbs": [
+  {
+   "id": "<internal album>",
+   "title": "internal album"
+  },
+  {
+   "id": "<internal in internal: album>",
+   "title": "internal in internal: album"
+  }
+ ],
+ "children": [],
+ "photos": []
+}
+404 /albums/<private in internal: album>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /albums/<private album>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /albums/<public in private: album>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /albums/<internal in private: album>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /albums/<private in private: album>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /tags/<public in public: tag>/items/<public in public: item>
+{
+ "item": {
+  "id": "<public in public: item>",
+  "name": "public in public: item",
+  "quantity": 1,
+  "description": "public in public: description",
+  "collection": "/api/collections/<public collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "public",
+  "finalVisibility": "public",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": "<time>"
+ },
+ "neighbours": {
+  "previous": null,
+  "next": null
+ },
+ "collectionTitle": "public collection",
+ "breadcrumbs": [
+  {
+   "id": "<public collection>",
+   "title": "public collection"
+  }
+ ],
+ "data": [
+  {
+   "id": "<Artist>",
+   "item": "/api/items/<public in public: item>",
+   "collection": null,
+   "type": "text",
+   "label": "Artist",
+   "value": "10",
+   "position": 0,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public sign>",
+   "item": "/api/items/<public in public: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "public sign",
+   "value": null,
+   "position": 2,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal sign>",
+   "item": "/api/items/<public in public: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "internal sign",
+   "value": null,
+   "position": 3,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public price>",
+   "item": "/api/items/<public in public: item>",
+   "collection": null,
+   "type": "price",
+   "label": "public price",
+   "value": "15",
+   "position": 5,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal price>",
+   "item": "/api/items/<public in public: item>",
+   "collection": null,
+   "type": "price",
+   "label": "internal price",
+   "value": "16",
+   "position": 6,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "tags": [
+  {
+   "id": "<public in public: tag>",
+   "label": "public in public: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "relatedItems": [
+  {
+   "id": "<internal in internal: item>",
+   "name": "internal in internal: item",
+   "quantity": 1,
+   "description": "internal in internal: description",
+   "collection": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal in public: item>",
+   "name": "internal in public: item",
+   "quantity": 1,
+   "description": "internal in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "parentVisibility": "public",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public in internal: item>",
+   "name": "public in internal: item",
+   "quantity": 1,
+   "description": "public in internal: description",
+   "collection": "/api/collections/<internal collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ]
+}
+200 /tags/<internal in public: tag>/items/<internal in public: item>
+{
+ "item": {
+  "id": "<internal in public: item>",
+  "name": "internal in public: item",
+  "quantity": 1,
+  "description": "internal in public: description",
+  "collection": "/api/collections/<public collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "public",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "neighbours": {
+  "previous": null,
+  "next": null
+ },
+ "collectionTitle": "public collection",
+ "breadcrumbs": [
+  {
+   "id": "<public collection>",
+   "title": "public collection"
+  }
+ ],
+ "data": [
+  {
+   "id": "<Artist>",
+   "item": "/api/items/<internal in public: item>",
+   "collection": null,
+   "type": "text",
+   "label": "Artist",
+   "value": "10",
+   "position": 0,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public sign>",
+   "item": "/api/items/<internal in public: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "public sign",
+   "value": null,
+   "position": 2,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal sign>",
+   "item": "/api/items/<internal in public: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "internal sign",
+   "value": null,
+   "position": 3,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public price>",
+   "item": "/api/items/<internal in public: item>",
+   "collection": null,
+   "type": "price",
+   "label": "public price",
+   "value": "15",
+   "position": 5,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal price>",
+   "item": "/api/items/<internal in public: item>",
+   "collection": null,
+   "type": "price",
+   "label": "internal price",
+   "value": "16",
+   "position": 6,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "tags": [
+  {
+   "id": "<internal in public: tag>",
+   "label": "internal in public: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "relatedItems": [
+  {
+   "id": "<public in public: item>",
+   "name": "public in public: item",
+   "quantity": 1,
+   "description": "public in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": "<time>"
+  }
+ ]
+}
+404 /tags/<private in public: tag>/items/<private in public: item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+200 /tags/<public in internal: tag>/items/<public in internal: item>
+{
+ "item": {
+  "id": "<public in internal: item>",
+  "name": "public in internal: item",
+  "quantity": 1,
+  "description": "public in internal: description",
+  "collection": "/api/collections/<internal collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "public",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "neighbours": {
+  "previous": null,
+  "next": null
+ },
+ "collectionTitle": "internal collection",
+ "breadcrumbs": [
+  {
+   "id": "<internal collection>",
+   "title": "internal collection"
+  }
+ ],
+ "data": [
+  {
+   "id": "<Artist>",
+   "item": "/api/items/<public in internal: item>",
+   "collection": null,
+   "type": "text",
+   "label": "Artist",
+   "value": "10",
+   "position": 0,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public sign>",
+   "item": "/api/items/<public in internal: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "public sign",
+   "value": null,
+   "position": 2,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal sign>",
+   "item": "/api/items/<public in internal: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "internal sign",
+   "value": null,
+   "position": 3,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public price>",
+   "item": "/api/items/<public in internal: item>",
+   "collection": null,
+   "type": "price",
+   "label": "public price",
+   "value": "15",
+   "position": 5,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal price>",
+   "item": "/api/items/<public in internal: item>",
+   "collection": null,
+   "type": "price",
+   "label": "internal price",
+   "value": "16",
+   "position": 6,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "tags": [
+  {
+   "id": "<public in internal: tag>",
+   "label": "public in internal: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "relatedItems": [
+  {
+   "id": "<public in public: item>",
+   "name": "public in public: item",
+   "quantity": 1,
+   "description": "public in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": "<time>"
+  }
+ ]
+}
+200 /tags/<internal in internal: tag>/items/<internal in internal: item>
+{
+ "item": {
+  "id": "<internal in internal: item>",
+  "name": "internal in internal: item",
+  "quantity": 1,
+  "description": "internal in internal: description",
+  "collection": "/api/collections/<internal collection>",
+  "owner": "/api/users/<alice>",
+  "image": null,
+  "imageSmallThumbnail": null,
+  "imageLargeThumbnail": null,
+  "seenCounter": 0,
+  "visibility": "internal",
+  "parentVisibility": "internal",
+  "finalVisibility": "internal",
+  "scrapedFromUrl": null,
+  "createdAt": "2025-03-04T05:06:07+00:00",
+  "updatedAt": null
+ },
+ "neighbours": {
+  "previous": null,
+  "next": null
+ },
+ "collectionTitle": "internal collection",
+ "breadcrumbs": [
+  {
+   "id": "<internal collection>",
+   "title": "internal collection"
+  }
+ ],
+ "data": [
+  {
+   "id": "<Artist>",
+   "item": "/api/items/<internal in internal: item>",
+   "collection": null,
+   "type": "text",
+   "label": "Artist",
+   "value": "10",
+   "position": 0,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public sign>",
+   "item": "/api/items/<internal in internal: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "public sign",
+   "value": null,
+   "position": 2,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal sign>",
+   "item": "/api/items/<internal in internal: item>",
+   "collection": null,
+   "type": "sign",
+   "label": "internal sign",
+   "value": null,
+   "position": 3,
+   "currency": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<public price>",
+   "item": "/api/items/<internal in internal: item>",
+   "collection": null,
+   "type": "price",
+   "label": "public price",
+   "value": "15",
+   "position": 5,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "public",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  },
+  {
+   "id": "<internal price>",
+   "item": "/api/items/<internal in internal: item>",
+   "collection": null,
+   "type": "price",
+   "label": "internal price",
+   "value": "16",
+   "position": 6,
+   "currency": "EUR",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "file": null,
+   "video": null,
+   "originalFilename": null,
+   "choiceList": null,
+   "owner": "/api/users/<alice>",
+   "visibility": "internal",
+   "parentVisibility": "internal",
+   "finalVisibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "tags": [
+  {
+   "id": "<internal in internal: tag>",
+   "label": "internal in internal: tag",
+   "description": null,
+   "image": null,
+   "imageSmallThumbnail": null,
+   "owner": "/api/users/<alice>",
+   "category": null,
+   "seenCounter": 0,
+   "visibility": "internal",
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": null
+  }
+ ],
+ "relatedItems": [
+  {
+   "id": "<public in public: item>",
+   "name": "public in public: item",
+   "quantity": 1,
+   "description": "public in public: description",
+   "collection": "/api/collections/<public collection>",
+   "owner": "/api/users/<alice>",
+   "image": null,
+   "imageSmallThumbnail": null,
+   "imageLargeThumbnail": null,
+   "seenCounter": 0,
+   "visibility": "public",
+   "parentVisibility": "public",
+   "finalVisibility": "public",
+   "scrapedFromUrl": null,
+   "createdAt": "2025-03-04T05:06:07+00:00",
+   "updatedAt": "<time>"
+  }
+ ]
+}
+404 /tags/<private in internal: tag>/items/<private in internal: item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /tags/<public in private: tag>/items/<public in private: item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /tags/<internal in private: tag>/items/<internal in private: item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }
+404 /tags/<private in private: tag>/items/<private in private: item>
+{ "@context": "/api/contexts/Error", "@id": "/api/errors/404", "@type": "Error", "type": "/api/errors/404", "title": "An error occurred", "status": 404, "detail": "Not Found", "description": "Not Found" }

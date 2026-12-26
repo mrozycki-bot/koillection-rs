@@ -75,6 +75,48 @@ pub async fn collection_totals(
     })
 }
 
+/// A kind of list besides collections: its table, the table of its entries, and their parent.
+#[derive(Debug, Clone, Copy)]
+pub enum CountedLists {
+    Wishlists,
+    Albums,
+}
+
+/// The numbers of nested lists and of entries of the lists `ids`, as far as they have one of the
+/// `visibilities`.
+pub async fn count_in_lists(
+    pool: &PgPool,
+    owner_id: &str,
+    lists: CountedLists,
+    ids: &[&str],
+    visibilities: &[String],
+) -> Result<HashMap<String, CollectionCountersDto>, ApiError> {
+    let (list, entry, parent) = match lists {
+        CountedLists::Wishlists => ("koi_wishlist", "koi_wish", "wishlist_id"),
+        CountedLists::Albums => ("koi_album", "koi_photo", "album_id"),
+    };
+    let rows: Vec<(String, i64, i64)> = sqlx::query_as(&format!(
+        "WITH RECURSIVE tree (root_id, id) AS ( \
+             SELECT id, id FROM {list} WHERE id = ANY($1::bpchar[]) AND owner_id = $2 \
+             UNION \
+             SELECT tree.root_id, l.id FROM tree INNER JOIN {list} l ON l.parent_id = tree.id \
+             WHERE l.owner_id = $2 AND l.final_visibility = ANY($3) \
+         ) \
+         SELECT tree.root_id, COUNT(*) - 1, SUM(( \
+             SELECT COUNT(*) FROM {entry} e \
+             WHERE e.{parent} = tree.id AND e.final_visibility = ANY($3) \
+         ))::bigint \
+         FROM tree GROUP BY tree.root_id"
+    ))
+    .bind(ids)
+    .bind(owner_id)
+    .bind(visibilities)
+    .fetch_all(pool)
+    .await
+    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
+    Ok(counters_by_id(rows))
+}
+
 /// The numbers of all collections and items of a user.
 pub async fn count_all(pool: &PgPool, owner_id: &str) -> Result<CollectionCountersDto, ApiError> {
     let (collections, items) = sqlx::query_as(
@@ -110,10 +152,13 @@ async fn count(
     .fetch_all(pool)
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
-    Ok(rows
-        .into_iter()
+    Ok(counters_by_id(rows))
+}
+
+fn counters_by_id(rows: Vec<(String, i64, i64)>) -> HashMap<String, CollectionCountersDto> {
+    rows.into_iter()
         .map(|(id, collections, items)| (id, CollectionCountersDto { collections, items }))
-        .collect())
+        .collect()
 }
 
 /// `rows` are labels, currencies and totals, sorted by label.

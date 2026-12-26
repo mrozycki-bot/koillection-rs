@@ -27,7 +27,7 @@ use crate::models::display_configuration::DisplayConfigurationRow;
 use crate::models::item::ItemRow;
 use crate::routes::display_configurations::{
     apply_display_configuration_patch, display_configuration_or_default,
-    insert_display_configuration, DC_SELECT_COLUMNS,
+    insert_display_configuration, root_configuration, RootList, DC_SELECT_COLUMNS,
 };
 use crate::routes::items::{
     push_item_order_clause, push_item_sort_join, ITEM_SELECT_COLUMNS_ALIASED,
@@ -232,22 +232,6 @@ async fn columns_of_collection(
     Ok(with_columns.of(&config).to_vec())
 }
 
-/// The display configuration of the user's root collections.
-pub async fn root_collections_configuration(
-    pool: &PgPool,
-    owner_id: &str,
-) -> Result<DisplayConfigurationDto, ApiError> {
-    let config_id: Option<String> = sqlx::query_scalar(
-        "SELECT collections_display_configuration_id FROM koi_user WHERE id = $1",
-    )
-    .bind(owner_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
-    .flatten();
-    display_configuration_or_default(pool, config_id.as_deref()).await
-}
-
 /// `GET /api/collections`
 pub async fn list_collections(
     State(state): State<AppState>,
@@ -319,7 +303,7 @@ pub async fn list_collections(
         .as_deref()
         .is_some_and(|p| p.is_empty() || p.eq_ignore_ascii_case("null"));
     if query.with_columns != WithColumns::No && only_roots {
-        let config = root_collections_configuration(&state.pool, &owner_id).await?;
+        let config = root_configuration(&state.pool, &owner_id, RootList::Collections).await?;
         let columns = query.with_columns.of(&config);
         add_column_values(&state.pool, &owner_id, &mut dtos, columns, None).await?;
     }

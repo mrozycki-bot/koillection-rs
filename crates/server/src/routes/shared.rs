@@ -7,9 +7,9 @@ use axum::Json;
 use koillection_shared::{
     AlbumDto, BreadcrumbItem, CollectionCountersDto, CollectionDto, DisplayConfigurationDto,
     Feature, ItemDto, ItemNeighboursDto, ReservedLabel, SharedAlbumDetailDto,
-    SharedCollectionDetailDto, SharedFeaturesDto, SharedItemDetailDto, SharedProfileDto,
-    SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortingDirection, TagDto, WishDto,
-    WishlistDto,
+    SharedCollectionDetailDto, SharedFeaturesDto, SharedHeadingsDto, SharedItemDetailDto,
+    SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortingDirection,
+    TagDto, WishDto, WishlistDto,
 };
 use serde_json::{Map, Value};
 use sqlx::PgPool;
@@ -23,19 +23,22 @@ use crate::models::item::ItemRow;
 use crate::models::tag::TagRow;
 use crate::models::user::UserRow;
 use crate::models::wishlist::{WishRow, WishlistRow};
-use crate::routes::albums::ALBUM_SELECT_COLUMNS;
+use crate::routes::albums::{album_order_clause, ALBUM_SELECT_COLUMNS};
 use crate::routes::collections::{
-    collection_order_clause, hydrate_collection_dtos, root_collections_configuration,
-    COLLECTION_SELECT_COLUMNS,
+    collection_order_clause, hydrate_collection_dtos, COLLECTION_SELECT_COLUMNS,
 };
 use crate::routes::data::DATUM_SELECT_COLUMNS;
-use crate::routes::display_configurations::display_configuration_or_default;
+use crate::routes::display_configurations::{
+    display_configuration_or_default, root_configuration, RootList,
+};
 use crate::routes::items::{ITEM_SELECT_COLUMNS, ITEM_SELECT_COLUMNS_ALIASED};
 use crate::routes::photos::PHOTO_SELECT_COLUMNS;
 use crate::routes::tags::{TAG_SELECT_COLUMNS, TAG_SELECT_COLUMNS_ALIASED};
 use crate::routes::wishes::WISH_SELECT_COLUMNS;
-use crate::routes::wishlists::WISHLIST_SELECT_COLUMNS;
-use crate::services::collection_totals::{add_counters, collection_totals};
+use crate::routes::wishlists::{wishlist_order_clause, WISHLIST_SELECT_COLUMNS};
+use crate::services::collection_totals::{
+    add_counters, collection_totals, count_in_lists, CountedLists,
+};
 use crate::services::column_values::{add_column_values, columns_in_use, ListEntry};
 use crate::services::features::require_feature;
 use crate::services::item_list::{item_neighbours, visible_items, ItemList};
@@ -108,6 +111,62 @@ fn public_wish(row: &WishRow) -> WishDto {
     }
 }
 
+/// The number that a list is sorted by, if the owner has chosen one.
+fn sorting_number(config: &DisplayConfigurationDto) -> Option<fn(&CollectionCountersDto) -> i64> {
+    match config.sorting_property.as_deref() {
+        Some(ReservedLabel::NUMBER_OF_ITEMS) => Some(|counters| counters.items),
+        Some(ReservedLabel::NUMBER_OF_CHILDREN) => Some(|counters| counters.collections),
+        _ => None,
+    }
+}
+
+/// The order for the database. Lists sorted by a number get sorted by name first, because
+/// `cached_values` also has the numbers of hidden entries: `sort_by_number` does the rest.
+fn visible_order(
+    config: &DisplayConfigurationDto,
+    clause: fn(Option<&str>, Option<&str>) -> String,
+) -> String {
+    match sorting_number(config) {
+        Some(_) => clause(None, None),
+        None => clause(
+            config.sorting_property.as_deref(),
+            Some(&config.sorting_direction),
+        ),
+    }
+}
+
+/// Leaves entries with equal numbers in their order.
+fn sort_by_number<T>(
+    entries: &mut [T],
+    config: &DisplayConfigurationDto,
+    number: impl Fn(&T) -> Option<i64>,
+) {
+    match SortingDirection::from_str(&config.sorting_direction) {
+        Ok(SortingDirection::Desc) => entries.sort_by_key(|entry| Reverse(number(entry))),
+        _ => entries.sort_by_key(number),
+    }
+}
+
+/// Sorts root wishlists or albums, which come from the database in their `visible_order`.
+async fn sort_root_lists<T>(
+    pool: &PgPool,
+    owner_id: &str,
+    lists: CountedLists,
+    config: &DisplayConfigurationDto,
+    entries: &mut [T],
+    id: fn(&T) -> &str,
+    visibilities: &[String],
+) -> Result<(), ApiError> {
+    if let Some(counted) = sorting_number(config) {
+        let ids: Vec<&str> = entries.iter().map(id).collect();
+        let counters = count_in_lists(pool, owner_id, lists, &ids, visibilities).await?;
+        sort_by_number(entries, config, |entry| {
+            counters.get(id(entry)).map(counted)
+        });
+    }
+    Ok(())
+}
+
 /// The root collections or subcollections that a visitor may see, in the order that the owner has
 /// chosen in `config`. Numbers of entries only count what the visitor may see, also for sorting.
 async fn visible_collections(
@@ -117,18 +176,7 @@ async fn visible_collections(
     config: &DisplayConfigurationDto,
     visibilities: &[String],
 ) -> Result<Vec<CollectionDto>, ApiError> {
-    let direction = config.sorting_direction.as_str();
-    let counted: Option<fn(&CollectionCountersDto) -> i64> =
-        match config.sorting_property.as_deref() {
-            Some(ReservedLabel::NUMBER_OF_ITEMS) => Some(|counters| counters.items),
-            Some(ReservedLabel::NUMBER_OF_CHILDREN) => Some(|counters| counters.collections),
-            _ => None,
-        };
-    let order_by = match counted {
-        // `cached_values` also has the numbers of hidden entries
-        Some(_) => collection_order_clause(None, None),
-        None => collection_order_clause(config.sorting_property.as_deref(), Some(direction)),
-    };
+    let order_by = visible_order(config, collection_order_clause);
     let rows: Vec<CollectionRow> = sqlx::query_as(&format!(
         "SELECT {COLLECTION_SELECT_COLUMNS} FROM koi_collection \
          WHERE owner_id = $1 AND parent_id IS NOT DISTINCT FROM $2::bpchar \
@@ -147,13 +195,10 @@ async fn visible_collections(
         hide_private_settings(collection);
     }
     add_counters(pool, owner_id, &mut collections, Some(visibilities)).await?;
-    if let Some(counted) = counted {
-        let number = |c: &CollectionDto| c.counters.as_ref().map(counted);
-        // Equal numbers stay sorted by title
-        match SortingDirection::from_str(direction) {
-            Ok(SortingDirection::Desc) => collections.sort_by_key(|c| Reverse(number(c))),
-            _ => collections.sort_by_key(number),
-        }
+    if let Some(counted) = sorting_number(config) {
+        sort_by_number(&mut collections, config, |c| {
+            c.counters.as_ref().map(counted)
+        });
     }
     Ok(collections)
 }
@@ -380,7 +425,7 @@ pub async fn get_shared_profile(
     let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
 
-    let mut config = root_collections_configuration(&state.pool, &owner_id).await?;
+    let mut config = root_configuration(&state.pool, &owner_id, RootList::Collections).await?;
     let mut collections = visible_collections(&state.pool, &owner_id, None, &config, &vis).await?;
     let columns = config.shown_columns().to_vec();
     hide_field_names(&mut config);
@@ -473,6 +518,33 @@ pub async fn get_shared_features(
     }))
 }
 
+/// `GET /api/shared/{username}/headings`: the headings that the owner has chosen for the lists of
+/// wishlists and albums. The heading of a switched-off feature is not told.
+pub async fn get_shared_headings(
+    State(state): State<AppState>,
+    viewer: OptionalAuthUser,
+    Path(username): Path<String>,
+) -> Result<Json<SharedHeadingsDto>, ApiError> {
+    let (user, _) = resolve_shared_user(&state.pool, &username, &viewer).await?;
+    let features = user.features();
+    let mut headings = SharedHeadingsDto::default();
+    for (enabled, list, heading) in [
+        (
+            features.wishlists,
+            RootList::Wishlists,
+            &mut headings.wishlists,
+        ),
+        (features.albums, RootList::Albums, &mut headings.albums),
+    ] {
+        if enabled {
+            *heading = root_configuration(&state.pool, user.id.trim(), list)
+                .await?
+                .label;
+        }
+    }
+    Ok(Json(headings))
+}
+
 /// `GET /api/shared/{username}/collections`
 pub async fn list_shared_collections(
     State(state): State<AppState>,
@@ -483,7 +555,7 @@ pub async fn list_shared_collections(
     let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
 
-    let config = root_collections_configuration(&state.pool, &owner_id).await?;
+    let config = root_configuration(&state.pool, &owner_id, RootList::Collections).await?;
     let dtos = visible_collections(&state.pool, &owner_id, None, &config, &vis).await?;
     Ok(Json(dtos))
 }
@@ -859,10 +931,12 @@ pub async fn list_shared_wishlists(
     let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
 
+    let config = root_configuration(&state.pool, &owner_id, RootList::Wishlists).await?;
+    let order_by = visible_order(&config, wishlist_order_clause);
     let rows: Vec<WishlistRow> = sqlx::query_as(&format!(
         "SELECT {WISHLIST_SELECT_COLUMNS} FROM koi_wishlist \
          WHERE owner_id = $1 AND parent_id IS NULL AND final_visibility = ANY($2) \
-         ORDER BY name COLLATE koi_natural ASC, id ASC"
+         ORDER BY {order_by}"
     ))
     .bind(&owner_id)
     .bind(&vis)
@@ -870,7 +944,18 @@ pub async fn list_shared_wishlists(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    Ok(Json(rows.iter().map(WishlistRow::to_dto).collect()))
+    let mut dtos: Vec<WishlistDto> = rows.iter().map(WishlistRow::to_dto).collect();
+    sort_root_lists(
+        &state.pool,
+        &owner_id,
+        CountedLists::Wishlists,
+        &config,
+        &mut dtos,
+        |list| &list.id,
+        &vis,
+    )
+    .await?;
+    Ok(Json(dtos))
 }
 
 /// `GET /api/shared/{username}/wishlists/{id}`
@@ -943,10 +1028,12 @@ pub async fn list_shared_albums(
     let owner_id = user.id.trim().to_string();
     let vis = allowed_visibilities(viewer_auth);
 
+    let config = root_configuration(&state.pool, &owner_id, RootList::Albums).await?;
+    let order_by = visible_order(&config, album_order_clause);
     let rows: Vec<AlbumRow> = sqlx::query_as(&format!(
         "SELECT {ALBUM_SELECT_COLUMNS} FROM koi_album \
          WHERE owner_id = $1 AND parent_id IS NULL AND final_visibility = ANY($2) \
-         ORDER BY title COLLATE koi_natural ASC, id ASC"
+         ORDER BY {order_by}"
     ))
     .bind(&owner_id)
     .bind(&vis)
@@ -954,7 +1041,18 @@ pub async fn list_shared_albums(
     .await
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    Ok(Json(rows.iter().map(AlbumRow::to_dto).collect()))
+    let mut dtos: Vec<AlbumDto> = rows.iter().map(AlbumRow::to_dto).collect();
+    sort_root_lists(
+        &state.pool,
+        &owner_id,
+        CountedLists::Albums,
+        &config,
+        &mut dtos,
+        |list| &list.id,
+        &vis,
+    )
+    .await?;
+    Ok(Json(dtos))
 }
 
 /// `GET /api/shared/{username}/albums/{id}`

@@ -61,7 +61,7 @@ impl AlbumListQuery {
     }
 }
 
-fn album_order_clause(sort: Option<&str>, direction: Option<&str>) -> String {
+pub fn album_order_clause(sort: Option<&str>, direction: Option<&str>) -> String {
     let dir = direction
         .and_then(|d| SortingDirection::from_str(d).ok())
         .unwrap_or(SortingDirection::Asc)

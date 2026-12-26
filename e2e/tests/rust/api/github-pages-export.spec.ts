@@ -1018,6 +1018,41 @@ test.describe('@api-github-export GitHub Pages export', () => {
     expect(repo.content()).not.toContain('98765');
   });
 
+  test('wishlists and albums on the first page follow the chosen order @api-github-export', async () => {
+    const configs = await (await client.get('/api/me/display-configurations')).json();
+    const selected: Record<string, string[]> = { wishlists: [], albums: [] };
+    for (const [lists, name, entries, parent] of [
+      ['wishlists', 'name', 'wishes', 'wishlist'],
+      ['albums', 'title', 'photos', 'album'],
+    ]) {
+      for (const [label, count, hidden] of [['Few', 1, 3], ['Many', 2, 0]] as const) {
+        const { id } = await created(
+          client.post(`/api/${lists}`, { [name]: `${label} ${lists}`, visibility: 'public' })
+        );
+        selected[lists].push(id);
+        for (let i = 0; i < count + hidden; i++) {
+          const visibility = i < count ? 'public' : 'private';
+          const data = { [name]: `Entry ${i}`, [parent]: `/api/${lists}/${id}`, visibility };
+          await created(client.post(`/api/${entries}`, data));
+        }
+      }
+      const order = { sortingProperty: 'koi-number-of-items', sortingDirection: 'DESC' };
+      const res = await client.patch(`/api/display-configurations/${configs[lists].id}`, order);
+      expect(res.status(), await res.text()).toBe(200);
+    }
+
+    const repo = new RemoteRepo('site');
+    allowKey(await generateKey());
+    await configure(repo, selected);
+    expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
+    const page = repo.file('index.html').toString();
+    for (const lists of ['wishlists', 'albums']) {
+      const places = [`Many ${lists}`, `Few ${lists}`].map((name) => page.indexOf(`>${name}<`));
+      expect(places[0]).toBeGreaterThan(-1);
+      expect(places[1]).toBeGreaterThan(places[0]);
+    }
+  });
+
   /** Adds public content of every kind that can be switched off, named after its kind. */
   async function addOptionalContent(visibility = 'public') {
     const tag = await created(client.post('/api/tags', { label: 'KIND-TAG', visibility }));

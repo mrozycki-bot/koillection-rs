@@ -24,11 +24,11 @@ use koillection_shared::{
     RootDisplayConfigurationsResponse, ScrapeRequest, ScrapeResultDto, ScraperCreateRequest,
     ScraperDto, ScraperUpdateRequest, SearchCreateRequest, SearchDto, SearchExecuteRequest,
     SearchExecuteResponse, SearchResultsDto, SearchSection, SearchUpdateRequest,
-    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedFeaturesDto, SharedItemDetailDto,
-    SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest,
-    StatisticsDto, SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest,
-    TagCategoryDto, TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest,
-    TagUsagePageDto, TemplateCreateRequest, TemplateDto, TemplateUpdateRequest,
+    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedFeaturesDto, SharedHeadingsDto,
+    SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto,
+    SignatureDto, SortWishesRequest, StatisticsDto, SuggestedFieldDto, TagAutocompleteItem,
+    TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest, TagCreateRequest, TagDto,
+    TagUpdateRequest, TagUsagePageDto, TemplateCreateRequest, TemplateDto, TemplateUpdateRequest,
     TransferWishRequest, TriggerGitHubPagesExportRequest, UnusedTagsDto,
     UpdateGitHubPagesConfigRequest, WishCreateRequest, WishDto, WishUpdateRequest,
     WishlistCreateRequest, WishlistDeleteImpactDto, WishlistDto, WishlistUpdateRequest,
@@ -919,6 +919,10 @@ pub async fn fetch_shared_profile(username: &str) -> Result<SharedProfileDto, St
 
 pub async fn fetch_shared_features(username: &str) -> Result<SharedFeaturesDto, String> {
     get_json(&format!("/api/shared/{username}/features")).await
+}
+
+pub async fn fetch_shared_headings(username: &str) -> Result<SharedHeadingsDto, String> {
+    get_json(&format!("/api/shared/{username}/headings")).await
 }
 
 /// The outermost collections with the numbers of what is below them.

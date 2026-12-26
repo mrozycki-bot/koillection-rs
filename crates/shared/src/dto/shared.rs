@@ -25,6 +25,14 @@ pub struct SharedProfileDto {
     pub signatures_count: u64,
 }
 
+/// Headings of lists that the owner has chosen (`GET /api/shared/{username}/headings`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedHeadingsDto {
+    pub wishlists: Option<String>,
+    pub albums: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedCollectionDetailDto {

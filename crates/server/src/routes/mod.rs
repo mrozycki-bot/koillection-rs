@@ -534,6 +534,10 @@ pub fn build_router(state: AppState) -> Router {
             get(shared::get_shared_features),
         )
         .route(
+            "/api/shared/{username}/headings",
+            get(shared::get_shared_headings),
+        )
+        .route(
             "/api/shared/{username}/collections",
             get(shared::list_shared_collections),
         )

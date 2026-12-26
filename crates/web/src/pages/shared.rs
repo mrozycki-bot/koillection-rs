@@ -1,7 +1,7 @@
 use koillection_shared::{
     AlbumDto, CollectionCountersDto, ItemDto, SharedAlbumDetailDto, SharedCollectionDetailDto,
-    SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto,
-    SignatureDto, TagDto, WishlistDto,
+    SharedHeadingsDto, SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto,
+    SharedWishlistDetailDto, SignatureDto, TagDto, WishlistDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
@@ -65,6 +65,27 @@ pub struct SharedTagItemProps {
 /// The heading of a list that the owner has chosen.
 fn chosen_label(label: &Option<String>) -> Option<&str> {
     label.as_deref().filter(|label| !label.is_empty())
+}
+
+/// The headings of wishlists and albums. The page shows its list first and does not wait for them.
+#[hook]
+fn use_shared_headings(username: &str) -> SharedHeadingsDto {
+    let headings = use_state(SharedHeadingsDto::default);
+    {
+        let headings = headings.clone();
+        use_effect_with(username.to_string(), move |username| {
+            let username = username.clone();
+            spawn_local(async move {
+                // The usual headings are good enough if this fails
+                headings.set(
+                    api::fetch_shared_headings(&username)
+                        .await
+                        .unwrap_or_default(),
+                );
+            });
+        });
+    }
+    (*headings).clone()
 }
 
 #[function_component(SharedProfilePage)]
@@ -795,6 +816,7 @@ pub fn shared_tag_item_detail_page(props: &SharedTagItemProps) -> Html {
 
 #[function_component(SharedWishlistsPage)]
 pub fn shared_wishlists_page(props: &SharedUsernameProps) -> Html {
+    let headings = use_shared_headings(&props.username);
     let wishlists = use_state(Vec::<WishlistDto>::new);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -831,7 +853,7 @@ pub fn shared_wishlists_page(props: &SharedUsernameProps) -> Html {
             } else {
                 <div data-testid="shared-wishlists-page">
                     <div class="page-header">
-                        <h1>{"Wishlists"}</h1>
+                        <h1>{ chosen_label(&headings.wishlists).unwrap_or("Wishlists").to_string() }</h1>
                     </div>
                     if wishlists.is_empty() {
                         <Empty title="No visible wishlists." />
@@ -968,6 +990,7 @@ pub fn shared_wishlist_detail_page(props: &SharedResourceProps) -> Html {
 
 #[function_component(SharedAlbumsPage)]
 pub fn shared_albums_page(props: &SharedUsernameProps) -> Html {
+    let headings = use_shared_headings(&props.username);
     let albums = use_state(Vec::<AlbumDto>::new);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -1004,7 +1027,7 @@ pub fn shared_albums_page(props: &SharedUsernameProps) -> Html {
             } else {
                 <div data-testid="shared-albums-page">
                     <div class="page-header">
-                        <h1>{"Albums"}</h1>
+                        <h1>{ chosen_label(&headings.albums).unwrap_or("Albums").to_string() }</h1>
                     </div>
                     if albums.is_empty() {
                         <Empty title="No visible albums." />

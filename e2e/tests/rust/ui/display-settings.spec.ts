@@ -242,6 +242,18 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     await page.goto(`/user/alice/collections/${root}`);
     await expect(sections).toHaveText(['Shelves', 'Novels']);
 
+    for (const list of ['wishlists', 'albums']) {
+      await page.goto(`/user/alice/${list}`);
+      const name = list === 'wishlists' ? 'Wishlists' : 'Albums';
+      await expect(start).toHaveText(name);
+      await getPool().query(
+        `UPDATE koi_display_configuration SET label = 'My ${list}', sorting_property = 'Secret E'
+         WHERE id = (SELECT ${list}_display_configuration_id FROM koi_user)`
+      );
+      await page.goto(`/user/alice/${list}`);
+      await expect(start).toHaveText(`My ${list}`);
+    }
+
     await expect.poll(() => answers.join('\n')).toContain('Shelves');
     expect(answers.join('\n')).not.toContain('Secret');
   });

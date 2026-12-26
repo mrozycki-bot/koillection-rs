@@ -46,6 +46,35 @@ pub async fn display_configuration_or_default(
     Ok(row.map(|row| row.to_dto()).unwrap_or_default())
 }
 
+/// The lists of entries that are not inside another one. Their settings belong to the user.
+#[derive(Debug, Clone, Copy)]
+pub enum RootList {
+    Collections,
+    Wishlists,
+    Albums,
+}
+
+/// The display configuration of a user's root collections, wishlists or albums.
+pub async fn root_configuration(
+    pool: &PgPool,
+    owner_id: &str,
+    list: RootList,
+) -> Result<DisplayConfigurationDto, ApiError> {
+    let column = match list {
+        RootList::Collections => "collections_display_configuration_id",
+        RootList::Wishlists => "wishlists_display_configuration_id",
+        RootList::Albums => "albums_display_configuration_id",
+    };
+    let config_id: Option<String> =
+        sqlx::query_scalar(&format!("SELECT {column} FROM koi_user WHERE id = $1"))
+            .bind(owner_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
+            .flatten();
+    display_configuration_or_default(pool, config_id.as_deref()).await
+}
+
 pub async fn insert_display_configuration(
     tx: &mut Transaction<'_, Postgres>,
     owner_id: &str,
