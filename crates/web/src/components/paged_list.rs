@@ -206,11 +206,16 @@ where
 {
     let state = use_state(|| LoadState::Loading);
     let reload = use_state(|| 0u32);
+    let last_reload = use_mut_ref(|| 0u32);
     {
         let state = state.clone();
-        use_effect_with((filters, page, *reload), move |(filters, page, _)| {
+        use_effect_with((filters, page, *reload), move |(filters, page, reload)| {
             let page = *page;
-            state.set(LoadState::Loading);
+            // The same page again keeps its entries, and with them the focus, until the answer
+            let is_reload = last_reload.replace(*reload) != *reload;
+            if !(is_reload && matches!(*state, LoadState::Ready(_))) {
+                state.set(LoadState::Loading);
+            }
             let loading = fetch(filters.clone(), page);
             spawn_page_task(async move {
                 let result = loading.await;

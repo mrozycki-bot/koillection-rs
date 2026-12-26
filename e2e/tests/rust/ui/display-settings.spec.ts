@@ -184,7 +184,7 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     await logIn();
     await page.goto(`/tags/${tag}`);
     const table = page.getByTestId('tag-items-list');
-    await expect(heads(table)).toHaveText(['', 'Name']);
+    await expect(heads(table)).toHaveText(['Name']);
     await expect(table.locator('tbody td')).toHaveText(['', 'Dune', '', 'Emma']);
     await expect(table.locator('img')).toHaveCount(1);
     await expect(table.locator('img')).toHaveAttribute('src', '/uploads/dune.png');

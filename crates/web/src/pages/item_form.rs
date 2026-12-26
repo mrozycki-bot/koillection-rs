@@ -1,9 +1,9 @@
 use koillection_shared::{
     extract_id_from_iri, BreadcrumbItem, CollectionDto, Feature, ItemAutocompleteItem, ItemDto,
-    ScrapeResultDto, TagAutocompleteItem, TagCreateRequest,
+    ScrapeResultDto, TagCreateRequest,
 };
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, KeyboardEvent};
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
@@ -27,17 +27,12 @@ use crate::components::marks::Chip;
 use crate::components::page_head::PageHead;
 use crate::components::scrape_panel::ScrapePanel;
 use crate::components::scraped_image::{view_scraped_image, UploadChoice};
+use crate::components::tag_input::{add_tag, SelectedTag, TagInput, TagInputIds};
 use crate::logic::datum_draft::NewField;
 use crate::logic::item_changes::{ItemInput, SavedItem};
 use crate::logic::new_visibility::NewVisibility;
 use crate::navigation::{entry_crumbs, Crumb};
 use crate::router::Route;
-
-#[derive(Clone, PartialEq, Eq)]
-struct SelectedTag {
-    id: Option<String>,
-    label: String,
-}
 
 #[derive(Clone, PartialEq, Eq)]
 struct SelectedRelatedItem {
@@ -246,7 +241,6 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
     let drafts = use_edited(|| data.drafts.clone());
     let selected_tags = use_edited(|| data.tags.clone());
     let tag_query = use_state(String::new);
-    let tag_suggestions = use_state(Vec::<TagAutocompleteItem>::new);
     let selected_related = use_state(|| data.related.clone());
     let related_query = use_state(String::new);
     let related_suggestions = use_state(Vec::<ItemAutocompleteItem>::new);
@@ -363,37 +357,6 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
         Route::Collections
     };
 
-    let add_tag = {
-        let selected_tags = selected_tags.clone();
-        let tag_query = tag_query.clone();
-        let tag_suggestions = tag_suggestions.clone();
-        Callback::from(move |tag: SelectedTag| {
-            if !tag.label.is_empty() {
-                selected_tags.edit(move |tags| {
-                    let exists = tags.iter().any(|t| {
-                        (t.id.is_some() && t.id == tag.id)
-                            || t.label.eq_ignore_ascii_case(&tag.label)
-                    });
-                    if !exists {
-                        tags.push(tag);
-                    }
-                });
-            }
-            tag_query.set(String::new());
-            tag_suggestions.set(Vec::new());
-        })
-    };
-    let add_typed_tag = {
-        let add_tag = add_tag.clone();
-        let tag_query = tag_query.clone();
-        Callback::from(move |()| {
-            add_tag.emit(SelectedTag {
-                id: None,
-                label: tag_query.trim().to_string(),
-            });
-        })
-    };
-
     let source_address = (*scraped_from_url).clone().or_else(|| {
         saved
             .as_ref()
@@ -424,92 +387,36 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
         })
     };
 
-    let on_tag_query = {
-        let tag_query = tag_query.clone();
-        let tag_suggestions = tag_suggestions.clone();
-        Callback::from(move |text: String| {
-            tag_query.set(text.clone());
-            let tag_suggestions = tag_suggestions.clone();
-            if text.trim().is_empty() {
-                tag_suggestions.set(Vec::new());
-            } else {
-                spawn_local(async move {
-                    if let Ok(found) = api::autocomplete_tags(text.trim()).await {
-                        tag_suggestions.set(found);
-                    }
-                });
-            }
-        })
-    };
     let view_tags = || {
-        let on_enter = add_typed_tag.clone();
+        let on_add = {
+            let selected_tags = selected_tags.clone();
+            Callback::from(move |tag: SelectedTag| selected_tags.edit(|tags| add_tag(tags, tag)))
+        };
+        let on_remove = {
+            let selected_tags = selected_tags.clone();
+            Callback::from(move |tag: SelectedTag| {
+                selected_tags.edit(move |tags| tags.retain(|t| *t != tag));
+            })
+        };
+        let on_text = {
+            let tag_query = tag_query.clone();
+            Callback::from(move |text| tag_query.set(text))
+        };
         html! {
-            <Field id="item-tags-input" label="Tags" optional=true>
-                if !selected_tags.is_empty() {
-                    <div class="chips" data-testid="item-selected-tags">
-                        { for selected_tags.iter().map(|t| {
-                            let tag = t.clone();
-                            let selected_tags = selected_tags.clone();
-                            html! {
-                                <Chip
-                                    key={t.label.clone()}
-                                    name={t.label.clone()}
-                                    on_remove={Callback::from(move |()| {
-                                        let tag = tag.clone();
-                                        selected_tags.edit(move |tags| tags.retain(|t| *t != tag));
-                                    })}
-                                >
-                                    { &t.label }
-                                </Chip>
-                            }
-                        }) }
-                    </div>
-                }
-                <div class="with-button">
-                    <input
-                        id="item-tags-input"
-                        type="text"
-                        autocomplete="off"
-                        placeholder="Type to find or create a tag"
-                        data-testid="item-tags-input"
-                        value={(*tag_query).clone()}
-                        oninput={on_tag_query.reform(|e: InputEvent| {
-                            e.target_unchecked_into::<HtmlInputElement>().value()
-                        })}
-                        onkeydown={Callback::from(move |e: KeyboardEvent| {
-                            if e.key() == "Enter" {
-                                e.prevent_default();
-                                on_enter.emit(());
-                            }
-                        })}
-                    />
-                    <Button
-                        onclick={add_typed_tag.reform(|_: MouseEvent| ())}
-                        test_id="item-tags-add-btn"
-                    >
-                        {"Add"}
-                    </Button>
-                </div>
-                if !tag_suggestions.is_empty() {
-                    <div class="suggestions" data-testid="item-tag-suggestions">
-                        { for tag_suggestions.iter().map(|s| {
-                            let tag = SelectedTag {
-                                id: Some(s.id.clone()),
-                                label: s.label.clone(),
-                            };
-                            html! {
-                                <Button
-                                    key={s.id.clone()}
-                                    small=true
-                                    onclick={add_tag.reform(move |_: MouseEvent| tag.clone())}
-                                >
-                                    { &s.label }
-                                </Button>
-                            }
-                        }) }
-                    </div>
-                }
-            </Field>
+            <TagInput
+                tags={(*selected_tags).clone()}
+                {on_add}
+                {on_remove}
+                text={(*tag_query).clone()}
+                {on_text}
+                optional=true
+                ids={TagInputIds {
+                    input: "item-tags-input",
+                    add: "item-tags-add-btn",
+                    selected: "item-selected-tags",
+                    suggestions: "item-tag-suggestions",
+                }}
+            />
         }
     };
 

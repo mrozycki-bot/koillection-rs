@@ -423,6 +423,21 @@ section:has(> .sh) {
   gap: 24px 18px;
 }
 
+.signs {
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+
+/* Dark ink on a transparent picture needs a light ground in both themes */
+.signs .cv {
+  aspect-ratio: 15 / 8;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.signs .cv > img {
+  object-fit: contain;
+}
+
 :is(.rounds, .items) > a {
   min-width: 0;
   color: var(--ink);
@@ -729,6 +744,48 @@ section:has(> .sh) {
 .entries .ac {
   width: 52px;
   text-align: right;
+}
+
+/* Tables without pictures. Their names are links with room for a finger. */
+.entries.names .nm > a,
+.dotted {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-height: none;
+  min-height: 44px;
+}
+
+.names .nm > small {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--mute);
+  font-size: 14.5px;
+  font-weight: 400;
+}
+
+.dot {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #0002;
+}
+
+.dot.empty {
+  box-shadow: inset 0 0 0 1.5px var(--field);
+}
+
+.share {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.share .meter {
+  flex: none;
+  width: 110px;
 }
 
 .go {
@@ -1394,6 +1451,26 @@ select.form-control,
   overflow-wrap: anywhere;
 }
 
+.with-button input[type="color"] {
+  flex: none;
+  width: 56px;
+  height: 46px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1.5px solid var(--field);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.with-button .digits {
+  max-width: 140px;
+}
+
+.lines {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .save-error:focus {
   outline: none;
 }
@@ -2009,6 +2086,12 @@ select:is(.vs, .condition) {
     column-gap: 14px;
     padding: 11px 0;
     border-bottom: 1px solid var(--line);
+  }
+
+  /* These have no pictures */
+  .entries.names tr {
+    grid-template-columns: 0 minmax(0, 1fr) auto;
+    column-gap: 0;
   }
 
   .entries td {

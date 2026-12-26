@@ -79,13 +79,6 @@ test.describe('@ui-partial-updates Saving a form changes only its own fields', (
     await page.getByTestId(`${prefix}-display-config-btn`).click();
   }
 
-  /** The form control next to a label that is not tied to it. */
-  const field = (page: Page, label: string) =>
-    page
-      .locator('.form-group')
-      .filter({ has: page.getByText(label, { exact: true }) })
-      .locator('input, select');
-
   /** The settings of one list in the dialog of a collection. */
   async function dialogPart(page: Page, list: 'Items' | 'Subcollections') {
     const form = page.getByTestId('collection-display-config-form');
@@ -189,27 +182,21 @@ test.describe('@ui-partial-updates Saving a form changes only its own fields', (
     const tag = await create('/api/tags', { label: 'space' });
     const roots = await read('/api/me/display-configurations');
     const tagSettings = await read(`${tag}/display-configuration`);
-    const labels = { heading: 'Heading', mode: 'Show as', sorting: 'Sort by' };
     const pages = [
-      { path: '/collections', prefix: 'root', id: roots.collections.id, labels },
-      { path: '/wishlists', prefix: 'wishlists', id: roots.wishlists.id, labels },
-      { path: '/albums', prefix: 'albums', id: roots.albums.id, labels },
+      { path: '/collections', prefix: 'root', id: roots.collections.id },
+      { path: '/wishlists', prefix: 'wishlists', id: roots.wishlists.id },
+      { path: '/albums', prefix: 'albums', id: roots.albums.id },
       { path: tag.replace('/api', ''), prefix: 'tag', id: tagSettings.id },
     ];
 
-    const oldLabels = { heading: 'Section Heading', mode: 'Display Mode', sorting: 'Sort By' };
-    for (const { path, prefix, id, labels } of pages) {
-      const { heading, mode, sorting } = labels ?? oldLabels;
-      const control = (label: string) =>
-        labels
-          ? page.getByTestId(`${prefix}-display-config-form`).getByLabel(label)
-          : field(page, label);
+    for (const { path, prefix, id } of pages) {
+      const form = page.getByTestId(`${prefix}-display-config-form`);
       const config = `/api/display-configurations/${id}`;
       expect((await client.patch(config, ITEMS_SETTINGS)).status()).toBe(200);
 
       await openSettings(page, path, prefix);
-      await expect(control(heading)).toHaveValue('Novels');
-      await control(mode).selectOption('list');
+      await expect(form.getByLabel('Heading')).toHaveValue('Novels');
+      await form.getByLabel('Show as').selectOption('list');
       await saveAndWait(page, config, () =>
         page.getByRole('button', { name: /^Save/ }).click()
       );
@@ -219,10 +206,10 @@ test.describe('@ui-partial-updates Saving a form changes only its own fields', (
       });
 
       await openSettings(page, path, prefix);
-      await expect(control(heading)).toHaveValue('Novels');
-      await control(heading).fill('');
-      await control(sorting).selectOption({ index: 1 });
-      await control(sorting).selectOption('');
+      await expect(form.getByLabel('Heading')).toHaveValue('Novels');
+      await form.getByLabel('Heading').fill('');
+      await form.getByLabel('Sort by').selectOption({ index: 1 });
+      await form.getByLabel('Sort by').selectOption('');
       await saveAndWait(page, config, () =>
         page.getByRole('button', { name: /^Save/ }).click()
       );

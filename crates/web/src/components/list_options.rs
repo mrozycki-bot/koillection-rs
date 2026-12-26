@@ -27,12 +27,16 @@ pub enum OptionsOf {
     SearchResults,
     RootWishlists,
     RootAlbums,
+    TagItems,
 }
 
 impl OptionsOf {
     /// Whether the entries have fields that can be columns.
     pub fn has_columns(&self) -> bool {
-        !matches!(self, Self::RootWishlists | Self::RootAlbums)
+        !matches!(
+            self,
+            Self::RootWishlists | Self::RootAlbums | Self::TagItems
+        )
     }
 }
 
@@ -83,7 +87,9 @@ pub fn use_available_columns(list: OptionsOf, chosen: &[String]) -> AvailableCol
                     }
                     OptionsOf::Items(id) => Some(api::fetch_items_available_columns(id).await),
                     OptionsOf::SearchResults => None,
-                    OptionsOf::RootWishlists | OptionsOf::RootAlbums => return,
+                    OptionsOf::RootWishlists | OptionsOf::RootAlbums | OptionsOf::TagItems => {
+                        return;
+                    }
                 };
                 // The types are needed only for sorting and for the results of a search
                 let fields = match &list {

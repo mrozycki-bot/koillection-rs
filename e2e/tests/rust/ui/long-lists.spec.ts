@@ -201,7 +201,7 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
     await expect(entries(page)).toHaveCount(2);
 
     for (const [path, api, empty] of [
-      ['/tags', /\/api\/tags\/usage/, 'No tags yet.'],
+      ['/tags', /\/api\/tags\/usage/, 'No tags yet'],
       ['/history', /\/api\/logs/, 'No history entries found.'],
       ['/loans', /\/api\/loans/, 'No active loans.'],
       ['/templates', /\/api\/templates/, 'No templates'],
@@ -378,12 +378,12 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
     await page.goto('/tags');
     const rows = page.getByTestId('tag-row');
     await expect(rows).toHaveCount(15);
-    await expect(page.getByRole('heading', { name: 'Tags (31)' })).toBeVisible();
-    await expect(rows.first().getByRole('cell')).toHaveText([
-      'Science fiction',
+    await expect(page.getByTestId('tags-page')).toContainText('31 tags');
+    await expect(rows.first().locator('td:not(.ac)')).toHaveText([
+      'Science fictionSpace & time',
       'Genre',
-      'Space & time',
-      '1 (33.33 %)',
+      '1',
+      '33.33 %',
     ]);
     await page.getByTestId('page-3').click();
     await expect(rows).toHaveCount(1);
@@ -398,6 +398,7 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
     await page.getByTestId('tags-search-input').fill('');
     await page.getByTestId('page-3').click();
     await expect(rows).toHaveCount(1);
+    await page.getByTestId('tags-menu').click();
     await page.getByTestId('delete-unused-tags-btn').click();
     await page.getByTestId('confirm-dialog-confirm').click();
     await expect(rows).toHaveCount(1);
@@ -427,6 +428,7 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
     await expect(entries(page)).toHaveCount(15);
     await page.getByTestId('page-next').click();
     await expect(entries(page)).toHaveText(['Entry 015']);
+    await page.getByTestId('tag-category-menu').click();
     await page.locator('[data-testid^="delete-tag-category-"]').click();
     await page.getByTestId('confirm-dialog-confirm').click();
     await expect(entries(page)).toHaveCount(15);

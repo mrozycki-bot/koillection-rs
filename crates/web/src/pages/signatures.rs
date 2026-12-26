@@ -1,89 +1,76 @@
 use koillection_shared::SignatureDto;
-use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
-use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::entry_grid::view_cover;
+use crate::components::form_state::use_load;
 use crate::components::layout::AppLayout;
-use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
+use crate::components::name_filter::{use_name_filter, view_no_match};
+use crate::components::nav_link::NavLink;
+use crate::components::page_head::PageHead;
+use crate::components::states::Empty;
+use crate::logic::name_filter::filter_by_name;
 use crate::router::Route;
 
 #[function_component(SignaturesPage)]
 pub fn signatures_page() -> Html {
-    let signatures = use_state(Vec::<SignatureDto>::new);
-    let loading = use_state(|| true);
-    let error = use_state(|| None::<String>);
-
-    {
-        let signatures = signatures.clone();
-        let loading = loading.clone();
-        let error = error.clone();
-        use_effect_with((), move |_| {
-            loading.set(true);
-            spawn_local(async move {
-                match api::fetch_signatures().await {
-                    Ok(list) => {
-                        signatures.set(list);
-                        error.set(None);
-                    }
-                    Err(err) => error.set(Some(err)),
-                }
-                loading.set(false);
-            });
-            || ()
-        });
-    }
+    let loader = use_load(api::fetch_signatures);
+    let filter = use_name_filter();
 
     html! {
         <AppLayout title="Signatures">
             <div data-testid="signatures-page">
-                <div class="page-header">
-                    <h1>{"Signatures"}</h1>
-                </div>
-
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error}>{ err }</Message>
-                }
-
-                if *loading {
-                    <Skeleton outline={Outline::Grid} label="Loading signatures..." />
-                } else if signatures.is_empty() {
-                    if error.is_none() {
-                        <Empty
-                            title="No signatures yet."
-                            text="Add a Signature datum to an item to see it here."
-                            test_id="signatures-empty"
-                        />
+                <PageHead title="Signatures" lead="Every signature you have added to an item.">
+                    if loader.ready().is_some_and(|signatures| signatures.len() > 1) {
+                        { filter.view("Filter signatures") }
                     }
-                } else {
-                    <div class="entity-grid" data-testid="signatures-grid">
-                        { for signatures.iter().map(|sig| {
-                            let thumb = sig.image_small_thumbnail.as_deref().or(sig.image.as_deref());
-                            let item_id = sig.item_id.clone();
+                </PageHead>
+                <section>
+                    { loader.view(|signatures| {
+                        let shown = filter_by_name(&signatures, |s| &s.item_name, filter.typed());
+                        if signatures.is_empty() {
                             html! {
-                                <Link<Route>
-                                    to={Route::ItemDetail { id: item_id }}
-                                    classes="entity-card"
-                                >
-                                    <div class="entity-card-cover" style="background-color: var(--soft); color: var(--mute);">
-                                        if let Some(img) = thumb {
-                                            <img loading="lazy" src={format!("/{img}")} alt={sig.item_name.clone()} />
-                                        } else {
-                                            <span>{"✍"}</span>
-                                        }
-                                    </div>
-                                    <div class="entity-card-body" data-testid={format!("signature-card-{}", sig.id)}>
-                                        <div class="entity-card-title">{ &sig.item_name }</div>
-                                        if let Some(ref lbl) = sig.label {
-                                            <div class="entity-card-meta">{ lbl }</div>
-                                        }
-                                    </div>
-                                </Link<Route>>
+                                <Empty
+                                    title="No signatures yet"
+                                    text="Add a field of the type Signature to an item."
+                                    test_id="signatures-empty"
+                                />
                             }
-                        }) }
-                    </div>
-                }
+                        } else if shown.is_empty() {
+                            view_no_match()
+                        } else {
+                            view_signatures(&shown)
+                        }
+                    }) }
+                </section>
             </div>
         </AppLayout>
+    }
+}
+
+fn view_signatures(signatures: &[SignatureDto]) -> Html {
+    html! {
+        <div class="items signs" data-testid="signatures-grid">
+            { for signatures.iter().map(|signature| {
+                let image = signature.image_small_thumbnail.as_deref();
+                html! {
+                    <NavLink
+                        key={signature.id.clone()}
+                        to={Route::ItemDetail { id: signature.item_id.clone() }}
+                        test_id={format!("signature-card-{}", signature.id)}
+                    >
+                        { view_cover(
+                            image.or(signature.image.as_deref()),
+                            &signature.item_name,
+                            None,
+                        ) }
+                        <b title={signature.item_name.clone()}>{ &signature.item_name }</b>
+                        if let Some(ref label) = signature.label {
+                            <small>{ label }</small>
+                        }
+                    </NavLink>
+                }
+            }) }
+        </div>
     }
 }

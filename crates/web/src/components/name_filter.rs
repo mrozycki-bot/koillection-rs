@@ -43,6 +43,10 @@ impl NameFilter {
 
     /// `placeholder` says what is filtered, e.g. `Filter this collection`.
     pub fn view(&self, placeholder: &'static str) -> Html {
+        self.view_with_test_id(placeholder, "name-filter")
+    }
+
+    pub fn view_with_test_id(&self, placeholder: &'static str, test_id: &'static str) -> Html {
         let oninput = {
             let typed = self.typed.clone();
             Callback::from(move |e: InputEvent| {
@@ -57,7 +61,7 @@ impl NameFilter {
                     type="search"
                     {placeholder}
                     aria-label="Filter by name"
-                    data-testid="name-filter"
+                    data-testid={test_id}
                     value={(*self.typed).clone()}
                     {oninput}
                 />

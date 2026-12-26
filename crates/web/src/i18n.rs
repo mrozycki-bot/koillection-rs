@@ -27,6 +27,7 @@ pub enum Counted {
     Copies,
     Wishes,
     Photos,
+    Tags,
 }
 
 /// A number with its noun, e.g. `1 item` or `1,240 items`.
@@ -47,6 +48,8 @@ pub fn count_text(locale: &str, counted: Counted, count: i64) -> String {
         (Counted::Wishes, false) => "counter.wishes",
         (Counted::Photos, true) => "counter.photo",
         (Counted::Photos, false) => "counter.photos",
+        (Counted::Tags, true) => "counter.tag",
+        (Counted::Tags, false) => "counter.tags",
     };
     format!("{} {}", format_count(count), t(locale, key))
 }
@@ -113,6 +116,8 @@ fn translate_fr(key: &str) -> Option<&'static str> {
         "counter.wishes" => "souhaits",
         "counter.photo" => "photo",
         "counter.photos" => "photos",
+        "counter.tag" => "étiquette",
+        "counter.tags" => "étiquettes",
         "counter.collection" => "collection",
         "counter.collections" => "collections",
         _ => return None,
@@ -166,6 +171,8 @@ fn translate_en(key: &'static str) -> &'static str {
         "counter.wishes" => "wishes",
         "counter.photo" => "photo",
         "counter.photos" => "photos",
+        "counter.tag" => "tag",
+        "counter.tags" => "tags",
         "counter.collection" => "collection",
         "counter.collections" => "collections",
         _ => key,

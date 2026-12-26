@@ -323,20 +323,28 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
     );
 
     const tagId = await create('/api/tags', { label: 'Retro' });
-    await expectConfirmation(`/tags/${tagId}`, 'delete-tag-btn', 'Retro', `/api/tags/${tagId}`);
+    await expectConfirmation(
+      `/tags/${tagId}`,
+      'delete-tag-btn',
+      'Retro',
+      `/api/tags/${tagId}`,
+      'tag-menu'
+    );
     await create('/api/tags', { label: 'Unused' });
     await expectConfirmation(
       '/tags',
       'delete-unused-tags-btn',
       '1 unused tag',
-      '/api/tags/unused'
+      '/api/tags/unused',
+      'tags-menu'
     );
     const categoryId = await create('/api/tag_categories', { label: 'Genre', color: '3366ff' });
     await expectConfirmation(
       '/tag-categories',
       `delete-tag-category-${categoryId}`,
       'Genre',
-      `/api/tag_categories/${categoryId}`
+      `/api/tag_categories/${categoryId}`,
+      'tag-category-menu'
     );
 
     const templateId = await create('/api/templates', { name: 'Book Template' });

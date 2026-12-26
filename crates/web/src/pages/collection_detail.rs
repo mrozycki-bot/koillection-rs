@@ -11,6 +11,7 @@ use crate::auth::use_preferences;
 use crate::components::button::{Button, ButtonKind, LinkButton};
 use crate::components::collection_totals::{view_count_facts, view_price_facts};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::dialog::Dialog;
 use crate::components::display_dialog::{DisplayDialog, DisplayPart, ModeSwitch};
 use crate::components::entry_grid::{view_collection_grid, view_cover, view_item_grid};
 use crate::components::entry_table::{EntryRow, EntryTable};
@@ -33,6 +34,7 @@ use crate::i18n::Counted;
 use crate::logic::display_settings::{changed_mode_patch, ListOptions};
 use crate::logic::table_sort::TableSort;
 use crate::navigation::{entry_crumbs, Crumb};
+use crate::pages::batch_tagging::BatchTaggingForm;
 use crate::pages::collections::{delete_collection_request, render_collections_list};
 use crate::pages::item_detail::delete_item_request;
 use crate::router::{ParentQuery, Route};
@@ -110,6 +112,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
     let error = use_state(|| None::<String>);
     let mode_error = use_state(|| None::<String>);
     let show_config = use_state(|| false);
+    let tagging = use_state(|| false);
     let saving = use_state(|| false);
     let save_error = use_state(|| None::<String>);
     let reload_trigger = use_state(|| 0u32);
@@ -389,6 +392,10 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
         parent: Some(col_id.clone()),
     };
 
+    let set_tagging = |open: bool| {
+        let tagging = tagging.clone();
+        Callback::from(move |()| tagging.set(open))
+    };
     let view_head = |col: &CollectionDto| {
         let mut facts = Vec::new();
         if let Some(totals) = &*totals {
@@ -446,12 +453,13 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                         </NavLink>
                     </IfFeature>
                     <IfFeature feature={Feature::Tags}>
-                        <NavLink
-                            to={Route::CollectionBatchTagging { id: col_id.clone() }}
-                            test_id="batch-tagging-btn"
+                        <button
+                            type="button"
+                            onclick={set_tagging(true).reform(|_: MouseEvent| ())}
+                            data-testid="batch-tagging-btn"
                         >
                             { Icon::Tag }{"Tag all items"}
-                        </NavLink>
+                        </button>
                     </IfFeature>
                     <hr />
                     <button
@@ -627,6 +635,22 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                 } else {
                     <Skeleton outline={Outline::Grid} label="Loading collection..." />
                 }
+                <Dialog
+                    id="tagging"
+                    open={*tagging}
+                    title="Tag all items"
+                    on_close={set_tagging(false)}
+                    test_id="batch-tagging-dialog"
+                >
+                    if let Some(col) = (*collection).as_ref().filter(|_| *tagging) {
+                        <BatchTaggingForm
+                            collection={col.clone()}
+                            in_dialog=true
+                            on_saved={set_tagging(false)}
+                            on_cancel={set_tagging(false)}
+                        />
+                    }
+                </Dialog>
                 <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>

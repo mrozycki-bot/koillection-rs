@@ -3,6 +3,7 @@
 use web_sys::{HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
+use super::button::Button;
 use super::form::{use_field_errors, view_field_error};
 
 /// Ids of the help and the error of the field `id`, for `aria-describedby`.
@@ -248,6 +249,16 @@ pub struct SaveBarProps {
 #[function_component(SaveBar)]
 pub fn save_bar(props: &SaveBarProps) -> Html {
     html! { <div class="save">{ props.children.clone() }</div> }
+}
+
+/// The buttons of a form that is used on a page and in a dialog.
+pub fn view_form_buttons(save: Html, on_cancel: Callback<MouseEvent>, in_dialog: bool) -> Html {
+    let cancel = html! { <Button onclick={on_cancel}>{"Cancel"}</Button> };
+    if in_dialog {
+        html! { <div class="act">{ cancel }{ save }</div> }
+    } else {
+        html! { <SaveBar>{ save }{ cancel }</SaveBar> }
+    }
 }
 
 #[cfg(test)]

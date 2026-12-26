@@ -124,7 +124,7 @@ impl OptionsOf {
                 ),
                 ("createdAt", "Date added"),
             ],
-            Self::Items(_) => &[
+            Self::Items(_) | Self::TagItems => &[
                 ("", "Name"),
                 (ReservedLabel::QUANTITY, "Quantity"),
                 ("createdAt", "Date added"),
@@ -194,6 +194,7 @@ fn part_fields(props: &PartFieldsProps) -> Html {
     let switches = match list {
         OptionsOf::Items(_) | OptionsOf::SearchResults => &[VISIBILITY, ACTIONS, QUANTITIES][..],
         OptionsOf::RootWishlists | OptionsOf::RootAlbums => &[VISIBILITY, ACTIONS],
+        OptionsOf::TagItems => &[],
         OptionsOf::RootCollections | OptionsOf::Subcollections(_) => {
             &[VISIBILITY, ACTIONS, CHILDREN, ITEMS]
         }
@@ -245,6 +246,7 @@ fn part_fields(props: &PartFieldsProps) -> Html {
                     </SelectField>
                 }
             </div>
+            if !switches.is_empty() {
             <fieldset class="group">
                 <legend>{"In the list"}</legend>
                 { for switches.iter().map(|&(label, field)| html! {
@@ -257,6 +259,7 @@ fn part_fields(props: &PartFieldsProps) -> Html {
                     />
                 }) }
             </fieldset>
+            }
             if list.has_columns() {
                 <fieldset class="group">
                     <legend>{"Columns"}</legend>

@@ -2,18 +2,23 @@ use koillection_shared::{
     tag_category_iri, TagCategoryDto, TagCreateRequest, TagDto, TagUpdateRequest,
 };
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
+use web_sys::File;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{Button, ButtonKind, LinkButton};
+use crate::components::drop_area::{DropArea, IMAGE_FORMATS, IMAGE_TYPES};
+use crate::components::field::{visibility_options, Checkbox, SaveBar, SelectField, TextField};
+use crate::components::form::{Form, SaveError};
 use crate::components::form_state::{
     image_error, list_or_warning, unlisted_option, use_load, use_page_open, view_warnings,
     UNLISTED_ENTRY,
 };
 use crate::components::layout::AppLayout;
-use crate::components::states::{Message, MessageKind};
+use crate::components::page_head::PageHead;
 use crate::logic::changes::{changed, changed_link, changed_text, link, linked_id, non_blank};
+use crate::navigation::Crumb;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -50,13 +55,22 @@ pub fn tag_form_page(props: &TagFormProps) -> Html {
         use_load(move || load_form(id.clone()))
     };
     let title = if props.id.is_some() {
-        "Edit Tag"
+        "Edit tag"
     } else {
-        "Add Tag"
+        "Add tag"
     };
 
+    let saved = loader.ready().and_then(|data| data.saved.as_ref());
+    let crumbs = saved.map(|tag| {
+        let route = Route::TagDetail { id: tag.id.clone() };
+        vec![
+            Crumb::page("nav.tags", Route::Tags),
+            Crumb::entry(tag.label.clone(), route),
+        ]
+    });
+
     html! {
-        <AppLayout {title}>
+        <AppLayout {title} {crumbs}>
             { loader.view(|data| html! { <TagForm data={(*data).clone()} /> }) }
         </AppLayout>
     }
@@ -99,8 +113,7 @@ fn tag_form(props: &TagFormInnerProps) -> Html {
         let submitting = submitting.clone();
         let error = error.clone();
 
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
+        Callback::from(move |()| {
             submitting.set(true);
             error.set(None);
 
@@ -165,161 +178,109 @@ fn tag_form(props: &TagFormInnerProps) -> Html {
     };
 
     let heading = if saved.is_some() {
-        "Edit Tag"
+        "Edit tag"
     } else {
-        "Add Tag"
+        "Add tag"
     };
     let existing_image = saved.as_ref().and_then(|saved| saved.image.as_ref());
 
+    // Back to where the form was opened
+    let cancel_route = match &data.saved {
+        Some(saved) => Route::TagDetail {
+            id: saved.id.clone(),
+        },
+        None => Route::Tags,
+    };
+    let set = |state: &UseStateHandle<String>| {
+        let state = state.clone();
+        Callback::from(move |text: String| state.set(text))
+    };
+
     html! {
         <>
+            <PageHead title={heading} />
             { view_warnings(&data.warnings) }
-            <div class="card">
-                <h1>{ heading }</h1>
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error} test_id="tag-form-error">{ err }</Message>
-                }
-                <form onsubmit={on_submit} data-testid="tag-form">
-                    <div class="form-group">
-                        <label for="tag-label">{"Label"}</label>
-                        <input
-                            id="tag-label"
-                            type="text"
-                            required=true
-                            data-testid="tag-label-input"
-                            value={(*label).clone()}
-                            oninput={{
-                                let label = label.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    label.set(input.value());
-                                })
-                            }}
+            if let Some(ref err) = *error {
+                <SaveError text={err.clone()} test_id="tag-form-error" />
+            }
+            <Form onsubmit={on_submit} test_id="tag-form">
+                <TextField
+                    id="tag-label"
+                    label="Label"
+                    required=true
+                    value={(*label).clone()}
+                    oninput={set(&label)}
+                    test_id="tag-label-input"
+                />
+                <div class="g2">
+                    <SelectField
+                        id="tag-category"
+                        label="Category"
+                        value={(*category_id).clone()}
+                        onchange={set(&category_id)}
+                        test_id="tag-category-select"
+                    >
+                        <option value="" selected={category_id.is_empty()}>{"No category"}</option>
+                        { unlisted_option(
+                            category_id.as_str(),
+                            data.categories.iter().map(|entry| entry.id.as_str()),
+                            UNLISTED_ENTRY,
+                        ) }
+                        { for data.categories.iter().map(|entry| html! {
+                            <option value={entry.id.clone()} selected={*category_id == entry.id}>
+                                { &entry.label }
+                            </option>
+                        }) }
+                    </SelectField>
+                    <SelectField
+                        id="tag-visibility"
+                        label="Visibility"
+                        value={(*visibility).clone()}
+                        onchange={set(&visibility)}
+                        test_id="tag-visibility-select"
+                    >
+                        { visibility_options(&visibility) }
+                    </SelectField>
+                </div>
+                <TextField
+                    id="tag-description"
+                    label="Description"
+                    kind="textarea"
+                    optional=true
+                    value={(*description).clone()}
+                    oninput={set(&description)}
+                    test_id="tag-description-input"
+                />
+                <DropArea
+                    id="tag-image"
+                    label="Image"
+                    accept={IMAGE_TYPES}
+                    formats={IMAGE_FORMATS}
+                    current={existing_image.map(|image| format!("/{image}"))}
+                    onfile={Callback::from(move |file| selected_file.set(file))}
+                    test_id="tag-image-input"
+                >
+                    if existing_image.is_some() {
+                        <Checkbox
+                            label="Delete current image"
+                            checked={*delete_image}
+                            onchange={Callback::from(move |on| delete_image.set(on))}
+                            test_id="tag-delete-image"
                         />
-                    </div>
-
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="tag-category">{"Category"}</label>
-                            <select
-                                id="tag-category"
-                                data-testid="tag-category-select"
-                                value={(*category_id).clone()}
-                                onchange={{
-                                    let category_id = category_id.clone();
-                                    Callback::from(move |e: Event| {
-                                        let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        category_id.set(sel.value());
-                                    })
-                                }}
-                            >
-                                <option value="" selected={category_id.is_empty()}>{"None"}</option>
-                                { unlisted_option(
-                                    category_id.as_str(),
-                                    data.categories.iter().map(|entry| entry.id.as_str()),
-                                    UNLISTED_ENTRY,
-                                ) }
-                                { for data.categories.iter().map(|c| {
-                                    let cid = c.id.clone();
-                                    let selected = *category_id == cid;
-                                    html! {
-                                        <option value={cid} selected={selected}>{ &c.label }</option>
-                                    }
-                                }) }
-                            </select>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="tag-visibility">{"Visibility"}</label>
-                            <select
-                                id="tag-visibility"
-                                data-testid="tag-visibility-select"
-                                value={(*visibility).clone()}
-                                onchange={{
-                                    let visibility = visibility.clone();
-                                    Callback::from(move |e: Event| {
-                                        let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        visibility.set(sel.value());
-                                    })
-                                }}
-                            >
-                                <option value="public" selected={*visibility == "public"}>{"Public"}</option>
-                                <option value="internal" selected={*visibility == "internal"}>{"Internal"}</option>
-                                <option value="private" selected={*visibility == "private"}>{"Private"}</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="tag-description">{"Description"}</label>
-                        <textarea
-                            id="tag-description"
-                            rows="3"
-                            data-testid="tag-description-input"
-                            value={(*description).clone()}
-                            oninput={{
-                                let description = description.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let ta: HtmlTextAreaElement = e.target_unchecked_into();
-                                    description.set(ta.value());
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div class="form-group">
-                        <label for="tag-image">{"Image"}</label>
-                        <input
-                            id="tag-image"
-                            type="file"
-                            accept="image/*"
-                            data-testid="tag-image-input"
-                            onchange={{
-                                let selected_file = selected_file.clone();
-                                Callback::from(move |e: Event| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    let file = input.files().and_then(|fl| fl.get(0));
-                                    selected_file.set(file);
-                                })
-                            }}
-                        />
-                    </div>
-
-                    if let Some(img) = existing_image {
-                        <div class="form-group">
-                            <img src={format!("/{img}")} alt="Current tag" style="max-width:160px;border-radius:6px;display:block;margin-bottom:0.5rem;" />
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={*delete_image}
-                                    onchange={{
-                                        let delete_image = delete_image.clone();
-                                        Callback::from(move |e: Event| {
-                                            let input: HtmlInputElement = e.target_unchecked_into();
-                                            delete_image.set(input.checked());
-                                        })
-                                    }}
-                                />
-                                {"Delete current image"}
-                            </label>
-                        </div>
                     }
-
-                    <div class="form-actions">
-                        <button
-                            type="submit"
-                            class="btn btn-primary"
-                            disabled={*submitting}
-                            data-testid="tag-submit"
-                        >
-                            { if *submitting { "Saving..." } else { "Save Tag" } }
-                        </button>
-                        <Link<Route> to={Route::Tags} classes="btn btn-secondary">
-                            {"Cancel"}
-                        </Link<Route>>
-                    </div>
-                </form>
-            </div>
+                </DropArea>
+                <SaveBar>
+                    <Button
+                        kind={ButtonKind::Main}
+                        submit=true
+                        busy={*submitting}
+                        test_id="tag-submit"
+                    >
+                        { if *submitting { "Saving..." } else { "Save tag" } }
+                    </Button>
+                    <LinkButton to={cancel_route}>{"Cancel"}</LinkButton>
+                </SaveBar>
+            </Form>
         </>
     }
 }

@@ -57,6 +57,26 @@ pub fn unused_tags_text(unused: &UnusedTagsDto) -> String {
     }
 }
 
+/// `None` as long as the number of items is not known.
+pub fn tag_text(items: Option<i64>) -> String {
+    match items {
+        Some(0) => "No item has this tag.".to_string(),
+        Some(1) => "1 item loses this tag. The item stays.".to_string(),
+        Some(items) => format!("{items} items lose this tag. The items stay."),
+        None => "All items lose this tag. The items stay.".to_string(),
+    }
+}
+
+/// `None` if the number of tags is not known.
+pub fn tag_category_text(tags: Option<usize>) -> String {
+    match tags {
+        Some(0) => "No tag is in it.".to_string(),
+        Some(1) => "Its tag stays, without a category.".to_string(),
+        Some(tags) => format!("Its {tags} tags stay, without a category."),
+        None => "Its tags stay, without a category.".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +128,30 @@ mod tests {
         assert_eq!(collection_text(0, 0), "This collection is empty.");
         assert_eq!(wishlist_text(0, 0), "This wishlist is empty.");
         assert_eq!(album_text(0, 0), "This album is empty.");
+    }
+
+    #[test]
+    fn tags_and_categories_name_what_loses_them() {
+        assert_eq!(tag_text(Some(0)), "No item has this tag.");
+        assert_eq!(tag_text(Some(1)), "1 item loses this tag. The item stays.");
+        assert_eq!(
+            tag_text(Some(34)),
+            "34 items lose this tag. The items stay."
+        );
+        assert_eq!(tag_text(None), "All items lose this tag. The items stay.");
+        assert_eq!(tag_category_text(Some(0)), "No tag is in it.");
+        assert_eq!(
+            tag_category_text(Some(1)),
+            "Its tag stays, without a category."
+        );
+        assert_eq!(
+            tag_category_text(Some(2)),
+            "Its 2 tags stay, without a category."
+        );
+        assert_eq!(
+            tag_category_text(None),
+            "Its tags stay, without a category."
+        );
     }
 
     #[test]

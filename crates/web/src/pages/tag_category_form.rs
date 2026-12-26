@@ -1,25 +1,31 @@
 use koillection_shared::{TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, HtmlTextAreaElement};
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{Button, ButtonKind};
+use crate::components::field::{view_form_buttons, Field, TextField};
+use crate::components::form::{Form, SaveError};
 use crate::components::form_state::{use_load, use_page_open};
 use crate::components::layout::AppLayout;
-use crate::components::states::{Message, MessageKind};
+use crate::components::page_head::PageHead;
 use crate::logic::changes::{changed, changed_color, changed_text, non_blank};
 use crate::pages::tag_categories::css_hex_color;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
-pub struct TagCategoryFormProps {
+pub struct TagCategoryFormPageProps {
     #[prop_or_default]
     pub id: Option<String>,
 }
 
+/// The form with an address of its own. The page of all categories shows it in a dialog.
 #[function_component(TagCategoryFormPage)]
-pub fn tag_category_form_page(props: &TagCategoryFormProps) -> Html {
+pub fn tag_category_form_page(props: &TagCategoryFormPageProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let page_open = use_page_open();
     let loader = {
         let id = props.id.clone();
         use_load(move || {
@@ -33,56 +39,62 @@ pub fn tag_category_form_page(props: &TagCategoryFormProps) -> Html {
         })
     };
     let title = if props.id.is_some() {
-        "Edit Tag Category"
+        "Edit category"
     } else {
-        "Add Tag Category"
+        "Add category"
     };
+    let on_done = Callback::from(move |()| {
+        if page_open.get() {
+            navigator.push(&Route::TagCategories);
+        }
+    });
 
     html! {
         <AppLayout {title}>
             { loader.view(|tag_category| html! {
-                <TagCategoryForm tag_category={(*tag_category).clone()} />
+                <>
+                    <PageHead {title} />
+                    <TagCategoryForm
+                        tag_category={(*tag_category).clone()}
+                        on_saved={on_done.clone()}
+                        on_cancel={on_done}
+                    />
+                </>
             }) }
         </AppLayout>
     }
 }
 
 #[derive(Properties, PartialEq)]
-struct TagCategoryFormInnerProps {
+pub struct TagCategoryFormProps {
     /// `None` for a new tag category.
-    tag_category: Option<TagCategoryDto>,
+    pub tag_category: Option<TagCategoryDto>,
+    #[prop_or_default]
+    pub in_dialog: bool,
+    pub on_saved: Callback<()>,
+    pub on_cancel: Callback<()>,
 }
 
 #[function_component(TagCategoryForm)]
-fn tag_category_form(props: &TagCategoryFormInnerProps) -> Html {
-    let navigator = use_navigator().expect("Navigator must be available");
-    let page_open = use_page_open();
+pub fn tag_category_form(props: &TagCategoryFormProps) -> Html {
     let initial = |get: fn(&TagCategoryDto) -> &str, default: &str| {
         props.tag_category.as_ref().map_or(default, get).to_string()
     };
-
-    let saved = use_state(|| props.tag_category.clone());
     let label = use_state(|| initial(|c| &c.label, ""));
     let description = use_state(|| initial(|c| c.description.as_deref().unwrap_or_default(), ""));
-    let color = use_state(|| {
-        props
-            .tag_category
-            .as_ref()
-            .map_or_else(|| "#3366ff".to_string(), |c| css_hex_color(&c.color))
-    });
+    let color = use_state(|| css_hex_color(&initial(|c| &c.color, "3366ff")));
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
     let on_submit = {
-        let saved = saved.clone();
+        let saved = props.tag_category.clone();
         let label = label.clone();
         let description = description.clone();
         let color = color.clone();
         let submitting = submitting.clone();
         let error = error.clone();
-
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
+        let on_saved = props.on_saved.clone();
+        Callback::from(move |()| {
             submitting.set(true);
             error.set(None);
 
@@ -92,31 +104,25 @@ fn tag_category_form(props: &TagCategoryFormInnerProps) -> Html {
             let color = color.clone();
             let submitting = submitting.clone();
             let error = error.clone();
-            let navigator = navigator.clone();
-            let page_open = page_open.clone();
-
+            let on_saved = on_saved.clone();
             spawn_local(async move {
-                let save = async {
-                    let tag_category = if let Some(ref old) = *saved {
-                        let req = TagCategoryUpdateRequest {
-                            label: changed(&old.label, &*label),
-                            description: changed_text(old.description.as_deref(), &description),
-                            color: changed_color(&css_hex_color(&old.color), &color),
-                        };
-                        api::update_tag_category(&old.id, &req).await?
-                    } else {
-                        let req = TagCategoryCreateRequest {
-                            label: (*label).clone(),
-                            description: non_blank(&description),
-                            color: non_blank(&color),
-                        };
-                        api::create_tag_category(&req).await?
+                let result = if let Some(ref old) = saved {
+                    let req = TagCategoryUpdateRequest {
+                        label: changed(&old.label, &*label),
+                        description: changed_text(old.description.as_deref(), &description),
+                        color: changed_color(&css_hex_color(&old.color), &color),
                     };
-                    Ok::<_, String>(tag_category)
+                    api::update_tag_category(&old.id, &req).await
+                } else {
+                    let req = TagCategoryCreateRequest {
+                        label: (*label).clone(),
+                        description: non_blank(&description),
+                        color: non_blank(&color),
+                    };
+                    api::create_tag_category(&req).await
                 };
-                match save.await {
-                    Ok(_) if page_open.get() => navigator.push(&Route::TagCategories),
-                    Ok(_) => {}
+                match result {
+                    Ok(_) => on_saved.emit(()),
                     Err(err) => {
                         error.set(Some(err));
                         submitting.set(false);
@@ -125,105 +131,71 @@ fn tag_category_form(props: &TagCategoryFormInnerProps) -> Html {
             });
         })
     };
-
-    let heading = if saved.is_some() {
-        "Edit Tag Category"
-    } else {
-        "Add Tag Category"
+    let on_color = {
+        let color = color.clone();
+        Callback::from(move |e: InputEvent| {
+            color.set(e.target_unchecked_into::<HtmlInputElement>().value());
+        })
     };
 
     html! {
         <>
-            <div class="card">
-                <h1>{ heading }</h1>
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error} test_id="tag-category-form-error">{ err }</Message>
-                }
-                <form onsubmit={on_submit} data-testid="tag-category-form">
-                    <div class="form-group">
-                        <label for="tag-category-label">{"Label"}</label>
+            if let Some(ref err) = *error {
+                <SaveError text={err.clone()} test_id="tag-category-form-error" />
+            }
+            <Form onsubmit={on_submit} test_id="tag-category-form">
+                <TextField
+                    id="tag-category-label"
+                    label="Label"
+                    required=true
+                    value={(*label).clone()}
+                    oninput={Callback::from(move |text| label.set(text))}
+                    test_id="tag-category-label-input"
+                />
+                <Field id="tag-category-color" label="Color">
+                    <div class="with-button">
                         <input
-                            id="tag-category-label"
+                            id="tag-category-color"
+                            type="color"
+                            data-testid="tag-category-color-input"
+                            value={(*color).clone()}
+                            oninput={on_color.clone()}
+                        />
+                        <input
                             type="text"
-                            required=true
-                            data-testid="tag-category-label-input"
-                            value={(*label).clone()}
-                            oninput={{
-                                let label = label.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    label.set(input.value());
-                                })
-                            }}
+                            class="digits"
+                            aria-label="Color as hexadecimal digits"
+                            data-testid="tag-category-color-text"
+                            value={(*color).clone()}
+                            placeholder="#3366ff"
+                            oninput={on_color}
                         />
                     </div>
-
-                    <div class="form-group">
-                        <label for="tag-category-color">{"Color"}</label>
-                        <div style="display:flex;align-items:center;gap:0.75rem;">
-                            <input
-                                id="tag-category-color"
-                                type="color"
-                                data-testid="tag-category-color-input"
-                                value={(*color).clone()}
-                                oninput={{
-                                    let color = color.clone();
-                                    Callback::from(move |e: InputEvent| {
-                                        let input: HtmlInputElement = e.target_unchecked_into();
-                                        color.set(input.value());
-                                    })
-                                }}
-                                style="width:52px;height:38px;padding:2px;cursor:pointer;"
-                            />
-                            <input
-                                type="text"
-                                data-testid="tag-category-color-text"
-                                value={(*color).clone()}
-                                placeholder="#3366ff"
-                                oninput={{
-                                    let color = color.clone();
-                                    Callback::from(move |e: InputEvent| {
-                                        let input: HtmlInputElement = e.target_unchecked_into();
-                                        color.set(input.value());
-                                    })
-                                }}
-                                style="max-width:140px;"
-                            />
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="tag-category-description">{"Description"}</label>
-                        <textarea
-                            id="tag-category-description"
-                            rows="3"
-                            data-testid="tag-category-description-input"
-                            value={(*description).clone()}
-                            oninput={{
-                                let description = description.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let ta: HtmlTextAreaElement = e.target_unchecked_into();
-                                    description.set(ta.value());
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div class="form-actions">
-                        <button
-                            type="submit"
-                            class="btn btn-primary"
-                            disabled={*submitting}
-                            data-testid="tag-category-submit"
+                </Field>
+                <TextField
+                    id="tag-category-description"
+                    label="Description"
+                    kind="textarea"
+                    optional=true
+                    value={(*description).clone()}
+                    oninput={Callback::from(move |text| description.set(text))}
+                    test_id="tag-category-description-input"
+                />
+                { view_form_buttons(
+                    html! {
+                        <Button
+                            kind={ButtonKind::Main}
+                            submit=true
+                            busy={*submitting}
+                            test_id="tag-category-submit"
                         >
-                            { if *submitting { "Saving..." } else { "Save Category" } }
-                        </button>
-                        <Link<Route> to={Route::TagCategories} classes="btn btn-secondary">
-                            {"Cancel"}
-                        </Link<Route>>
-                    </div>
-                </form>
-            </div>
+                            { if *submitting { "Saving..." } else { "Save category" } }
+                        </Button>
+                    },
+                    props.on_cancel.reform(|_: MouseEvent| ()),
+                    props.in_dialog,
+                ) }
+            </Form>
         </>
     }
 }
