@@ -230,7 +230,12 @@ test.describe('@ui-features Switched-off features', () => {
       ['signs', '/statistics', 'statistics-counters', 'statistics-signs'],
     ];
     for (const [feature, url, always, button] of buttons) {
-      await page.goto(url);
+      // The page of a collection has these buttons in a menu
+      const open = async () => {
+        await page.goto(url);
+        if (url === collectionPage) await page.getByTestId('collection-menu').click();
+      };
+      await open();
       await expect(page.getByTestId(button), `${url}: ${button}`).toBeVisible();
       await setUserFeatures('alice', [feature], false);
       await page.goto(url);
@@ -303,7 +308,7 @@ test.describe('@ui-features Switched-off features', () => {
     await page.goto(search.replace('advanced-searches', 'advanced-item-search'));
     await expect(types).toHaveValue('tag');
     await expect(condition.first().locator('select').last()).toHaveValue(id(tag));
-    const results = page.getByTestId('advanced-search-results').locator('.entity-card-title');
+    const results = page.getByTestId('advanced-search-results').locator('.items b');
     await expect(results).toHaveText(['Dune']);
     await page.getByRole('button', { name: '+ Add Filter' }).click();
     await expect(condition.last().locator('select').nth(1).locator('option')).toHaveText([

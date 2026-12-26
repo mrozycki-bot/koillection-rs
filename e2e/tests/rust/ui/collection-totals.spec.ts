@@ -41,7 +41,7 @@ test.describe('@ui-collection-totals Counters, price totals and the name filter'
 
   const field = (page: Page) => page.getByRole('searchbox', { name: 'Filter by name' });
   const counters = (page: Page) => page.getByTestId('collection-counters').locator('span');
-  const cards = (page: Page) => page.locator('.entity-card-title, .entity-card .card-title');
+  const cards = (page: Page) => page.locator('.rounds b, .items b, .entity-card .card-title');
   const noMatch = (page: Page) => page.getByTestId('name-filter-empty');
 
   /** "Main" with two items, and "Shelf" below it with an own subcollection and two items. */
@@ -65,22 +65,22 @@ test.describe('@ui-collection-totals Counters, price totals and the name filter'
   test('headers, cards and totals count nested entries @ui-collection-totals', async ({ page }) => {
     const { main, shelf, box } = await addMain();
     await logIn(page);
-    await expect(counters(page)).toHaveText(['4 items', '3 collections']);
+    await expect(counters(page)).toHaveText(['1 collection', '2 subcollections', '4 items']);
     await expect(page.getByTestId(`collection-card-${main}`)).toContainText('4 items');
 
     await page.goto(`/collections/${main}`);
-    await expect(counters(page)).toHaveText(['4 items', '2 collections']);
+    await expect(counters(page)).toHaveText(['4 items', '2 subcollections']);
     await expect(page.getByTestId(`collection-card-${shelf}`)).toContainText('2 items');
     const totals = page.getByTestId('price-totals');
-    await expect(totals.locator('.datum-label')).toHaveText(['Paid', 'Worth']);
-    await expect(totals.locator('.datum-value')).toHaveText(['€0.30 + $1,234.50', '€9.00']);
+    await expect(totals.locator('.total-label')).toHaveText(['Paid', 'Worth']);
+    await expect(totals.locator('.total-value')).toHaveText(['€0.30 + $1,234.50', '€9.00']);
 
     await page.goto(`/collections/${shelf}`);
-    await expect(counters(page)).toHaveText(['2 items', '1 collection']);
+    await expect(counters(page)).toHaveText(['2 items', '1 subcollection']);
     await expect(page.getByTestId(`collection-card-${box}`)).toContainText('1 item');
     await client.patch('/api/me', { locale: 'fr' });
     await page.goto(`/collections/${box}`);
-    await expect(counters(page)).toHaveText(['1 objet', '0 collection']);
+    await expect(counters(page)).toHaveText(['1 objet', '0 sous-collection']);
   });
 
   test('visitors see only what they may count @ui-collection-totals', async ({ page }) => {
@@ -117,12 +117,12 @@ test.describe('@ui-collection-totals Counters, price totals and the name filter'
     await page.getByRole('button', { name: 'Delete Dune' }).click();
     await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(page.getByTestId(`item-row-${items[1]}`)).toHaveCount(0);
-    await expect(counters(page)).toHaveText(['3 items', '2 collections']);
-    await expect(page.getByTestId('price-totals').locator('.datum-value').first()).toHaveText('€0.30');
+    await expect(counters(page)).toHaveText(['3 items', '2 subcollections']);
+    await expect(page.getByTestId('price-totals').locator('.total-value').first()).toHaveText('€0.30');
     await page.getByRole('button', { name: 'Delete Shelf' }).click();
     await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Delete' }).click();
-    await expect(counters(page)).toHaveText(['1 item', '0 collections']);
-    await expect(page.getByTestId('price-totals').locator('.datum-value')).toHaveText(['€0.10']);
+    await expect(counters(page)).toHaveText(['1 item', '0 subcollections']);
+    await expect(page.getByTestId('price-totals').locator('.total-value')).toHaveText(['€0.10']);
   });
 
   test('the switches hide the numbers on cards @ui-collection-totals', async ({ page }) => {

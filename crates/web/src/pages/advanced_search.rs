@@ -13,8 +13,10 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::auth::use_preferences;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::country_select::CountrySelect;
+use crate::components::entry_grid::view_item_grid;
 use crate::components::entry_table::EntryRow;
 use crate::components::features::use_feature;
 use crate::components::form_state::{
@@ -24,12 +26,13 @@ use crate::components::form_state::{
 use crate::components::layout::AppLayout;
 use crate::components::list_options::{ListOptionsFields, OptionsOf};
 use crate::components::states::{Empty, Message, MessageKind};
+use crate::formats::use_formats;
 use crate::logic::display_settings::{changed_mode_patch, ListOptions, DEFAULT_DISPLAY_MODE};
 use crate::logic::search_builder::{
     default_block, default_filter, effective_operator, loaded_blocks, offered_types, remove_block,
     remove_filter, set_datum_field, set_filter_type, set_operator,
 };
-use crate::pages::collection_detail::{render_items_grid, render_items_list};
+use crate::pages::collection_detail::render_items_list;
 use crate::pages::item_detail::delete_item_request;
 use crate::router::Route;
 
@@ -74,6 +77,8 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
     let current_id = props.search_id.clone();
 
     // The builder is hidden until the saved search is loaded, so that it cannot be overwritten
+    let preferences = use_preferences();
+    let formats = use_formats();
     let loading = use_state(|| true);
     let load_error = use_state(|| Option::<String>::None);
     let load_attempt = use_state(|| 0u32);
@@ -511,7 +516,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                                         Some(on_delete_item),
                                     ) }
                                 } else {
-                                    { render_items_grid(items, options.show_item_quantities) }
+                                    { view_item_grid(items, options, preferences.names_in_grid, &formats) }
                                 }
                             </section>
                         }

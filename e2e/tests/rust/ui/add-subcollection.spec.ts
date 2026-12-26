@@ -75,6 +75,7 @@ test.describe('@ui-add-subcollection New collections start with the parent from 
     page,
   }) => {
     await page.goto(`/collections/${secret}`);
+    await page.getByTestId('collection-menu').click();
     await page.getByTestId('add-subcollection-btn').click();
     await expect(page).toHaveURL(`/collections/add?parent=${secret}`);
     await expectForm(page, secret, 'private', 'list');

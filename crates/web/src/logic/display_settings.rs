@@ -64,6 +64,61 @@ impl ListOptions {
     }
 }
 
+/// What the user can change about a list in its display settings.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DisplaySettings {
+    pub display_mode: String,
+    /// Empty for the default heading.
+    pub heading: String,
+    /// Empty for the default sorting.
+    pub sorting_property: String,
+    /// Type of the field that `sorting_property` names. Legacy PHP sorts by it.
+    pub sorting_type: Option<String>,
+    pub sorting_direction: String,
+    pub options: ListOptions,
+}
+
+macro_rules! impl_settings_from_configuration {
+    ($($dto:ty),+) => {
+        $(impl From<&$dto> for DisplaySettings {
+            fn from(config: &$dto) -> Self {
+                Self {
+                    display_mode: config.display_mode.clone(),
+                    heading: config.label.clone().unwrap_or_default(),
+                    sorting_property: config.sorting_property.clone().unwrap_or_default(),
+                    sorting_type: config.sorting_type.clone(),
+                    sorting_direction: config.sorting_direction.clone(),
+                    options: config.into(),
+                }
+            }
+        })+
+    };
+}
+
+impl_settings_from_configuration!(DisplayConfigurationDto, DisplayConfigurationSpaDto);
+
+impl DisplaySettings {
+    /// The update that turns `saved` into these settings.
+    pub fn patch(&self, saved: &Self) -> DisplayConfigurationPatch {
+        let filled = |text: &str| {
+            Some(text.trim())
+                .filter(|t| !t.is_empty())
+                .map(String::from)
+        };
+        let changed = |new: &String, old: &String| (new != old).then(|| new.clone());
+        let property = changed(&self.sorting_property, &saved.sorting_property);
+        let patch = DisplayConfigurationPatch {
+            display_mode: changed(&self.display_mode, &saved.display_mode),
+            label: (self.heading != saved.heading).then(|| filled(&self.heading)),
+            sorting_type: property.is_some().then(|| self.sorting_type.clone()),
+            sorting_property: property.map(|property| filled(&property)),
+            sorting_direction: changed(&self.sorting_direction, &saved.sorting_direction),
+            ..Default::default()
+        };
+        self.options.add_changes(&saved.options, patch)
+    }
+}
+
 /// Values of a display settings form for a section that can be sorted.
 pub struct SortedSectionSettings<'a> {
     pub display_mode: &'a str,
@@ -86,7 +141,8 @@ pub fn section_patch(display_mode: &str, label: &str) -> DisplayConfigurationPat
 /// Update for a section with a mode, a heading and sorting.
 ///
 /// The sorting type describes the datum values of the saved sorting property, so it is cleared when
-/// the property changes: the properties offered by the forms are not datum labels and have no type.
+/// the property changes: the properties offered by these forms are not datum labels and have no
+/// type.
 pub fn sorted_section_patch(
     saved_sorting_property: Option<&str>,
     settings: &SortedSectionSettings,
@@ -200,6 +256,40 @@ mod tests {
         assert_eq!(
             serde_json::to_value(changed_mode_patch(DEFAULT_DISPLAY_MODE, "list")).unwrap(),
             json!({"displayMode": "list"})
+        );
+    }
+
+    #[test]
+    fn a_settings_patch_contains_only_changes() {
+        let saved = DisplaySettings {
+            display_mode: "grid".to_string(),
+            heading: "Novels".to_string(),
+            sorting_property: "Pages".to_string(),
+            sorting_type: Some("number".to_string()),
+            sorting_direction: "ASC".to_string(),
+            options: ListOptions::default(),
+        };
+        let patch = |edit: fn(&mut DisplaySettings)| {
+            let mut changed = saved.clone();
+            edit(&mut changed);
+            serde_json::to_value(changed.patch(&saved)).unwrap()
+        };
+        assert_eq!(patch(|_| ()), json!({}));
+        assert_eq!(patch(|s| s.heading = " ".into()), json!({"label": null}));
+        assert_eq!(
+            patch(|s| {
+                s.sorting_property = String::new();
+                s.sorting_type = None;
+            }),
+            json!({"sortingProperty": null, "sortingType": null})
+        );
+        assert_eq!(
+            patch(|s| {
+                s.sorting_property = "Author".into();
+                s.sorting_type = Some("text".into());
+                s.options.columns = vec!["Author".into()];
+            }),
+            json!({"sortingProperty": "Author", "sortingType": "text", "columns": ["Author"]})
         );
     }
 }

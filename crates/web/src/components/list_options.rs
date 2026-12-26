@@ -1,11 +1,18 @@
+//! The options of a list, for its display settings.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use js_sys::wasm_bindgen::JsCast;
 use koillection_shared::DatumType;
 use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
+use super::field::Checkbox;
+use super::icon::Icon;
+use super::states::{Message, MessageKind};
 use crate::api;
 use crate::components::page_task::spawn_page_task;
-use crate::components::states::{Message, MessageKind};
 use crate::logic::columns::{move_column, selectable_columns, toggle_column, unique_columns};
 use crate::logic::display_settings::ListOptions;
 
@@ -20,6 +27,17 @@ pub enum OptionsOf {
     SearchResults,
 }
 
+/// A setting that is on or off, with its label.
+pub type OptionSwitch = (&'static str, fn(&mut ListOptions) -> &mut bool);
+
+pub const VISIBILITY: OptionSwitch = ("Visibility", |o| &mut o.show_visibility);
+pub const ACTIONS: OptionSwitch = ("Actions", |o| &mut o.show_actions);
+pub const CHILDREN: OptionSwitch = ("Number of subcollections", |o| {
+    &mut o.show_number_of_children
+});
+pub const ITEMS: OptionSwitch = ("Number of items", |o| &mut o.show_number_of_items);
+pub const QUANTITIES: OptionSwitch = ("Quantities", |o| &mut o.show_item_quantities);
+
 #[derive(Properties, PartialEq)]
 pub struct ListOptionsFieldsProps {
     pub title: &'static str,
@@ -27,99 +45,130 @@ pub struct ListOptionsFieldsProps {
     pub options: UseStateHandle<ListOptions>,
 }
 
-type Switch = (&'static str, fn(&mut ListOptions) -> &mut bool);
-
-const VISIBILITY: Switch = ("Show visibility", |o| &mut o.show_visibility);
-const ACTIONS: Switch = ("Show actions", |o| &mut o.show_actions);
-const CHILDREN: Switch = ("Show number of collections", |o| {
-    &mut o.show_number_of_children
-});
-const ITEMS: Switch = ("Show number of items", |o| &mut o.show_number_of_items);
-const QUANTITIES: Switch = ("Show item quantities", |o| &mut o.show_item_quantities);
-
-/// The part of a display settings form with the switches and the columns of the table.
+/// The part of the form of a search with the options of its results.
 #[function_component(ListOptionsFields)]
 pub fn list_options_fields(props: &ListOptionsFieldsProps) -> Html {
     let options = &props.options;
-    let switches: &[Switch] = match props.list {
-        OptionsOf::Items(_) | OptionsOf::SearchResults => &[VISIBILITY, ACTIONS, QUANTITIES],
-        _ => &[VISIBILITY, ACTIONS, CHILDREN, ITEMS],
-    };
+    let available = use_available_columns(props.list.clone(), &options.columns);
     html! {
         <fieldset class="list-options">
             <legend>{ props.title }</legend>
-            { for switches.iter().map(|&(label, field)| {
-                let checked = *field(&mut (**options).clone());
+            { for [VISIBILITY, ACTIONS, QUANTITIES].iter().map(|&(label, field)| {
                 let onchange = {
                     let options = options.clone();
-                    Callback::from(move |_: Event| {
+                    Callback::from(move |on| {
                         let mut changed = (*options).clone();
-                        *field(&mut changed) = !checked;
+                        *field(&mut changed) = on;
                         options.set(changed);
                     })
                 };
                 html! {
-                    <label><input type="checkbox" {checked} {onchange} />{ label }</label>
+                    <Checkbox
+                        label={format!("Show {}", label.to_lowercase())}
+                        checked={*field(&mut (**options).clone())}
+                        {onchange}
+                    />
                 }
             }) }
-            <ColumnPicker list={props.list.clone()} options={options.clone()} />
+            <ColumnPicker
+                chosen={options.columns.clone()}
+                {available}
+                onchange={{
+                    let options = options.clone();
+                    Callback::from(move |columns| {
+                        options.set(ListOptions { columns, ..(*options).clone() });
+                    })
+                }}
+            />
         </fieldset>
     }
 }
 
+/// The fields that a list can show as columns.
+#[derive(Clone, PartialEq)]
+pub struct AvailableColumns {
+    /// First those that were chosen when the settings were opened, so that they can be chosen again.
+    pub names: Vec<String>,
+    /// Types of the fields, for sorting by them. Empty if they could not be loaded.
+    pub types: Rc<HashMap<String, String>>,
+    state: ColumnsState,
+}
+
+#[derive(Clone, PartialEq)]
+enum ColumnsState {
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+#[hook]
+pub fn use_available_columns(list: OptionsOf, chosen: &[String]) -> AvailableColumns {
+    let available = use_state(|| AvailableColumns {
+        names: chosen.to_vec(),
+        types: Rc::default(),
+        state: ColumnsState::Loading,
+    });
+    {
+        let available = available.clone();
+        use_effect_with(list, move |list| {
+            let list = list.clone();
+            spawn_page_task(async move {
+                let names = match &list {
+                    OptionsOf::RootCollections => Some(api::fetch_root_available_columns().await),
+                    OptionsOf::Subcollections(id) => {
+                        Some(api::fetch_children_available_columns(id).await)
+                    }
+                    OptionsOf::Items(id) => Some(api::fetch_items_available_columns(id).await),
+                    OptionsOf::SearchResults => None,
+                };
+                // The types are needed only for sorting and for the results of a search
+                let fields = match &list {
+                    OptionsOf::Items(_) | OptionsOf::SearchResults => {
+                        api::fetch_datum_label_options().await
+                    }
+                    _ => Ok(Vec::new()),
+                };
+                let names = names.unwrap_or_else(|| {
+                    let fields = fields.clone()?.into_iter().filter(|field| {
+                        DatumType::AVAILABLE_AS_COLUMN.contains(&field.datum_type.as_str())
+                    });
+                    Ok(unique_columns(
+                        &fields.map(|field| field.label).collect::<Vec<_>>(),
+                    ))
+                });
+                let types = fields.unwrap_or_default().into_iter();
+                let types = types.map(|field| (field.label, field.datum_type)).collect();
+                let (names, state) = match names {
+                    Ok(names) => (names, ColumnsState::Ready),
+                    Err(err) => (Vec::new(), ColumnsState::Failed(err)),
+                };
+                available.set(AvailableColumns {
+                    names: selectable_columns(&available.names, &names),
+                    types: Rc::new(types),
+                    state,
+                });
+            })
+        });
+    }
+    (*available).clone()
+}
+
 #[derive(Properties, PartialEq)]
-struct ColumnPickerProps {
-    list: OptionsOf,
-    options: UseStateHandle<ListOptions>,
+pub struct ColumnPickerProps {
+    pub chosen: Vec<String>,
+    pub available: AvailableColumns,
+    pub onchange: Callback<Vec<String>>,
 }
 
 /// Checkboxes for the columns, and buttons that move the chosen ones up and down.
 #[function_component(ColumnPicker)]
-fn column_picker(props: &ColumnPickerProps) -> Html {
-    let options = &props.options;
-    let chosen = &options.columns;
-    // With the names that were chosen at first, so that they can be chosen again
-    let available = use_state(|| chosen.clone());
-    let error = use_state(|| None::<String>);
+pub fn column_picker(props: &ColumnPickerProps) -> Html {
+    let chosen = &props.chosen;
     let list_ref = use_node_ref();
     // Name of a column and the control in its row that gets the focus after the next change
     let focus = use_mut_ref(|| None::<(String, &'static str)>);
 
-    {
-        let available = available.clone();
-        let error = error.clone();
-        use_effect_with(props.list.clone(), move |list| {
-            let list = list.clone();
-            spawn_page_task(async move {
-                let result = match &list {
-                    OptionsOf::RootCollections => api::fetch_root_available_columns().await,
-                    OptionsOf::Subcollections(id) => {
-                        api::fetch_children_available_columns(id).await
-                    }
-                    OptionsOf::Items(id) => api::fetch_items_available_columns(id).await,
-                    OptionsOf::SearchResults => {
-                        api::fetch_datum_label_options().await.map(|fields| {
-                            let names: Vec<String> = fields
-                                .into_iter()
-                                .filter(|field| {
-                                    DatumType::AVAILABLE_AS_COLUMN
-                                        .contains(&field.datum_type.as_str())
-                                })
-                                .map(|field| field.label)
-                                .collect();
-                            unique_columns(&names)
-                        })
-                    }
-                };
-                match result {
-                    Ok(names) => available.set(selectable_columns(&names, &available)),
-                    Err(err) => error.set(Some(err)),
-                }
-            })
-        });
-    }
-
-    let names = selectable_columns(chosen, &available);
+    let names = selectable_columns(chosen, &props.available.names);
     {
         // Rows that move lose the focus, but the next key press should reach the same column
         let focus = focus.clone();
@@ -139,33 +188,29 @@ fn column_picker(props: &ColumnPickerProps) -> Html {
     }
 
     let on_change = {
-        let options = options.clone();
+        let onchange = props.onchange.clone();
         let focus = focus.clone();
         move |name: &str, control: &'static str, columns: Vec<String>| {
             focus.replace(Some((name.to_string(), control)));
-            options.set(ListOptions {
-                columns,
-                ..(*options).clone()
-            });
+            onchange.emit(columns);
         }
     };
 
     html! {
         <>
-            <p>{"Table columns"}</p>
-            if let Some(err) = &*error {
+            if let ColumnsState::Failed(err) = &props.available.state {
                 <Message kind={MessageKind::Error}>
                     { format!("The list of columns could not be loaded: {err}") }
                 </Message>
-            } else if names.is_empty() {
-                <p class="text-muted">{"No entry has fields yet."}</p>
+            } else if names.is_empty() && props.available.state == ColumnsState::Ready {
+                <p class="help">{"No entry has fields yet."}</p>
             }
-            <ul ref={list_ref} data-testid="column-picker">
+            <ul ref={list_ref} class="cols" data-testid="column-picker">
                 { for names.iter().map(|name| {
                     let place = chosen.iter().position(|c| c == name);
                     let onchange = {
                         let (on_change, name, chosen) = (on_change.clone(), name.clone(), chosen.clone());
-                        Callback::from(move |_: Event| {
+                        Callback::from(move |_: bool| {
                             on_change(&name, "input", toggle_column(&chosen, &name));
                         })
                     };
@@ -178,26 +223,26 @@ fn column_picker(props: &ColumnPickerProps) -> Html {
                             let up_next = up != (at_end == Some(&moved));
                             on_change(&moved, if up_next { ".move-up" } else { ".move-down" }, columns);
                         });
-                        let (class, arrow, word) =
-                            if up { ("move-up", "↑", "up") } else { ("move-down", "↓", "down") };
+                        let (class, icon, word) = if up {
+                            ("move-up", Icon::Up, "up")
+                        } else {
+                            ("move-down", Icon::Down, "down")
+                        };
                         html! {
                             <button
                                 type="button"
-                                class={classes!("btn", "btn-secondary", "btn-sm", class)}
+                                {class}
                                 aria-label={format!("Move {name} {word}")}
                                 {disabled}
                                 {onclick}
                             >
-                                { arrow }
+                                { Html::from(icon) }
                             </button>
                         }
                     };
                     html! {
                         <li key={name.clone()}>
-                            <label>
-                                <input type="checkbox" checked={place.is_some()} {onchange} />
-                                { name }
-                            </label>
+                            <Checkbox label={name.clone()} checked={place.is_some()} {onchange} />
                             if let Some(place) = place {
                                 { move_button(true, place == 0) }
                                 { move_button(false, place + 1 == chosen.len()) }

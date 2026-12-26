@@ -54,7 +54,7 @@ test.describe('@ui-advanced-search Form of the advanced search', () => {
   const select = (page: Page, index: number) =>
     page.locator('.search-filter-row').first().locator('select').nth(index);
   const results = (page: Page) =>
-    page.getByTestId('advanced-search-results').locator('.entity-card-title');
+    page.getByTestId('advanced-search-results').locator('.items b');
 
   /** Presses "Search" and returns the value of the first condition that was sent. */
   async function search(page: Page): Promise<string> {

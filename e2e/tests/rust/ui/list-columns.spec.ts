@@ -48,6 +48,13 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
 
   const noCounters = { showNumberOfChildren: false, showNumberOfItems: false };
 
+  /** The settings of one list in the dialog. */
+  async function displaySettings(page: Page, list: 'Items' | 'Subcollections') {
+    const form = page.getByTestId('collection-display-config-form');
+    await form.getByRole('button', { name: list, exact: true }).click();
+    return form;
+  }
+
   /** A collection with a subcollection and two items, of which only the first has fields. */
   async function addShelf(items = {}, children = {}) {
     const root = await create('/api/collections', {
@@ -102,7 +109,7 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     await expect(heads(items)).toHaveText(['Name', 'Gone', 'Visibility', 'Actions']);
 
     await page.getByTestId('collection-display-config-btn').click();
-    const section = page.getByRole('group', { name: 'Items List' });
+    const section = await displaySettings(page, 'Items');
     const picker = section.getByTestId('column-picker');
     await expect(choices(picker).locator('label')).toHaveText(['Gone', 'Author', 'Pages']);
     await picker.getByLabel('Pages', { exact: true }).focus();
@@ -125,10 +132,10 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     await picker.getByRole('button', { name: 'Move Author down' }).click();
     await picker.getByLabel('Gone', { exact: true }).click();
 
-    const children = page.getByRole('group', { name: 'Subcollections List' });
+    const children = await displaySettings(page, 'Subcollections');
     await children.getByLabel('Room').click();
     await children.getByLabel('Lamp').click();
-    await page.getByRole('button', { name: 'Save Display Settings' }).click();
+    await page.getByRole('button', { name: 'Save display' }).click();
 
     await expect(heads(items)).toHaveText(['Name', 'Pages', 'Author', 'Visibility', 'Actions']);
     await expect(cells(page, `item-row-${first}`)).toHaveText([
@@ -158,28 +165,28 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     const items = heads(page.getByTestId('items-list'));
     const children = heads(page.getByTestId('collections-list'));
 
-    async function flip(group: string, label: string) {
+    async function flip(list: 'Items' | 'Subcollections', label: string) {
       await settings.click();
-      await page.getByRole('group', { name: group }).getByLabel(label).click();
-      await page.getByRole('button', { name: 'Save Display Settings' }).click();
+      await (await displaySettings(page, list)).getByLabel(label, { exact: true }).click();
+      await page.getByRole('button', { name: 'Save display' }).click();
     }
     await expect(items).toHaveText(['Name', 'Visibility', 'Actions']);
-    await flip('Items List', 'Show item quantities');
+    await flip('Items', 'Quantities');
     await expect(items).toHaveText(['Name', 'Quantity', 'Visibility', 'Actions']);
     await expect(cells(page, `item-row-${first}`).nth(1)).toHaveText('3');
-    await flip('Items List', 'Show visibility');
+    await flip('Items', 'Visibility');
     await expect(items).toHaveText(['Name', 'Quantity', 'Actions']);
-    await flip('Items List', 'Show actions');
+    await flip('Items', 'Actions');
     await expect(items).toHaveText(['Name', 'Quantity']);
 
-    await flip('Subcollections List', 'Show actions');
+    await flip('Subcollections', 'Actions');
     await expect(children).toHaveText(['Title', 'Collections', 'Items', 'Visibility']);
-    await flip('Subcollections List', 'Show visibility');
+    await flip('Subcollections', 'Visibility');
     await expect(children).toHaveText(['Title', 'Collections', 'Items']);
 
-    await flip('Subcollections List', 'Show number of collections');
+    await flip('Subcollections', 'Number of subcollections');
     await expect(children).toHaveText(['Title', 'Items']);
-    await flip('Subcollections List', 'Show number of items');
+    await flip('Subcollections', 'Number of items');
     await expect(children).toHaveText(['Title']);
     const res = await client.get(`/api/collections/${root}`);
     expect(await res.json()).toMatchObject({
@@ -191,13 +198,13 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     const { root, first } = await addShelf({ showItemQuantities: true });
     await logIn(page, alice);
     await page.goto(`/collections/${root}`);
-    await expect(page.getByTestId(`item-card-${first}`)).toContainText('×3');
+    await expect(page.getByTestId(`item-card-${first}`)).toContainText('3 copies');
     await client.patch(`/api/collections/${root}`, {
       itemsDisplayConfiguration: { showItemQuantities: false },
     });
     await page.reload();
     await expect(page.getByTestId(`item-card-${first}`)).toContainText('Dune');
-    await expect(page.getByTestId(`item-card-${first}`)).not.toContainText('×3');
+    await expect(page.getByTestId(`item-card-${first}`)).not.toContainText('3 copies');
   });
 
   test('root collections have columns and actions @ui-list-columns', async ({ page }) => {
@@ -220,6 +227,7 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     );
     await page.getByTestId('root-display-config-btn').click();
     await expect(page.getByTestId('column-picker').getByLabel('Room', { exact: true })).toBeChecked();
+    await page.getByRole('button', { name: 'Cancel' }).click();
 
     await page.getByRole('button', { name: 'Delete Books' }).click();
     const dialog = page.getByTestId('confirm-dialog');

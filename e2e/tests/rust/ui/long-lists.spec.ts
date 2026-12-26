@@ -513,7 +513,7 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
     await add('koi_item', 0, 1, 'name', { collection_id: parent_id, image });
     for (const path of ['/collections', `/collections/${parent_id}`]) {
       await page.goto(path);
-      await expect(page.locator('.entity-grid img')).toHaveAttribute('loading', 'lazy');
+      await expect(page.locator('.rounds img, .items img')).toHaveAttribute('loading', 'lazy');
     }
   });
 });

@@ -119,7 +119,7 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
                     </div>
 
                     if prof.collections.len() > 1 {
-                        { filter.view() }
+                        { filter.view("Filter by name") }
                     }
 
                     if prof.collections.is_empty() {
@@ -253,7 +253,7 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
                     }
                     <PriceTotals prices={d.totals.prices.clone()} />
                     if d.children.len() + d.items.len() > 1 {
-                        { filter.view() }
+                        { filter.view("Filter by name") }
                     }
 
                     if !children.is_empty() {

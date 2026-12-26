@@ -1,4 +1,6 @@
-use web_sys::{HtmlDialogElement, HtmlElement};
+use gloo_events::{EventListener, EventListenerOptions};
+use wasm_bindgen::JsCast;
+use web_sys::{HtmlDialogElement, HtmlElement, KeyboardEvent};
 use yew::prelude::*;
 
 #[derive(Properties, PartialEq)]
@@ -48,6 +50,22 @@ pub fn dialog(props: &DialogProps) -> Html {
             }
         });
     }
+
+    // Without this, a repeated Escape closes the dialog for a moment, and clicks reach the page.
+    // The focus can be outside, because its button is disabled now.
+    use_effect_with(props.open && props.locked, |locked| {
+        let listener = locked.then(|| {
+            let document = gloo_utils::document();
+            let options = EventListenerOptions::enable_prevent_default();
+            EventListener::new_with_options(&document, "keydown", options, |event| {
+                let key = event.dyn_ref::<KeyboardEvent>().map(KeyboardEvent::key);
+                if key.as_deref() == Some("Escape") {
+                    event.prevent_default();
+                }
+            })
+        });
+        move || drop(listener)
+    });
 
     let on_escape = {
         let on_close = props.on_close.clone();

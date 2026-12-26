@@ -57,6 +57,29 @@ pub const COLLECTION_SELECT_COLUMNS: &str = "id, children_display_configuration_
     color, image, seen_counter, cached_values, visibility, parent_visibility, final_visibility, \
     scraped_from_url, created_at, updated_at";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub enum WithColumns {
+    #[default]
+    #[serde(rename = "false")]
+    No,
+    /// Only if the list is shown as a table.
+    #[serde(rename = "true")]
+    InTables,
+    /// Also for a grid, which shows some of them below the names.
+    #[serde(rename = "always")]
+    Always,
+}
+
+impl WithColumns {
+    fn of(self, config: &DisplayConfigurationDto) -> &[String] {
+        match self {
+            Self::No => &[],
+            Self::InTables => config.shown_columns(),
+            Self::Always => config.columns.as_deref().unwrap_or_default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct CollectionListQuery {
     pub title: Option<String>,
@@ -68,7 +91,7 @@ pub struct CollectionListQuery {
     pub items_per_page: Option<u64>,
     /// Adds the values of the columns that are chosen for this list. Not part of the Legacy API.
     #[serde(default, rename = "withColumns")]
-    pub with_columns: bool,
+    pub with_columns: WithColumns,
     /// Adds the numbers of nested collections and items. Not part of the Legacy API.
     #[serde(default, rename = "withCounters")]
     pub with_counters: bool,
@@ -93,7 +116,7 @@ pub struct CollectionItemsQuery {
     pub items_per_page: Option<u64>,
     /// Adds the values of the columns that are chosen for this list. Not part of the Legacy API.
     #[serde(default, rename = "withColumns")]
-    pub with_columns: bool,
+    pub with_columns: WithColumns,
     /// Adds whether the items are lent. Not part of the Legacy API.
     #[serde(default, rename = "withLoans")]
     pub with_loans: bool,
@@ -188,12 +211,13 @@ pub fn collection_order_clause(sort: Option<&str>, direction: Option<&str>) -> S
     }
 }
 
-/// The columns that the display configuration in `config_column` of a user's collection shows.
-async fn shown_columns_of_collection(
+/// The columns to answer for the display configuration in `config_column` of a user's collection.
+async fn columns_of_collection(
     pool: &PgPool,
     owner_id: &str,
     collection_id: &str,
     config_column: &str,
+    with_columns: WithColumns,
 ) -> Result<Vec<String>, ApiError> {
     let config_id: Option<String> = sqlx::query_scalar(&format!(
         "SELECT {config_column} FROM koi_collection WHERE id = $1 AND owner_id = $2"
@@ -205,7 +229,7 @@ async fn shown_columns_of_collection(
     .map_err(|err| ApiError::internal(format!("Database error: {err}")))?
     .flatten();
     let config = display_configuration_or_default(pool, config_id.as_deref()).await?;
-    Ok(config.shown_columns().to_vec())
+    Ok(with_columns.of(&config).to_vec())
 }
 
 /// The display configuration of the user's root collections.
@@ -294,9 +318,9 @@ pub async fn list_collections(
         .parent
         .as_deref()
         .is_some_and(|p| p.is_empty() || p.eq_ignore_ascii_case("null"));
-    if query.with_columns && only_roots {
+    if query.with_columns != WithColumns::No && only_roots {
         let config = root_collections_configuration(&state.pool, &owner_id).await?;
-        let columns = config.shown_columns();
+        let columns = query.with_columns.of(&config);
         add_column_values(&state.pool, &owner_id, &mut dtos, columns, None).await?;
     }
     if query.with_counters {
@@ -1117,12 +1141,13 @@ pub async fn list_collection_children(
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     let mut dtos = hydrate_collection_dtos(&state.pool, &rows).await?;
-    if query.with_columns {
-        let columns = shown_columns_of_collection(
+    if query.with_columns != WithColumns::No {
+        let columns = columns_of_collection(
             &state.pool,
             &owner_id,
             &parent_id,
             "children_display_configuration_id",
+            query.with_columns,
         )
         .await?;
         add_column_values(&state.pool, &owner_id, &mut dtos, &columns, None).await?;
@@ -1317,12 +1342,13 @@ pub async fn list_collection_items(
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
     let mut dtos: Vec<_> = rows.iter().map(ItemRow::to_dto).collect();
-    if query.with_columns {
-        let columns = shown_columns_of_collection(
+    if query.with_columns != WithColumns::No {
+        let columns = columns_of_collection(
             &state.pool,
             &owner_id,
             &collection_id,
             "items_display_configuration_id",
+            query.with_columns,
         )
         .await?;
         add_column_values(&state.pool, &owner_id, &mut dtos, &columns, None).await?;

@@ -66,6 +66,7 @@ fn settings_form(props: &SettingsFormProps) -> Html {
                 match api::update_me(&payload).await {
                     Ok(updated) => {
                         auth.dispatch(AuthAction::SetUser((&updated).into()));
+                        auth.dispatch(AuthAction::SetPreferences((&updated).into()));
                         saved.set(now);
                         success.set(Some("Settings saved successfully.".to_string()));
                     }

@@ -212,3 +212,24 @@ pub fn view_field_value(field: &FieldValue, formats: &Formats) -> Html {
     };
     html! { <div class="datum-value">{ content }</div> }
 }
+
+/// A field below the name of an entry: one line, without its label unless the value alone says
+/// nothing. It must not contain links, because it is part of one.
+pub fn view_short_value(field: &ColumnValueDto, formats: &Formats) -> Html {
+    let value = field.value.as_deref().unwrap_or_default();
+    let label = &field.label;
+    let text = match field.datum_type.as_str() {
+        "rating" => return view_stars(value.parse::<u8>().unwrap_or(0).min(10)),
+        "checkbox" => format!("{label}: {}", if value == "1" { "Yes" } else { "No" }),
+        "price" => formats.price(value, field.currency.as_deref()),
+        "date" => formats.day(value),
+        "country" => formats.country(value),
+        "list" | "choice-list" => shown_list_entries(value).join(", "),
+        "file" => field.original_filename.clone().unwrap_or_default(),
+        _ => value.to_string(),
+    };
+    if text.is_empty() {
+        return Html::default();
+    }
+    html! { <span class="val" title={label.clone()}>{ text }</span> }
+}

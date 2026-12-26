@@ -1,27 +1,28 @@
 use koillection_shared::{
-    CollectionCountersDto, CollectionDto, DisplayConfigurationSpaDto, ReservedLabel,
+    CollectionCountersDto, CollectionDto, DisplayConfigurationPatch, DisplayConfigurationSpaDto,
 };
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
-use yew_router::prelude::*;
 
 use crate::api;
-use crate::components::button::{ButtonKind, LinkButton};
-use crate::components::collection_totals::{view_card_counter, view_counters};
+use crate::components::button::{Button, ButtonKind, LinkButton};
+use crate::components::collection_totals::view_count_facts;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::display_dialog::{DisplayDialog, DisplayPart, ModeSwitch};
+use crate::components::entry_grid::view_collection_grid;
 use crate::components::entry_table::{EntryRow, EntryTable};
 use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
-use crate::components::list_options::{ListOptionsFields, OptionsOf};
-use crate::components::marks::view_visibility_icon;
+use crate::components::list_options::OptionsOf;
 use crate::components::name_filter::{use_name_filter, view_no_match};
+use crate::components::page_head::{PageHead, SectionHead};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
 use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
-use crate::formats::{use_formats, Formats};
+use crate::formats::use_formats;
+use crate::i18n::Counted;
 use crate::logic::delete_texts::collection_impact_text;
-use crate::logic::display_settings::{sorted_section_patch, ListOptions, SortedSectionSettings};
+use crate::logic::display_settings::{changed_mode_patch, ListOptions};
 use crate::router::Route;
 
 #[function_component(CollectionsPage)]
@@ -31,57 +32,30 @@ pub fn collections_page() -> Html {
     let counters = use_state(|| None::<CollectionCountersDto>);
     let formats = use_formats();
     let filter = use_name_filter();
-    // The filter of the shown list, and whether the list without a filter has several entries
-    let shown_filter = use_state(String::new);
-    let filterable = use_state(|| false);
+    // The number of entries without a filter
+    let root_count = use_state(|| None::<usize>);
     // The value of `reload_trigger` that the display configuration was loaded for
     let loaded = use_state(|| None::<u32>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let show_config = use_state(|| false);
+    let saving = use_state(|| false);
+    let save_error = use_state(|| None::<String>);
     let reload_trigger = use_state(|| 0u32);
     let confirm = use_state(|| None::<ConfirmRequest>);
-
-    // Config form fields
-    let cfg_mode = use_state(|| "grid".to_string());
-    let cfg_sort = use_state(String::new);
-    let cfg_dir = use_state(|| "ASC".to_string());
-    let cfg_label = use_state(String::new);
-    let cfg_options = use_state(ListOptions::default);
 
     {
         let display_config = display_config.clone();
         let counters = counters.clone();
         let loaded = loaded.clone();
-        let loading = loading.clone();
-        let error = error.clone();
-        let cfg_mode = cfg_mode.clone();
-        let cfg_sort = cfg_sort.clone();
-        let cfg_dir = cfg_dir.clone();
-        let cfg_label = cfg_label.clone();
-        let cfg_options = cfg_options.clone();
-
         use_effect_with(*reload_trigger, move |reload| {
             let reload = *reload;
-            loading.set(true);
             spawn_page_task(async move {
-                let root_dc = match api::fetch_root_display_configs().await {
-                    Ok(res) => res.collections,
-                    Err(_) => None,
-                };
-
-                if let Some(ref dc) = root_dc {
-                    cfg_mode.set(dc.display_mode.clone());
-                    cfg_sort.set(dc.sorting_property.clone().unwrap_or_default());
-                    cfg_dir.set(dc.sorting_direction.clone());
-                    cfg_label.set(dc.label.clone().unwrap_or_default());
-                    cfg_options.set(dc.into());
-                }
-                display_config.set(root_dc);
-
+                // Without the settings the page uses the defaults
+                let configs = api::fetch_root_display_configs().await;
+                display_config.set(configs.ok().and_then(|configs| configs.collections));
                 // Only a decoration, so the page works without them
                 counters.set(api::fetch_all_counters().await.ok());
-                error.set(None);
                 loaded.set(Some(reload));
             })
         });
@@ -91,8 +65,7 @@ pub fn collections_page() -> Html {
         let collections = collections.clone();
         let display_config = display_config.clone();
         let loading = loading.clone();
-        let shown_filter = shown_filter.clone();
-        let filterable = filterable.clone();
+        let root_count = root_count.clone();
         let is_loaded = *loaded == Some(*reload_trigger);
 
         use_effect_with(
@@ -114,9 +87,8 @@ pub fn collections_page() -> Html {
                             })
                             .await;
                         if filter.is_empty() {
-                            filterable.set(collections.list().total() > Some(1));
+                            root_count.set(collections.list().total());
                         }
-                        shown_filter.set(filter);
                         loading.set(false);
                     })
                 });
@@ -129,48 +101,69 @@ pub fn collections_page() -> Html {
         );
     }
 
-    let on_toggle_config = {
+    let set_config_open = |open: bool| {
         let show_config = show_config.clone();
-        Callback::from(move |_| show_config.set(!*show_config))
+        let save_error = save_error.clone();
+        Callback::from(move |()| {
+            save_error.set(None);
+            show_config.set(open);
+        })
     };
 
     let on_save_config = {
         let display_config = display_config.clone();
-        let cfg_mode = cfg_mode.clone();
-        let cfg_sort = cfg_sort.clone();
-        let cfg_dir = cfg_dir.clone();
-        let cfg_label = cfg_label.clone();
-        let cfg_options = cfg_options.clone();
         let show_config = show_config.clone();
+        let saving = saving.clone();
+        let save_error = save_error.clone();
         let reload_trigger = reload_trigger.clone();
-        let error = error.clone();
-
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
-            let Some(ref dc) = *display_config else {
+        Callback::from(move |mut patches: Vec<DisplayConfigurationPatch>| {
+            let (Some(config), Some(patch)) = (&*display_config, patches.pop()) else {
                 return;
             };
-            let dc_id = dc.id.clone();
-            let patch = sorted_section_patch(
-                dc.sorting_property.as_deref(),
-                &SortedSectionSettings {
-                    display_mode: &cfg_mode,
-                    sorting_property: &cfg_sort,
-                    sorting_direction: &cfg_dir,
-                    label: &cfg_label,
-                },
-            );
-            let patch = cfg_options.add_changes(&dc.into(), patch);
+            let id = config.id.clone();
             let show_config = show_config.clone();
+            let saving = saving.clone();
+            let save_error = save_error.clone();
             let reload_trigger = reload_trigger.clone();
-            let error = error.clone();
+            saving.set(true);
             spawn_local(async move {
-                match api::update_display_config(&dc_id, &patch).await {
+                match api::update_display_config(&id, &patch).await {
                     Ok(_) => {
+                        save_error.set(None);
                         show_config.set(false);
                         reload_trigger.set(*reload_trigger + 1);
                     }
-                    Err(err) => error.set(Some(err)),
+                    Err(err) => save_error.set(Some(err)),
+                }
+                saving.set(false);
+            });
+        })
+    };
+
+    let on_mode = {
+        let display_config = display_config.clone();
+        let error = error.clone();
+        Callback::from(move |mode: &'static str| {
+            let Some(config) = &*display_config else {
+                return;
+            };
+            let Some(patch) = changed_mode_patch(&config.display_mode, mode) else {
+                return;
+            };
+            let saved = config.clone();
+            display_config.set(Some(DisplayConfigurationSpaDto {
+                display_mode: mode.to_string(),
+                ..saved.clone()
+            }));
+            let display_config = display_config.clone();
+            let error = error.clone();
+            spawn_local(async move {
+                match api::update_display_config(&saved.id, &patch).await {
+                    Ok(_) => error.set(None),
+                    Err(err) => {
+                        display_config.set(Some(saved));
+                        error.set(Some(err));
+                    }
                 }
             });
         })
@@ -193,206 +186,119 @@ pub fn collections_page() -> Html {
         .and_then(|c| c.label.clone())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Collections".to_string());
-
     let mode = display_config
         .as_ref()
-        .map(|c| c.display_mode.as_str())
-        .unwrap_or("grid");
+        .map_or("grid", |c| c.display_mode.as_str());
+
+    let facts = match (*counters, *root_count) {
+        (Some(counters), Some(roots)) => vec![view_count_facts(
+            &[
+                (Counted::Collections, roots as i64),
+                (Counted::Subcollections, counters.collections - roots as i64),
+                (Counted::Items, counters.items),
+            ],
+            &formats,
+        )],
+        _ => Vec::new(),
+    };
+    let add_button = || {
+        html! {
+            <LinkButton
+                to={Route::CollectionAdd}
+                kind={ButtonKind::Main}
+                icon={Icon::Plus}
+                test_id="add-collection-btn"
+            >
+                {"Add collection"}
+            </LinkButton>
+        }
+    };
 
     html! {
         <AppLayout title={heading.clone()}>
             <div data-testid="collections-dashboard">
-                <div class="page-header">
-                    <div>
-                        <h1>{ &heading }</h1>
-                        { counters.map(|counters| view_counters(&counters, &formats)) }
-                    </div>
-                    <div class="page-actions">
-                        <button
-                            type="button"
-                            class="btn btn-secondary"
-                            data-testid="root-display-config-btn"
-                            onclick={on_toggle_config}
-                        >
-                            {"Display Settings"}
-                        </button>
-                        <Link<Route>
-                            to={Route::CollectionAdd}
-                            classes="btn btn-primary"
-                        >
-                            <span data-testid="add-collection-btn">{"Add Collection"}</span>
-                        </Link<Route>>
-                    </div>
-                </div>
+                <PageHead title="Collections" {facts}>
+                    { add_button() }
+                    <Button
+                        icon={Icon::Sliders}
+                        disabled={display_config.is_none()}
+                        onclick={set_config_open(true).reform(|_: MouseEvent| ())}
+                        test_id="root-display-config-btn"
+                    >
+                        {"Display"}
+                    </Button>
+                    if root_count.is_some_and(|count| count > 1) {
+                        { filter.view("Filter collections") }
+                    }
+                </PageHead>
 
                 if let Some(ref err) = *error {
                     <Message kind={MessageKind::Error} test_id="collections-error">{ err }</Message>
                 }
 
-                if *show_config && display_config.is_some() {
-                    <form class="config-panel" onsubmit={on_save_config} data-testid="root-display-config-form">
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label>{"Section Heading"}</label>
-                                <input
-                                    type="text"
-                                    value={(*cfg_label).clone()}
-                                    oninput={{
-                                        let cfg_label = cfg_label.clone();
-                                        Callback::from(move |e: InputEvent| {
-                                            let input: HtmlInputElement = e.target_unchecked_into();
-                                            cfg_label.set(input.value());
-                                        })
-                                    }}
-                                />
-                            </div>
-                            <div class="form-group">
-                                <label>{"Display Mode"}</label>
-                                <select
-                                    value={(*cfg_mode).clone()}
-                                    onchange={{
-                                        let cfg_mode = cfg_mode.clone();
-                                        Callback::from(move |e: Event| {
-                                            let sel: HtmlSelectElement = e.target_unchecked_into();
-                                            cfg_mode.set(sel.value());
-                                        })
-                                    }}
-                                >
-                                    <option value="grid" selected={*cfg_mode == "grid"}>{"Grid"}</option>
-                                    <option value="list" selected={*cfg_mode == "list"}>{"List"}</option>
-                                </select>
-                            </div>
-                            <div class="form-group">
-                                <label>{"Sort By"}</label>
-                                <select
-                                    value={(*cfg_sort).clone()}
-                                    onchange={{
-                                        let cfg_sort = cfg_sort.clone();
-                                        Callback::from(move |e: Event| {
-                                            let sel: HtmlSelectElement = e.target_unchecked_into();
-                                            cfg_sort.set(sel.value());
-                                        })
-                                    }}
-                                >
-                                    <option value="" selected={cfg_sort.is_empty()}>{"Title"}</option>
-                                    <option value={ReservedLabel::NUMBER_OF_ITEMS} selected={*cfg_sort == ReservedLabel::NUMBER_OF_ITEMS}>{"Number of items"}</option>
-                                    <option value={ReservedLabel::NUMBER_OF_CHILDREN} selected={*cfg_sort == ReservedLabel::NUMBER_OF_CHILDREN}>{"Number of children"}</option>
-                                    <option value="createdAt" selected={*cfg_sort == "createdAt"}>{"Created date"}</option>
-                                </select>
-                            </div>
-                            <div class="form-group">
-                                <label>{"Direction"}</label>
-                                <select
-                                    value={(*cfg_dir).clone()}
-                                    onchange={{
-                                        let cfg_dir = cfg_dir.clone();
-                                        Callback::from(move |e: Event| {
-                                            let sel: HtmlSelectElement = e.target_unchecked_into();
-                                            cfg_dir.set(sel.value());
-                                        })
-                                    }}
-                                >
-                                    <option value="ASC" selected={*cfg_dir == "ASC"}>{"Ascending"}</option>
-                                    <option value="DESC" selected={*cfg_dir == "DESC"}>{"Descending"}</option>
-                                </select>
-                            </div>
-                        </div>
-                        <ListOptionsFields
-                            title="Collections List"
-                            list={OptionsOf::RootCollections}
-                            options={cfg_options}
-                        />
-                        <button type="submit" class="btn btn-primary btn-sm">{"Save Display Settings"}</button>
-                    </form>
+                if let Some(ref config) = *display_config {
+                    <DisplayDialog
+                        open={*show_config}
+                        parts={vec![DisplayPart {
+                            name: "Collections",
+                            list: OptionsOf::RootCollections,
+                            saved: config.into(),
+                        }]}
+                        saving={*saving}
+                        error={(*save_error).clone()}
+                        on_close={set_config_open(false)}
+                        on_save={on_save_config}
+                        test_id="root-display-config-form"
+                    />
                 }
 
                 if *loading {
                     <Skeleton outline={Outline::Grid} label="Loading collections..." />
+                } else if *root_count == Some(0) {
+                    <Empty
+                        title="Start your first collection"
+                        text="A collection holds items, and other collections. Records, books, \
+                              stones: anything you want to keep track of."
+                        test_id="collections-empty"
+                    >
+                        <LinkButton to={Route::CollectionAdd} kind={ButtonKind::Main} icon={Icon::Plus}>
+                            {"Add collection"}
+                        </LinkButton>
+                    </Empty>
                 } else {
-                    if *filterable {
-                        { filter.view() }
-                    }
-                    { collections.view(
-                        "collections",
-                        if shown_filter.is_empty() {
-                            html! {
-                                <Empty
-                                    title="No collections yet."
-                                    text="A collection holds items, and other collections."
-                                    test_id="collections-empty"
-                                >
-                                    <LinkButton
-                                        to={Route::CollectionAdd}
-                                        kind={ButtonKind::Main}
-                                        icon={Icon::Plus}
-                                    >
-                                        {"Add collection"}
-                                    </LinkButton>
-                                </Empty>
-                            }
-                        } else {
-                            view_no_match()
-                        },
-                        |collections| {
-                            let options =
-                                display_config.as_ref().map(ListOptions::from).unwrap_or_default();
-                            if mode == "list" {
-                                render_collections_list(
-                                    collections,
-                                    options,
-                                    |id| Route::CollectionDetail { id },
-                                    Some(on_delete_row),
-                                )
-                            } else {
-                                render_collections_grid(
-                                    collections,
-                                    options.show_number_of_items,
-                                    &formats,
-                                )
-                            }
-                        },
-                    ) }
+                    <section>
+                        <SectionHead title={heading.clone()}>
+                            <ModeSwitch
+                                label={format!("Show {heading} as")}
+                                mode={mode.to_string()}
+                                onchange={on_mode}
+                            />
+                        </SectionHead>
+                        { collections.view(
+                            "collections",
+                            view_no_match(),
+                            |collections| {
+                                let options = display_config
+                                    .as_ref()
+                                    .map(ListOptions::from)
+                                    .unwrap_or_default();
+                                if mode == "list" {
+                                    render_collections_list(
+                                        collections,
+                                        options,
+                                        |id| Route::CollectionDetail { id },
+                                        Some(on_delete_row),
+                                    )
+                                } else {
+                                    view_collection_grid(collections, &options, &formats)
+                                }
+                            },
+                        ) }
+                    </section>
                 }
                 <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
-    }
-}
-
-pub fn render_collections_grid(
-    collections: &[CollectionDto],
-    show_items: bool,
-    formats: &Formats,
-) -> Html {
-    html! {
-        <div class="entity-grid" data-testid="collections-grid">
-            { for collections.iter().map(|col| {
-                let id = col.id.clone();
-                let bg_style = format!("background-color: #{};", col.color);
-                let initial = col.title.chars().next().unwrap_or('?').to_uppercase().to_string();
-                html! {
-                    <Link<Route>
-                        to={Route::CollectionDetail { id: id.clone() }}
-                        classes="entity-card"
-                    >
-                        <div class="entity-card-cover" style={bg_style}>
-                            if let Some(ref img) = col.image {
-                                <img loading="lazy" src={format!("/{img}")} alt={col.title.clone()} />
-                            } else {
-                                <span>{ initial }</span>
-                            }
-                        </div>
-                        <div class="entity-card-body" data-testid={format!("collection-card-{id}")}>
-                            <div class="entity-card-title">{ &col.title }</div>
-                            <div class="entity-card-meta">
-                                { view_visibility_icon(&col.final_visibility) }
-                                { view_card_counter(col, show_items, formats) }
-                            </div>
-                        </div>
-                    </Link<Route>>
-                }
-            }) }
-        </div>
     }
 }
 

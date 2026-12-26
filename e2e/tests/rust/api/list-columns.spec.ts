@@ -104,7 +104,21 @@ test.describe('@api-list-columns Values for the columns of lists', () => {
     await client.patch(settings, { displayMode: 'list' });
     expect((await read(`${roots}&withColumns=true`)).map(shown)).toEqual([{ Room: 'Cellar' }]);
 
+    // A grid shows them on request
+    await client.patch(settings, { displayMode: 'grid' });
+    expect((await read(`${roots}&withColumns=true`))[0].columnValues).toBeUndefined();
+    expect((await read(`${roots}&withColumns=always`)).map(shown)).toEqual([{ Room: 'Cellar' }]);
+    expect(await read(`${items}?withColumns=always`)).toEqual(loaded);
+    await client.patch(`/api/collections/${root}`, {
+      itemsDisplayConfiguration: { displayMode: 'grid' },
+      childrenDisplayConfiguration: { displayMode: 'grid' },
+    });
+    expect((await read(`${items}?withColumns=true`))[0].columnValues).toBeUndefined();
+    expect(await read(`${items}?withColumns=always`)).toEqual(loaded);
+    expect((await read(`${children}?withColumns=always`)).map(shown)).toEqual([{ Room: 'Attic' }]);
+
     // Other users reach neither values nor names
+    expect(await read(`${items}?withColumns=always`, bob)).toEqual([]);
     expect(await read(`${items}?withColumns=true`, bob)).toEqual([]);
     expect(await read(`${children}?withColumns=true`, bob)).toEqual([]);
     for (const [path, names] of [

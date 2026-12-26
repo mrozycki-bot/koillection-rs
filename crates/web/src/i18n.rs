@@ -23,6 +23,8 @@ pub const SUPPORTED_LOCALES: [(&str, &str); 14] = [
 pub enum Counted {
     Items,
     Collections,
+    Subcollections,
+    Copies,
 }
 
 /// A number with its noun, e.g. `1 item` or `1,240 items`.
@@ -35,6 +37,10 @@ pub fn count_text(locale: &str, counted: Counted, count: i64) -> String {
         (Counted::Items, false) => "counter.items",
         (Counted::Collections, true) => "counter.collection",
         (Counted::Collections, false) => "counter.collections",
+        (Counted::Subcollections, true) => "counter.subcollection",
+        (Counted::Subcollections, false) => "counter.subcollections",
+        (Counted::Copies, true) => "counter.copy",
+        (Counted::Copies, false) => "counter.copies",
     };
     format!("{} {}", format_count(count), t(locale, key))
 }
@@ -93,6 +99,10 @@ fn translate_fr(key: &str) -> Option<&'static str> {
         "common.edit" => "Modifier",
         "counter.item" => "objet",
         "counter.items" => "objets",
+        "counter.subcollection" => "sous-collection",
+        "counter.subcollections" => "sous-collections",
+        "counter.copy" => "exemplaire",
+        "counter.copies" => "exemplaires",
         "counter.collection" => "collection",
         "counter.collections" => "collections",
         _ => return None,
@@ -138,6 +148,10 @@ fn translate_en(key: &'static str) -> &'static str {
         "common.edit" => "Edit",
         "counter.item" => "item",
         "counter.items" => "items",
+        "counter.subcollection" => "subcollection",
+        "counter.subcollections" => "subcollections",
+        "counter.copy" => "copy",
+        "counter.copies" => "copies",
         "counter.collection" => "collection",
         "counter.collections" => "collections",
         _ => key,

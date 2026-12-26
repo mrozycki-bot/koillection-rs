@@ -2,6 +2,7 @@ use gloo_timers::future::TimeoutFuture;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::components::icon::Icon;
 use crate::components::page_task::spawn_page_task;
 
 const PAUSE_MS: u32 = 300;
@@ -40,7 +41,8 @@ impl NameFilter {
         &self.applied
     }
 
-    pub fn view(&self) -> Html {
+    /// `placeholder` says what is filtered, e.g. `Filter this collection`.
+    pub fn view(&self, placeholder: &'static str) -> Html {
         let oninput = {
             let typed = self.typed.clone();
             Callback::from(move |e: InputEvent| {
@@ -49,16 +51,17 @@ impl NameFilter {
             })
         };
         html! {
-            <div class="form-group" style="max-width:360px;">
+            <label class="find">
+                { Icon::Search }
                 <input
                     type="search"
-                    placeholder="Filter by name"
+                    {placeholder}
                     aria-label="Filter by name"
                     data-testid="name-filter"
                     value={(*self.typed).clone()}
                     {oninput}
                 />
-            </div>
+            </label>
         }
     }
 }

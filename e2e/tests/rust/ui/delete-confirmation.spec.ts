@@ -41,9 +41,15 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
     return (await res.json()).id;
   }
 
+  /** On a collection, the button to delete it is in a menu. */
+  async function openMenu(page: Page) {
+    await page.getByTestId('collection-menu').click();
+  }
+
   async function openCollectionDialog(page: Page): Promise<string> {
     const id = await create('/api/collections', { title: 'Vinyls' });
     await page.goto(`/collections/${id}`);
+    await openMenu(page);
     await page.getByTestId('delete-collection-btn').click();
     await expect(page.getByTestId('confirm-dialog')).toBeVisible();
     return id;
@@ -55,7 +61,11 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
     const deletes = recordRequests(page, 'DELETE');
     const id = await openCollectionDialog(page);
     const dialog = page.getByTestId('confirm-dialog');
-    const openButton = page.getByTestId('delete-collection-btn');
+    const openButton = page.getByTestId('collection-menu');
+    const openDialog = async () => {
+      await openButton.click();
+      await page.getByTestId('delete-collection-btn').click();
+    };
 
     await expect(dialog).toContainText('Vinyls');
     await expect(page.getByTestId('confirm-dialog-cancel')).toBeFocused();
@@ -63,12 +73,12 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
     await expect(dialog).toBeHidden();
     await expect(openButton).toBeFocused();
 
-    await openButton.click();
+    await openDialog();
     await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
 
-    await openButton.click();
+    await openDialog();
     await expect(dialog).toBeVisible();
     await page.getByTestId('confirm-dialog-message').click();
     await expect(dialog).toBeVisible();
@@ -76,7 +86,7 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
     await expect(dialog).toBeHidden();
 
     // Enter activates the focused button, which must be the safe one.
-    await openButton.click();
+    await openDialog();
     await expect(dialog).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(dialog).toBeHidden();
@@ -91,6 +101,7 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
     const deletes = recordRequests(page, 'DELETE');
     const id = await create('/api/collections', { title: 'Vinyls' });
     await page.goto(`/collections/${id}`);
+    await openMenu(page);
     await page.getByTestId('delete-collection-btn').dblclick();
     await expect(page.getByTestId('confirm-dialog')).toBeVisible();
     expect(deletes).toEqual([]);
@@ -152,6 +163,7 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
     // The error belongs to that attempt, not to the next dialog.
     await page.getByTestId('confirm-dialog-cancel').click();
     await expect(dialog).toBeHidden();
+    await openMenu(page);
     await page.getByTestId('delete-collection-btn').click();
     await expect(dialog).toBeVisible();
     await expect(page.getByTestId('confirm-dialog-error')).toHaveCount(0);
@@ -182,15 +194,18 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
     const message = page.getByTestId('confirm-dialog-message');
 
     await page.goto(`/collections/${rootId}`);
+    await openMenu(page);
     await page.getByTestId('delete-collection-btn').click();
     await expect(message).toContainText('2 subcollections and 3 items');
 
     await page.goto(`/collections/${childId}`);
+    await openMenu(page);
     await page.getByTestId('delete-collection-btn').click();
     await expect(message).toContainText('1 subcollection and 2 items');
 
     await page.route('**/delete-impact', (route) => route.fulfill({ status: 500, json: {} }));
     await page.goto(`/collections/${rootId}`);
+    await openMenu(page);
     await page.getByTestId('delete-collection-btn').click();
     await expect(message).toContainText('could not be counted');
     await expect(message).toContainText('Everything inside it');
@@ -209,12 +224,17 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
       url: string,
       button: string,
       name: string,
-      apiPath: string
+      apiPath: string,
+      menu?: string
     ): Promise<void> {
       await test.step(`${button} on ${url}`, async () => {
         deletes.length = 0;
+        const clickDelete = async () => {
+          if (menu) await page.getByTestId(menu).click();
+          await page.getByTestId(button).first().click();
+        };
         await page.goto(url);
-        await page.getByTestId(button).first().click();
+        await clickDelete();
         await expect(dialog).toBeVisible();
         await expect(dialog).toContainText(name);
         await expect(page.getByTestId('confirm-dialog-cancel')).toBeFocused();
@@ -222,7 +242,7 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
         await expect(dialog).toBeHidden();
         expect(deletes).toEqual([]);
 
-        await page.getByTestId(button).first().click();
+        await clickDelete();
         await page.getByTestId('confirm-dialog-confirm').click();
         await expect(dialog).toBeHidden();
         expect(deletes).toEqual([apiPath]);
@@ -255,7 +275,8 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
       `/collections/${colId}`,
       'delete-collection-btn',
       'Games',
-      `/api/collections/${colId}`
+      `/api/collections/${colId}`,
+      'collection-menu'
     );
 
     const wishlistId = await create('/api/wishlists', { name: 'Wantlist' });

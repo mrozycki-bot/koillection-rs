@@ -3,7 +3,9 @@ use yew::prelude::*;
 #[derive(Properties, PartialEq)]
 pub struct PageHeadProps {
     pub title: AttrValue,
-    /// A round picture next to the title.
+    #[prop_or_default]
+    pub title_test_id: Option<AttrValue>,
+    /// A round picture next to the title, from `view_cover`.
     #[prop_or_default]
     pub cover: Option<Html>,
     /// Short facts below the title, such as the number of entries.
@@ -24,10 +26,10 @@ pub fn page_head(props: &PageHeadProps) -> Html {
         <>
             <div class="head">
                 if let Some(ref cover) = props.cover {
-                    <span class="cv">{ cover.clone() }</span>
+                    { cover.clone() }
                 }
                 <div>
-                    <h1>{ &props.title }</h1>
+                    <h1 data-testid={props.title_test_id.clone()}>{ &props.title }</h1>
                     if !props.facts.is_empty() {
                         <p class="facts">
                             { for props.facts.iter().map(|fact| html! { <span>{ fact.clone() }</span> }) }

@@ -86,16 +86,24 @@ test.describe('@ui-partial-updates Saving a form changes only its own fields', (
       .filter({ has: page.getByText(label, { exact: true }) })
       .locator('input, select');
 
+  /** The settings of one list in the dialog of a collection. */
+  async function dialogPart(page: Page, list: 'Items' | 'Subcollections') {
+    const form = page.getByTestId('collection-display-config-form');
+    await form.getByRole('button', { name: list, exact: true }).click();
+    return form;
+  }
+
   test('display settings of a subcollection keep its parent, template, columns and sorting @ui-partial-updates', async ({
     page,
   }) => {
     const { parent, template, collection } = await createSubcollection();
 
     await openSettings(page, collection.replace('/api', ''), 'collection');
-    await expect(field(page, 'Items Heading')).toHaveValue('Novels');
-    await field(page, 'Items Mode').selectOption('list');
+    const items = await dialogPart(page, 'Items');
+    await expect(items.getByLabel('Heading')).toHaveValue('Novels');
+    await items.getByLabel('Show as').selectOption('list');
     await saveAndWait(page, collection, () =>
-      page.getByRole('button', { name: 'Save Display Settings' }).click()
+      page.getByRole('button', { name: 'Save display' }).click()
     );
 
     expect(await read(collection)).toMatchObject({
@@ -112,13 +120,14 @@ test.describe('@ui-partial-updates Saving a form changes only its own fields', (
     const { collection } = await createSubcollection();
 
     await openSettings(page, collection.replace('/api', ''), 'collection');
-    await expect(field(page, 'Items Heading')).toHaveValue('Novels');
-    await field(page, 'Items Heading').fill('');
-    await field(page, 'Children Heading').fill('');
-    await field(page, 'Sort Items By').selectOption('createdAt');
-    await field(page, 'Sort Items By').selectOption('');
+    const items = await dialogPart(page, 'Items');
+    await expect(items.getByLabel('Heading')).toHaveValue('Novels');
+    await items.getByLabel('Heading').fill('');
+    await items.getByLabel('Sort by').selectOption('createdAt');
+    await items.getByLabel('Sort by').selectOption('');
+    await (await dialogPart(page, 'Subcollections')).getByLabel('Heading').fill('');
     await saveAndWait(page, collection, () =>
-      page.getByRole('button', { name: 'Save Display Settings' }).click()
+      page.getByRole('button', { name: 'Save display' }).click()
     );
 
     expect(await read(collection)).toMatchObject({
@@ -181,19 +190,30 @@ test.describe('@ui-partial-updates Saving a form changes only its own fields', (
     const roots = await read('/api/me/display-configurations');
     const tagSettings = await read(`${tag}/display-configuration`);
     const pages = [
-      { path: '/collections', prefix: 'root', id: roots.collections.id },
+      {
+        path: '/collections',
+        prefix: 'root',
+        id: roots.collections.id,
+        labels: { heading: 'Heading', mode: 'Show as', sorting: 'Sort by' },
+      },
       { path: '/wishlists', prefix: 'wishlists', id: roots.wishlists.id },
       { path: '/albums', prefix: 'albums', id: roots.albums.id },
       { path: tag.replace('/api', ''), prefix: 'tag', id: tagSettings.id },
     ];
 
-    for (const { path, prefix, id } of pages) {
+    const oldLabels = { heading: 'Section Heading', mode: 'Display Mode', sorting: 'Sort By' };
+    for (const { path, prefix, id, labels } of pages) {
+      const { heading, mode, sorting } = labels ?? oldLabels;
+      const control = (label: string) =>
+        labels
+          ? page.getByTestId('root-display-config-form').getByLabel(label)
+          : field(page, label);
       const config = `/api/display-configurations/${id}`;
       expect((await client.patch(config, ITEMS_SETTINGS)).status()).toBe(200);
 
       await openSettings(page, path, prefix);
-      await expect(field(page, 'Section Heading')).toHaveValue('Novels');
-      await field(page, 'Display Mode').selectOption('list');
+      await expect(control(heading)).toHaveValue('Novels');
+      await control(mode).selectOption('list');
       await saveAndWait(page, config, () =>
         page.getByRole('button', { name: /^Save/ }).click()
       );
@@ -203,10 +223,10 @@ test.describe('@ui-partial-updates Saving a form changes only its own fields', (
       });
 
       await openSettings(page, path, prefix);
-      await expect(field(page, 'Section Heading')).toHaveValue('Novels');
-      await field(page, 'Section Heading').fill('');
-      await field(page, 'Sort By').selectOption({ index: 1 });
-      await field(page, 'Sort By').selectOption('');
+      await expect(control(heading)).toHaveValue('Novels');
+      await control(heading).fill('');
+      await control(sorting).selectOption({ index: 1 });
+      await control(sorting).selectOption('');
       await saveAndWait(page, config, () =>
         page.getByRole('button', { name: /^Save/ }).click()
       );

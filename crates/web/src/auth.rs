@@ -1,16 +1,41 @@
 use std::rc::Rc;
 
-use koillection_shared::{Feature, UserSummary};
+use koillection_shared::{Feature, MeDto, UserSummary};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
 use crate::api;
+use crate::components::page_task::spawn_page_task;
+
+/// Settings of the signed-in user that are not in [`UserSummary`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preferences {
+    /// Whether the grid of items shows their names.
+    pub names_in_grid: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            names_in_grid: true,
+        }
+    }
+}
+
+impl From<&MeDto> for Preferences {
+    fn from(me: &MeDto) -> Self {
+        Self {
+            names_in_grid: me.display_items_name_in_grid_view,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthState {
     pub loading: bool,
     pub has_users: bool,
     pub user: Option<UserSummary>,
+    pub preferences: Preferences,
 }
 
 impl AuthState {
@@ -28,6 +53,7 @@ impl Default for AuthState {
             loading: true,
             has_users: true,
             user: None,
+            preferences: Preferences::default(),
         }
     }
 }
@@ -38,6 +64,7 @@ pub enum AuthAction {
         user: Option<UserSummary>,
     },
     SetUser(UserSummary),
+    SetPreferences(Preferences),
     Logout,
 }
 
@@ -50,22 +77,36 @@ impl Reducible for AuthState {
                 loading: false,
                 has_users,
                 user,
+                preferences: self.preferences.clone(),
             }),
             AuthAction::SetUser(user) => Rc::new(Self {
                 loading: false,
                 has_users: true,
                 user: Some(user),
+                preferences: self.preferences.clone(),
+            }),
+            AuthAction::SetPreferences(preferences) => Rc::new(Self {
+                preferences,
+                ..(*self).clone()
             }),
             AuthAction::Logout => Rc::new(Self {
                 loading: false,
                 has_users: self.has_users,
                 user: None,
+                preferences: Preferences::default(),
             }),
         }
     }
 }
 
 pub type AuthContext = UseReducerHandle<AuthState>;
+
+/// The defaults until they are loaded.
+#[hook]
+pub fn use_preferences() -> Preferences {
+    let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
+    auth.preferences.clone()
+}
 
 async fn load_auth_status(state: AuthContext) {
     let (has_users, user) = match api::fetch_auth_status().await {
@@ -106,6 +147,25 @@ pub fn auth_provider(props: &AuthProviderProps) -> Html {
             });
             spawn_local(load_auth_status(state));
             || ()
+        });
+    }
+
+    {
+        let user_id = state.user.as_ref().map(|user| user.id.clone());
+        let state = state.clone();
+        use_effect_with(user_id, move |user_id| {
+            let task = user_id.is_some().then(|| {
+                spawn_page_task(async move {
+                    if let Ok(me) = api::fetch_me().await {
+                        state.dispatch(AuthAction::SetPreferences((&me).into()));
+                    }
+                })
+            });
+            move || {
+                if let Some(cancel) = task {
+                    cancel();
+                }
+            }
         });
     }
 
