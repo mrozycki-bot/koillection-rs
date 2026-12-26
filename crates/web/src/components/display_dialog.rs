@@ -1,10 +1,11 @@
 use koillection_shared::{DisplayConfigurationPatch, ReservedLabel};
+use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
 use super::button::{Button, ButtonKind};
 use super::dialog::Dialog;
 use super::field::{Checkbox, SelectField, TextField};
-use super::form_state::use_edited;
+use super::form_state::{use_edited, use_page_open};
 use super::icon::Icon;
 use super::list_options::{
     use_available_columns, ColumnPicker, OptionsOf, ACTIONS, CHILDREN, ITEMS, QUANTITIES,
@@ -12,6 +13,7 @@ use super::list_options::{
 };
 use super::states::{Message, MessageKind};
 use super::tabs::{Choice, Switch};
+use crate::api;
 use crate::logic::display_settings::DisplaySettings;
 
 type SettingsEdit = Box<dyn FnOnce(&mut DisplaySettings)>;
@@ -62,16 +64,45 @@ fn display_form(props: &DisplayDialogProps) -> Html {
         use_edited(|| parts.iter().map(|p| p.saved.clone()).collect::<Vec<_>>())
     };
 
+    let looking_up = use_state_eq(|| false);
+    let lookup_error = use_state_eq(|| None::<String>);
+    let page_open = use_page_open();
+    let busy = props.saving || *looking_up;
+
     let onsubmit = {
         let (drafts, parts, on_save) = (drafts.clone(), props.parts.clone(), props.on_save.clone());
+        let (looking_up, lookup_error) = (looking_up.clone(), lookup_error.clone());
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
-            let changes = drafts.iter().zip(&parts);
-            on_save.emit(
-                changes
-                    .map(|(draft, part)| draft.patch(&part.saved))
-                    .collect(),
-            );
+            if busy {
+                return;
+            }
+            let (parts, on_save) = (parts.clone(), on_save.clone());
+            let (looking_up, lookup_error) = (looking_up.clone(), lookup_error.clone());
+            let page_open = page_open.clone();
+            let mut drafts = (*drafts).clone();
+            lookup_error.set(None);
+            looking_up.set(true);
+            spawn_local(async move {
+                let result = add_sorting_types(&mut drafts, &parts).await;
+                // The dialog was closed in the meantime
+                if !page_open.get() {
+                    return;
+                }
+                looking_up.set(false);
+                match result {
+                    Ok(()) => on_save.emit(
+                        drafts
+                            .iter()
+                            .zip(&parts)
+                            .map(|(draft, part)| draft.patch(&part.saved))
+                            .collect(),
+                    ),
+                    Err(err) => lookup_error.set(Some(format!(
+                        "The type of the field to sort by could not be loaded: {err}"
+                    ))),
+                }
+            });
         })
     };
     let index = *shown;
@@ -96,19 +127,42 @@ fn display_form(props: &DisplayDialogProps) -> Html {
                 />
             }
             <PartFields key={index} part={props.parts[index].clone()} draft={drafts[index].clone()} {edit} />
-            if let Some(ref error) = props.error {
+            if let Some(error) = lookup_error.as_ref().or(props.error.as_ref()) {
                 <Message kind={MessageKind::Error}>{ error }</Message>
             }
             <div class="act">
-                <Button disabled={props.saving} onclick={props.on_close.reform(|_: MouseEvent| ())}>
+                <Button disabled={busy} onclick={props.on_close.reform(|_: MouseEvent| ())}>
                     {"Cancel"}
                 </Button>
-                <Button kind={ButtonKind::Main} submit=true busy={props.saving}>
+                <Button kind={ButtonKind::Main} submit=true {busy}>
                     {"Save display"}
                 </Button>
             </div>
         </form>
     }
+}
+
+/// Looks up the types of newly chosen sorting fields. Only here, because the user can choose a field
+/// before the lists of the dialog are loaded.
+async fn add_sorting_types(
+    drafts: &mut [DisplaySettings],
+    parts: &[DisplayPart],
+) -> Result<(), String> {
+    let mut types = None;
+    for (draft, part) in drafts.iter_mut().zip(parts) {
+        if !draft.sorts_by_new_field(&part.saved, part.list.sortings()) {
+            continue;
+        }
+        if types.is_none() {
+            types = Some(api::fetch_datum_label_options().await?);
+        }
+        let fields = types.iter().flatten();
+        draft.sorting_type = fields
+            .filter(|field| field.label == draft.sorting_property)
+            .map(|field| field.datum_type.clone())
+            .next_back();
+    }
+    Ok(())
 }
 
 impl OptionsOf {
@@ -180,16 +234,10 @@ fn part_fields(props: &PartFieldsProps) -> Html {
     let current = &draft.sorting_property;
     // The property was chosen in another app, or no item has the field anymore
     let unlisted = !sortings.iter().any(|(value, _)| value == current) && !fields.contains(current);
-    let on_sort = {
-        let types = available.types.clone();
-        props.edit.reform(move |property: String| {
-            let sorting_type = types.get(&property).cloned();
-            Box::new(move |draft: &mut DisplaySettings| {
-                draft.sorting_property = property;
-                draft.sorting_type = sorting_type;
-            })
-        })
-    };
+    let on_sort = set(|draft, property| {
+        draft.sorting_property = property;
+        draft.sorting_type = None;
+    });
 
     let switches = match list {
         OptionsOf::Items(_) | OptionsOf::SearchResults => &[VISIBILITY, ACTIONS, QUANTITIES][..],

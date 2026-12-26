@@ -161,6 +161,32 @@ test.describe('@ui-collection-pages Pages of collections', () => {
     await expect(page.getByTestId('items-grid').locator('b').first()).toHaveText('Slow Weather');
   });
 
+  test('a field can be chosen for sorting before the fields are loaded @ui-collection-pages', async ({
+    page,
+  }) => {
+    const { root } = await addRecords();
+    let answer = () => {};
+    const released = new Promise<void>((resolve) => (answer = resolve));
+    for (const list of ['**/api/advanced-searches/datum-labels*', '**/available-columns*']) {
+      await page.route(list, async (route) => {
+        await released;
+        await route.continue();
+      });
+    }
+    await page.goto(`/collections/${root}`);
+    await page.getByTestId('collection-display-config-btn').click();
+    const form = page.getByTestId('collection-display-config-form');
+    await form.getByLabel('Sort by').selectOption({ label: 'Year' });
+    answer();
+    await form.getByRole('button', { name: 'Save display' }).click();
+    await expect(form).toBeHidden();
+    const res = await client.get(`/api/collections/${root}`, 'application/json');
+    expect((await res.json()).itemsDisplayConfiguration).toMatchObject({
+      sortingProperty: 'Year',
+      sortingType: 'number',
+    });
+  });
+
   test('an empty collection offers what to do next @ui-collection-pages', async ({ page }) => {
     await expect(page.getByTestId('collections-empty')).toBeVisible();
     const root = await create('/api/collections', { title: 'Records' });

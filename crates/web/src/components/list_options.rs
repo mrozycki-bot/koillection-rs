@@ -1,8 +1,5 @@
 //! The options of a list, for its display settings.
 
-use std::collections::HashMap;
-use std::rc::Rc;
-
 use js_sys::wasm_bindgen::JsCast;
 use koillection_shared::DatumType;
 use web_sys::{Element, HtmlElement};
@@ -56,8 +53,6 @@ pub const QUANTITIES: OptionSwitch = ("Quantities", |o| &mut o.show_item_quantit
 pub struct AvailableColumns {
     /// First those that were chosen when the settings were opened, so that they can be chosen again.
     pub names: Vec<String>,
-    /// Types of the fields, for sorting by them. Empty if they could not be loaded.
-    pub types: Rc<HashMap<String, String>>,
     state: ColumnsState,
 }
 
@@ -72,7 +67,6 @@ enum ColumnsState {
 pub fn use_available_columns(list: OptionsOf, chosen: &[String]) -> AvailableColumns {
     let available = use_state(|| AvailableColumns {
         names: chosen.to_vec(),
-        types: Rc::default(),
         state: ColumnsState::Loading,
     });
     {
@@ -81,40 +75,29 @@ pub fn use_available_columns(list: OptionsOf, chosen: &[String]) -> AvailableCol
             let list = list.clone();
             spawn_page_task(async move {
                 let names = match &list {
-                    OptionsOf::RootCollections => Some(api::fetch_root_available_columns().await),
+                    OptionsOf::RootCollections => api::fetch_root_available_columns().await,
                     OptionsOf::Subcollections(id) => {
-                        Some(api::fetch_children_available_columns(id).await)
+                        api::fetch_children_available_columns(id).await
                     }
-                    OptionsOf::Items(id) => Some(api::fetch_items_available_columns(id).await),
-                    OptionsOf::SearchResults => None,
+                    OptionsOf::Items(id) => api::fetch_items_available_columns(id).await,
+                    OptionsOf::SearchResults => {
+                        api::fetch_datum_label_options().await.map(|fields| {
+                            let fields = fields.into_iter().filter(|field| {
+                                DatumType::AVAILABLE_AS_COLUMN.contains(&field.datum_type.as_str())
+                            });
+                            unique_columns(&fields.map(|field| field.label).collect::<Vec<_>>())
+                        })
+                    }
                     OptionsOf::RootWishlists | OptionsOf::RootAlbums | OptionsOf::TagItems => {
                         return;
                     }
                 };
-                // The types are needed only for sorting and for the results of a search
-                let fields = match &list {
-                    OptionsOf::Items(_) | OptionsOf::SearchResults => {
-                        api::fetch_datum_label_options().await
-                    }
-                    _ => Ok(Vec::new()),
-                };
-                let names = names.unwrap_or_else(|| {
-                    let fields = fields.clone()?.into_iter().filter(|field| {
-                        DatumType::AVAILABLE_AS_COLUMN.contains(&field.datum_type.as_str())
-                    });
-                    Ok(unique_columns(
-                        &fields.map(|field| field.label).collect::<Vec<_>>(),
-                    ))
-                });
-                let types = fields.unwrap_or_default().into_iter();
-                let types = types.map(|field| (field.label, field.datum_type)).collect();
                 let (names, state) = match names {
                     Ok(names) => (names, ColumnsState::Ready),
                     Err(err) => (Vec::new(), ColumnsState::Failed(err)),
                 };
                 available.set(AvailableColumns {
                     names: selectable_columns(&available.names, &names),
-                    types: Rc::new(types),
                     state,
                 });
             })

@@ -98,6 +98,15 @@ macro_rules! impl_settings_from_configuration {
 impl_settings_from_configuration!(DisplayConfigurationDto, DisplayConfigurationSpaDto);
 
 impl DisplaySettings {
+    /// Whether the sorting changed to a field of the items, so its type has to be known. `fixed`
+    /// are the other values that the list can be sorted by.
+    pub fn sorts_by_new_field(&self, saved: &Self, fixed: &[(&str, &str)]) -> bool {
+        self.sorting_property != saved.sorting_property
+            && !fixed
+                .iter()
+                .any(|(value, _)| *value == self.sorting_property)
+    }
+
     /// The update that turns `saved` into these settings.
     pub fn patch(&self, saved: &Self) -> DisplayConfigurationPatch {
         let filled = |text: &str| {
@@ -169,6 +178,20 @@ mod tests {
             serde_json::to_value(changed_mode_patch(DEFAULT_DISPLAY_MODE, "list")).unwrap(),
             json!({"displayMode": "list"})
         );
+    }
+
+    #[test]
+    fn only_a_newly_chosen_field_needs_a_type() {
+        let by = |property: &str| DisplaySettings {
+            sorting_property: property.to_string(),
+            ..Default::default()
+        };
+        let fixed = [("", "Name"), ("createdAt", "Date added")];
+        assert!(by("Pages").sorts_by_new_field(&by(""), &fixed));
+        assert!(by("Pages").sorts_by_new_field(&by("Year"), &fixed));
+        assert!(!by("Pages").sorts_by_new_field(&by("Pages"), &fixed));
+        assert!(!by("").sorts_by_new_field(&by("Pages"), &fixed));
+        assert!(!by("createdAt").sorts_by_new_field(&by(""), &fixed));
     }
 
     #[test]
