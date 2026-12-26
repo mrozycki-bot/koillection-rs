@@ -5,16 +5,30 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{ButtonKind, LinkButton};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
-use crate::components::datum_display::DatumDisplayList;
+use crate::components::entry_grid::{view_cover, view_item_grid};
 use crate::components::features::IfFeature;
+use crate::components::field_list::FieldList;
 use crate::components::form_state::{list_or_warning, view_warnings};
+use crate::components::icon::Icon;
 use crate::components::item_links::ItemLinks;
 use crate::components::layout::AppLayout;
 use crate::components::markdown::Markdown;
 use crate::components::marks::view_visibility;
+use crate::components::menu::Menu;
+use crate::components::open_loans::OpenLoans;
+use crate::components::page_head::{PageHead, SectionHead};
 use crate::components::page_task::spawn_page_task;
-use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
+use crate::components::picture_viewer::{
+    field_pictures, show_field_picture, Picture, PictureViewer,
+};
+use crate::components::states::{Message, MessageKind, Outline, Skeleton};
+use crate::components::tag_chips::TagChips;
+use crate::formats::use_formats;
+use crate::i18n::Counted;
+use crate::logic::display_settings::ListOptions;
+use crate::logic::markdown::safe_url;
 use crate::navigation::{entry_crumbs, Crumb};
 use crate::router::Route;
 
@@ -36,7 +50,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
     let tag_warnings = use_state(Vec::<String>::new);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
-    let lightbox_open = use_state(|| false);
+    let formats = use_formats();
     let confirm = use_state(|| None::<ConfirmRequest>);
 
     {
@@ -119,6 +133,10 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
         .as_ref()
         .map(|i| i.name.clone())
         .unwrap_or_else(|| "Item".to_string());
+    let related_options = ListOptions {
+        show_visibility: true,
+        ..ListOptions::default()
+    };
     let crumbs = entry_crumbs(
         Crumb::page("nav.collections", Route::Collections),
         &breadcrumbs,
@@ -138,7 +156,20 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                 } else if let Some(ref it) = *item {
                     { view_warnings(&warnings) }
                     <IfFeature feature={Feature::Tags}>{ view_warnings(&tag_warnings) }</IfFeature>
-                    { render_item_content(it, &data, &tags, &related_items, &lightbox_open, &on_delete) }
+                    <ItemView
+                        // Closes its picture and forgets its loans when another item is opened
+                        key={it.id.clone()}
+                        item={it.clone()}
+                        data={(*data).clone()}
+                        tags={(*tags).clone()}
+                        {on_delete}
+                    />
+                    if !related_items.is_empty() {
+                        <section data-testid="item-related-items">
+                            <SectionHead title="Related items" />
+                            { view_item_grid(&related_items, &related_options, true, &formats) }
+                        </section>
+                    }
                     <ItemLinks
                         neighbours={(*neighbours).clone()}
                         route={|id| Route::ItemDetail { id }}
@@ -168,139 +199,120 @@ pub fn delete_item_request(id: &str, name: &str, on_deleted: Callback<()>) -> Co
     )
 }
 
-fn render_item_content(
-    it: &ItemDto,
-    data: &[DatumDto],
-    tags: &[TagDto],
-    related_items: &[ItemDto],
-    lightbox_open: &UseStateHandle<bool>,
-    on_delete: &Callback<MouseEvent>,
-) -> Html {
-    let item_id = it.id.clone();
-    let display_img = it.image_large_thumbnail.as_deref().or(it.image.as_deref());
-    let full_img = it.image.clone();
+#[derive(Properties, PartialEq)]
+struct ItemViewProps {
+    item: ItemDto,
+    data: Vec<DatumDto>,
+    tags: Vec<TagDto>,
+    on_delete: Callback<MouseEvent>,
+}
 
+/// The picture of an item next to everything that is known about it.
+#[function_component(ItemView)]
+fn item_view(props: &ItemViewProps) -> Html {
+    let ItemViewProps {
+        item, data, tags, ..
+    } = props;
+    let formats = use_formats();
+    let shown = use_state(|| None::<usize>);
+    let on_show = {
+        let shown = shown.clone();
+        Callback::from(move |index| shown.set(index))
+    };
+    let own_picture = item.image.as_ref().map(|path| Picture {
+        field: None,
+        title: item.name.clone().into(),
+        path: path.clone(),
+    });
+    let pictures: Vec<Picture> = own_picture
+        .into_iter()
+        .chain(field_pictures(data))
+        .collect();
+
+    let view_picture = || match item.image_large_thumbnail.as_ref().or(item.image.as_ref()) {
+        Some(path) => html! {
+            <button
+                type="button"
+                class="cover"
+                aria-label={format!("Enlarge the image of {}", item.name)}
+                disabled={item.image.is_none()}
+                onclick={on_show.reform(|_: MouseEvent| Some(0))}
+            >
+                <img src={format!("/{path}")} alt="" data-testid="item-image" />
+            </button>
+        },
+        None => html! { <div class="cover">{ view_cover(None, &item.name, None) }</div> },
+    };
+
+    let copies = formats.count(Counted::Copies, item.quantity.into());
+    let facts = vec![
+        html! { <span data-testid="item-quantity">{ copies }</span> },
+        view_visibility(&item.final_visibility),
+    ];
+    let source = item.scraped_from_url.as_deref().and_then(safe_url);
     html! {
-        <>
-            <div class="page-header">
-                <div>
-                    <h1 data-testid="item-name">{ &it.name }</h1>
-                    { view_visibility(&it.final_visibility) }
-                </div>
-                <div class="page-actions">
+        <div class="entry-page">
+            { view_picture() }
+            <div>
+                <PageHead title={item.name.clone()} title_test_id="item-name" {facts}>
+                    <LinkButton
+                        to={Route::ItemEdit { id: item.id.clone() }}
+                        kind={ButtonKind::Main}
+                        icon={Icon::Edit}
+                        test_id="edit-item-btn"
+                    >
+                        {"Edit"}
+                    </LinkButton>
                     <IfFeature feature={Feature::Loans}>
-                        <Link<Route>
-                            to={Route::ItemLoan { id: item_id.clone() }}
-                            classes="btn btn-secondary"
+                        <LinkButton
+                            to={Route::ItemLoan { id: item.id.clone() }}
+                            icon={Icon::Swap}
+                            test_id="lend-item-btn"
                         >
-                            <span data-testid="lend-item-btn">{"Lend Item"}</span>
-                        </Link<Route>>
+                            {"Lend"}
+                        </LinkButton>
                     </IfFeature>
-                    <Link<Route>
-                        to={Route::ItemEdit { id: item_id }}
-                        classes="btn btn-secondary"
+                    <Menu
+                        label={html! { <>{ Icon::More }<span class="sr">{"More actions"}</span></> }}
+                        test_id="item-menu"
                     >
-                        <span data-testid="edit-item-btn">{"Edit"}</span>
-                    </Link<Route>>
-                    <button
-                        type="button"
-                        class="btn btn-danger"
-                        data-testid="delete-item-btn"
-                        onclick={on_delete.clone()}
-                    >
-                        {"Delete"}
-                    </button>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="item-detail-layout">
-                    <div>
-                        if let Some(img) = display_img {
-                            <img
-                                src={format!("/{img}")}
-                                alt={it.name.clone()}
-                                class="item-detail-image"
-                                data-testid="item-image"
-                                onclick={{
-                                    let lightbox_open = lightbox_open.clone();
-                                    Callback::from(move |_| lightbox_open.set(true))
-                                }}
-                            />
-                        } else {
-                            <Empty title="No image" />
-                        }
-                    </div>
-                    <div>
-                        <p data-testid="item-quantity">
-                            <strong>{"Quantity: "}</strong>
-                            { it.quantity }
-                        </p>
-                        if let Some(ref desc) = it.description {
-                            <div style="margin-top: 0.75rem;" data-testid="item-description">
-                                <strong>{"Description:"}</strong>
-                                <Markdown text={desc.clone()} />
-                            </div>
-                        }
-                        <IfFeature feature={Feature::Tags}>
-                            if !tags.is_empty() {
-                                <div style="margin-top: 1rem;" data-testid="item-tags">
-                                    <strong>{"Tags:"}</strong>
-                                    <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.4rem;">
-                                        { for tags.iter().map(|t| {
-                                            let tid = t.id.clone();
-                                            html! {
-                                                <Link<Route>
-                                                    to={Route::TagDetail { id: tid }}
-                                                    classes="btn btn-secondary btn-sm"
-                                                >
-                                                    { &t.label }
-                                                </Link<Route>>
-                                            }
-                                        }) }
-                                    </div>
-                                </div>
-                            }
-                        </IfFeature>
-                    </div>
-                </div>
-            </div>
-
-            <DatumDisplayList data={data.to_vec()} />
-
-            if !related_items.is_empty() {
-                <div class="card" style="margin-top: 1rem;" data-testid="item-related-items">
-                    <h2 style="margin-bottom: 0.75rem;">{"Related Items"}</h2>
-                    <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
-                        { for related_items.iter().map(|rel| {
-                            let rid = rel.id.clone();
-                            html! {
-                                <Link<Route>
-                                    to={Route::ItemDetail { id: rid }}
-                                    classes="btn btn-secondary btn-sm"
-                                >
-                                    { &rel.name }
-                                </Link<Route>>
-                            }
-                        }) }
-                    </div>
-                </div>
-            }
-
-            if **lightbox_open {
-                if let Some(ref img) = full_img {
-                    <div
-                        class="lightbox-overlay"
-                        data-testid="item-lightbox"
-                        onclick={{
-                            let lightbox_open = lightbox_open.clone();
-                            Callback::from(move |_| lightbox_open.set(false))
-                        }}
-                    >
-                        <img src={format!("/{img}")} alt={it.name.clone()} />
+                        <button
+                            type="button"
+                            class="red"
+                            onclick={props.on_delete.clone()}
+                            data-testid="delete-item-btn"
+                        >
+                            { Icon::Delete }{"Delete"}
+                        </button>
+                    </Menu>
+                </PageHead>
+                <IfFeature feature={Feature::Loans}>
+                    <OpenLoans item_id={item.id.clone()} />
+                </IfFeature>
+                if let Some(ref description) = item.description {
+                    <div class="about-text" data-testid="item-description">
+                        <Markdown text={description.clone()} />
                     </div>
                 }
-            }
-        </>
+                <IfFeature feature={Feature::Tags}>
+                    <TagChips tags={tags.clone()} test_id="item-tags" />
+                </IfFeature>
+                <FieldList
+                    data={data.clone()}
+                    on_picture={show_field_picture(&pictures, &on_show)}
+                />
+                <p class="origin" data-testid="item-origin">
+                    { format!("Added on {}.", formats.timestamp_day(&item.created_at)) }
+                    if let Some(url) = source {
+                        { " Read from " }
+                        <a class="a" href={url.to_string()} target="_blank" rel="noopener noreferrer">
+                            { url.split_once("://").map_or(url, |(_, rest)| rest) }
+                        </a>
+                        { "." }
+                    }
+                </p>
+            </div>
+            <PictureViewer {pictures} shown={*shown} {on_show} test_id="item-lightbox" />
+        </div>
     }
 }

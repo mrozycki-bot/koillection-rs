@@ -63,7 +63,7 @@ test.describe("@ui-formats Values follow the user's settings", () => {
   const pageOf = (path: string) => path.replace('/api', '');
   const publicPageOf = (path: string) => path.replace('/api', '/user/alice');
   const valueOf = (page: Page, datum: string) =>
-    page.getByTestId(`datum-${id(datum)}`).locator('.datum-value');
+    page.getByTestId(`datum-${id(datum)}`).locator('dd');
 
   test('days have the chosen format and never move @ui-formats', async ({ page }) => {
     const bought = await field('date', '2026-03-09');

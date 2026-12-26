@@ -9,11 +9,11 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::collection_totals::{view_card_counter, view_counters, PriceTotals};
-use crate::components::datum_display::DatumDisplayList;
 use crate::components::features::view_not_found;
 use crate::components::item_links::ItemLinks;
 use crate::components::markdown::Markdown;
 use crate::components::name_filter::{use_name_filter, view_no_match};
+use crate::components::picture_viewer::FieldsWithPictures;
 use crate::components::shared_layout::SharedLayout;
 use crate::components::states::{Empty, Outline, Skeleton};
 use crate::formats::use_formats;
@@ -249,7 +249,7 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
                     </div>
 
                     if !d.data.is_empty() {
-                        <DatumDisplayList data={d.data.clone()} />
+                        <div class="about"><FieldsWithPictures data={d.data.clone()} /></div>
                     }
                     <PriceTotals prices={d.totals.prices.clone()} />
                     if d.children.len() + d.items.len() > 1 {
@@ -484,7 +484,7 @@ fn render_shared_item_body(
                 </div>
             </div>
 
-            <DatumDisplayList data={d.data.clone()} />
+            <div class="about"><FieldsWithPictures data={d.data.clone()} /></div>
 
             if !d.related_items.is_empty() {
                 <div class="card" style="margin-top:1rem;">

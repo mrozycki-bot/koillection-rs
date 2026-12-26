@@ -20,6 +20,8 @@ pub struct DialogProps {
     /// Id of the text that explains the question.
     #[prop_or_default]
     pub describedby: Option<AttrValue>,
+    #[prop_or_default]
+    pub class: Classes,
     pub children: Html,
     #[prop_or_default]
     pub test_id: Option<AttrValue>,
@@ -114,7 +116,7 @@ pub fn dialog(props: &DialogProps) -> Html {
     html! {
         <dialog
             ref={dialog_ref}
-            class="dlg"
+            class={classes!("dlg", props.class.clone())}
             aria-labelledby={title_id.clone()}
             aria-describedby={props.describedby.clone()}
             data-testid={props.test_id.clone()}

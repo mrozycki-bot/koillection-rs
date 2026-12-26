@@ -269,7 +269,8 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
       `/items/${itemId}`,
       'delete-item-btn',
       'Zelda',
-      `/api/items/${itemId}`
+      `/api/items/${itemId}`,
+      'item-menu'
     );
     await expectConfirmation(
       `/collections/${colId}`,

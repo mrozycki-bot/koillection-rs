@@ -11,7 +11,6 @@ use crate::auth::use_preferences;
 use crate::components::button::{Button, ButtonKind, LinkButton};
 use crate::components::collection_totals::{view_count_facts, view_price_facts};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
-use crate::components::datum_display::DatumDisplayList;
 use crate::components::display_dialog::{DisplayDialog, DisplayPart, ModeSwitch};
 use crate::components::entry_grid::{view_collection_grid, view_cover, view_item_grid};
 use crate::components::entry_table::{EntryRow, EntryTable};
@@ -27,6 +26,7 @@ use crate::components::nav_link::NavLink;
 use crate::components::page_head::{PageHead, SectionHead};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::components::picture_viewer::FieldsWithPictures;
 use crate::components::states::{Empty, LoadError, Message, MessageKind, Outline, Skeleton};
 use crate::formats::use_formats;
 use crate::i18n::Counted;
@@ -608,7 +608,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                         <Message kind={MessageKind::Error}>{ err }</Message>
                     }
                     { view_warnings(&warnings) }
-                    <DatumDisplayList data={(*data).clone()} />
+                    <div class="about"><FieldsWithPictures data={(*data).clone()} /></div>
 
                     if !children.list().is_known_empty() {
                         { view_children(col) }

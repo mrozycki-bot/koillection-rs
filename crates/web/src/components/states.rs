@@ -19,6 +19,9 @@ pub struct MessageProps {
     /// Bold line above the text.
     #[prop_or_default]
     pub title: Option<AttrValue>,
+    /// Instead of the usual one of its kind.
+    #[prop_or_default]
+    pub icon: Option<Icon>,
     pub children: Html,
     #[prop_or_default]
     pub test_id: Option<AttrValue>,
@@ -40,7 +43,7 @@ pub fn message(props: &MessageProps) -> Html {
     };
     html! {
         <div class={classes!("msg", class)} {role} data-testid={props.test_id.clone()}>
-            { icon }
+            { props.icon.unwrap_or(icon) }
             <div>
                 if let Some(ref title) = props.title {
                     <b>{ title }</b>

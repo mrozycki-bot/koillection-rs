@@ -834,6 +834,10 @@ pub async fn create_loan(req: &LoanCreateRequest) -> Result<LoanDto, String> {
     post_json("/api/loans", req).await
 }
 
+pub async fn fetch_item_loans(id: &str) -> Result<Vec<LoanDto>, String> {
+    get_all_pages(&format!("/api/items/{id}/loans")).await
+}
+
 pub async fn return_loan(id: &str) -> Result<LoanDto, String> {
     post_json(&format!("/api/loans/{id}/return"), &serde_json::json!({})).await
 }

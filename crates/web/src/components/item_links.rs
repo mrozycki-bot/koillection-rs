@@ -2,6 +2,7 @@ use koillection_shared::{ItemLinkDto, ItemNeighboursDto};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
+use super::icon::Icon;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -38,23 +39,22 @@ pub fn item_links(props: &ItemLinksProps) -> Html {
                 {href}
                 {rel}
                 {onclick}
-                class="btn btn-secondary btn-sm"
-                title={item.name.clone()}
+                                title={item.name.clone()}
                 aria-label={format!("{label}: {}", item.name)}
             >
                 { content }
             </a>
         }
     };
-    let name = |item: &ItemLinkDto| html! { <span class="item-links-name">{ &item.name }</span> };
+    let name = |item: &ItemLinkDto| html! { <span>{ &item.name }</span> };
 
     html! {
-        <nav class="item-links" aria-label="Previous and next item" data-testid="item-links">
+        <nav class="pn" aria-label="Previous and next item" data-testid="item-links">
             if let Some(item) = previous {
-                { view(item, "prev", "Previous item", html! { <>{"‹"}{ name(item) }</> }) }
+                { view(item, "prev", "Previous item", html! { <>{ Icon::Left }{ name(item) }</> }) }
             }
             if let Some(item) = next {
-                { view(item, "next", "Next item", html! { <>{ name(item) }{"›"}</> }) }
+                { view(item, "next", "Next item", html! { <>{ name(item) }{ Icon::Right }</> }) }
             }
         </nav>
     }
