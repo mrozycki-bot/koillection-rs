@@ -1,19 +1,27 @@
 use koillection_shared::{
-    wishlist_iri, Feature, ScrapeResultDto, WishCreateRequest, WishDto, WishUpdateRequest,
+    wishlist_iri, BreadcrumbItem, Feature, ScrapeResultDto, WishCreateRequest, WishDto,
+    WishUpdateRequest, WishlistDto,
 };
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{Button, ButtonKind, LinkButton};
+use crate::components::drop_area::{DropArea, IMAGE_FORMATS, IMAGE_TYPES};
 use crate::components::features::IfFeature;
-use crate::components::form_state::{image_error, use_edited, use_load, use_page_open};
+use crate::components::field::{visibility_options, Checkbox, SaveBar, SelectField, TextField};
+use crate::components::form::{Form, SaveError};
+use crate::components::form_state::{
+    image_error, list_or_warning, unlisted_option, use_edited, use_load, use_page_open,
+    view_warnings, UNLISTED_ENTRY,
+};
 use crate::components::layout::AppLayout;
+use crate::components::page_head::PageHead;
 use crate::components::scrape_panel::ScrapePanel;
 use crate::components::scraped_image::{apply_scraped_image, view_scraped_image, UploadChoice};
-use crate::components::states::{Message, MessageKind};
 use crate::logic::changes::{changed, changed_source, changed_text, linked_id, non_blank};
+use crate::navigation::{entry_crumbs, Crumb};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -24,69 +32,96 @@ pub struct WishFormProps {
     pub wish_id: Option<String>,
 }
 
+/// Everything that the form shows when it opens.
+#[derive(Clone, PartialEq, Default)]
+struct WishFormData {
+    /// `None` for a new wish.
+    saved: Option<WishDto>,
+    wishlist_id: String,
+    /// The visibility that the form shows at first.
+    visibility: String,
+    wishlists: Vec<WishlistDto>,
+    /// The pages above the form.
+    trail: Vec<BreadcrumbItem>,
+    warnings: Vec<String>,
+}
+
+async fn load_form(
+    id: Option<String>,
+    wishlist_id: Option<String>,
+) -> Result<WishFormData, String> {
+    let mut data = WishFormData::default();
+    if let Some(id) = id {
+        let wish = api::fetch_wish(&id).await?;
+        data.wishlist_id = linked_id(Some(&wish.wishlist)).to_string();
+        data.visibility = wish.visibility.clone();
+        data.saved = Some(wish);
+    } else {
+        data.wishlist_id = wishlist_id.unwrap_or_default();
+        // A new wish starts with the visibility of its wishlist
+        data.visibility = api::fetch_wishlist(&data.wishlist_id).await?.visibility;
+    }
+    // Without the names, there is still the link to all wishlists
+    if let Ok(trail) = api::fetch_wishlist_breadcrumbs(&data.wishlist_id).await {
+        data.trail = trail;
+    }
+    data.wishlists = list_or_warning(
+        api::fetch_all_wishlists().await,
+        "wishlists",
+        &mut data.warnings,
+    );
+    Ok(data)
+}
+
 #[function_component(WishFormPage)]
 pub fn wish_form_page(props: &WishFormProps) -> Html {
     let loader = {
         let id = props.wish_id.clone();
-        let wishlist_id = props.default_wishlist_id.clone().unwrap_or_default();
-        use_load(move || {
-            let id = id.clone();
-            let wishlist_id = wishlist_id.clone();
-            async move {
-                // A new wish starts with the visibility of its wishlist
-                Ok(match id {
-                    Some(id) => {
-                        let wish = api::fetch_wish(&id).await?;
-                        (wish.visibility.clone(), Some(wish))
-                    }
-                    None => (api::fetch_wishlist(&wishlist_id).await?.visibility, None),
-                })
-            }
-        })
+        let wishlist_id = props.default_wishlist_id.clone();
+        use_load(move || load_form(id.clone(), wishlist_id.clone()))
     };
     let title = if props.wish_id.is_some() {
-        "Edit Wish"
+        "Edit wish"
     } else {
-        "Add Wish"
+        "Add wish"
     };
+    let crumbs = entry_crumbs(
+        Crumb::page("nav.wishlists", Route::Wishlists),
+        loader.ready().map_or(&[][..], |data| &data.trail),
+        None,
+        |id| Route::WishlistDetail { id },
+    );
 
     html! {
-        <AppLayout {title}>
-            { loader.view(|data| {
-                let (visibility, wish) = (*data).clone();
-                let wishlist_id = props.default_wishlist_id.clone().unwrap_or_default();
-                html! { <WishForm {wish} {wishlist_id} {visibility} /> }
-            }) }
+        <AppLayout {title} {crumbs}>
+            { loader.view(|data| html! { <WishForm data={(*data).clone()} /> }) }
         </AppLayout>
     }
 }
 
 #[derive(Properties, PartialEq)]
 struct WishFormInnerProps {
-    /// `None` for a new wish.
-    wish: Option<WishDto>,
-    wishlist_id: String,
-    /// The visibility that the form shows at first.
-    visibility: String,
+    data: WishFormData,
 }
 
 #[function_component(WishForm)]
 fn wish_form(props: &WishFormInnerProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
     let page_open = use_page_open();
+    let data = &props.data;
     let initial = |get: fn(&WishDto) -> &str, default: &str| {
-        props.wish.as_ref().map_or(default, get).to_string()
+        data.saved.as_ref().map_or(default, get).to_string()
     };
 
     // What the server has. A new wish gets it with the first successful request.
-    let saved = use_state(|| props.wish.clone());
+    let saved = use_state(|| data.saved.clone());
     let name = use_state(|| initial(|w| &w.name, ""));
-    let wishlist_id = use_state(|| initial(|w| linked_id(Some(&w.wishlist)), &props.wishlist_id));
+    let wishlist_id = use_state(|| data.wishlist_id.clone());
     let price = use_state(|| initial(|w| w.price.as_deref().unwrap_or_default(), ""));
     let currency = use_state(|| initial(|w| w.currency.as_deref().unwrap_or_default(), "EUR"));
     let url = use_state(|| initial(|w| w.url.as_deref().unwrap_or_default(), ""));
     let comment = use_state(|| initial(|w| w.comment.as_deref().unwrap_or_default(), ""));
-    let visibility = use_state(|| props.visibility.clone());
+    let visibility = use_state(|| data.visibility.clone());
     let delete_image = use_state(|| false);
     let image = use_edited(UploadChoice::default);
     // Only what was scraped in this form. The saved address stays without it.
@@ -109,8 +144,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
         let submitting = submitting.clone();
         let error = error.clone();
 
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
+        Callback::from(move |()| {
             submitting.set(true);
             error.set(None);
 
@@ -135,8 +169,8 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
                     let wish = if let Some(ref old) = *saved {
                         let req = WishUpdateRequest {
                             name: changed(&old.name, &*name),
-                            // The form cannot move a wish to another wishlist
-                            wishlist: None,
+                            wishlist: changed(linked_id(Some(&old.wishlist)), &*wishlist_id)
+                                .map(|id| wishlist_iri(&id)),
                             price: changed_text(old.price.as_deref(), &price),
                             currency: changed_text(old.currency.as_deref(), &currency),
                             url: changed_text(old.url.as_deref(), &url),
@@ -189,17 +223,14 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
     };
 
     let heading = if saved.is_some() {
-        "Edit Wish"
+        "Edit wish"
     } else {
-        "Add Wish"
+        "Add wish"
     };
     let existing_image = saved.as_ref().and_then(|saved| saved.image.as_ref());
-    let cancel_route = if wishlist_id.is_empty() {
-        Route::Wishlists
-    } else {
-        Route::WishlistDetail {
-            id: (*wishlist_id).clone(),
-        }
+    // Back to where the form was opened
+    let cancel_route = Route::WishlistDetail {
+        id: data.wishlist_id.clone(),
     };
 
     let source_address = (*scraped_from_url).clone().or_else(|| {
@@ -228,189 +259,142 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
         })
     };
 
+    let set = |state: &UseStateHandle<String>| {
+        let state = state.clone();
+        Callback::from(move |text: String| state.set(text))
+    };
+
     html! {
         <>
+            <PageHead title={heading} />
             <IfFeature feature={Feature::Scraping}>
                 <ScrapePanel
                     scraper_type="wish"
-                    editing={props.wish.is_some()}
+                    editing={data.saved.is_some()}
                     {on_scraped}
                     scraped_from_url={source_address}
                 />
             </IfFeature>
-            <div class="form-container">
-                <h1>{ heading }</h1>
-
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error} test_id="wish-form-error">{ err }</Message>
-                }
-
-                <form onsubmit={on_submit} data-testid="wish-form">
-                    <div class="form-group">
-                        <label for="wish-name">{"Name"}</label>
-                        <input
-                            id="wish-name"
-                            type="text"
-                            required=true
-                            data-testid="wish-name-input"
-                            value={(*name).clone()}
-                            oninput={{
-                                let name = name.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    name.set(input.value());
-                                })
-                            }}
+            { view_warnings(&data.warnings) }
+            if let Some(ref err) = *error {
+                <SaveError text={err.clone()} test_id="wish-form-error" />
+            }
+            <Form onsubmit={on_submit} test_id="wish-form">
+                <TextField
+                    id="wish-name"
+                    label="Name"
+                    required=true
+                    value={(*name).clone()}
+                    oninput={set(&name)}
+                    test_id="wish-name-input"
+                />
+                <DropArea
+                    id="wish-image"
+                    label="Image"
+                    accept={IMAGE_TYPES}
+                    formats={IMAGE_FORMATS}
+                    current={existing_image.map(|image| format!("/{image}"))}
+                    onfile={{
+                        let image = image.clone();
+                        Callback::from(move |file| image.edit(move |image| image.choose(file)))
+                    }}
+                    test_id="wish-image-input"
+                >
+                    { view_scraped_image(&image, "wish-scraped-image", {
+                        let image = image.clone();
+                        Callback::from(move |()| image.edit(|image| image.set_scraped(None)))
+                    }) }
+                    if existing_image.is_some() {
+                        <Checkbox
+                            label="Delete current image"
+                            checked={*delete_image}
+                            onchange={Callback::from(move |on| delete_image.set(on))}
+                            test_id="wish-delete-image"
                         />
-                    </div>
-
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="wish-price">{"Price"}</label>
-                            <input
-                                id="wish-price"
-                                type="text"
-                                data-testid="wish-price-input"
-                                value={(*price).clone()}
-                                oninput={{
-                                    let price = price.clone();
-                                    Callback::from(move |e: InputEvent| {
-                                        let input: HtmlInputElement = e.target_unchecked_into();
-                                        price.set(input.value());
-                                    })
-                                }}
-                            />
-                        </div>
-                        <div class="form-group">
-                            <label for="wish-currency">{"Currency"}</label>
-                            <input
-                                id="wish-currency"
-                                type="text"
-                                placeholder="EUR"
-                                data-testid="wish-currency-input"
-                                value={(*currency).clone()}
-                                oninput={{
-                                    let currency = currency.clone();
-                                    Callback::from(move |e: InputEvent| {
-                                        let input: HtmlInputElement = e.target_unchecked_into();
-                                        currency.set(input.value());
-                                    })
-                                }}
-                            />
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="wish-url">{"URL"}</label>
-                        <input
-                            id="wish-url"
-                            type="url"
-                            data-testid="wish-url-input"
-                            value={(*url).clone()}
-                            oninput={{
-                                let url = url.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    url.set(input.value());
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div class="form-group">
-                        <label for="wish-comment">{"Comment"}</label>
-                        <textarea
-                            id="wish-comment"
-                            rows="3"
-                            data-testid="wish-comment-input"
-                            value={(*comment).clone()}
-                            oninput={{
-                                let comment = comment.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let ta: HtmlTextAreaElement = e.target_unchecked_into();
-                                    comment.set(ta.value());
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div class="form-group">
-                        <label for="wish-visibility">{"Visibility"}</label>
-                        <select
-                            id="wish-visibility"
-                            data-testid="wish-visibility-select"
-                            value={(*visibility).clone()}
-                            onchange={{
-                                let visibility = visibility.clone();
-                                Callback::from(move |e: Event| {
-                                    let sel: HtmlSelectElement = e.target_unchecked_into();
-                                    visibility.set(sel.value());
-                                })
-                            }}
-                        >
-                            <option value="public" selected={*visibility == "public"}>{"Public"}</option>
-                            <option value="internal" selected={*visibility == "internal"}>{"Internal"}</option>
-                            <option value="private" selected={*visibility == "private"}>{"Private"}</option>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="wish-image">{"Image"}</label>
-                        if let Some(img) = existing_image {
-                            <div class="existing-image-preview">
-                                <img src={format!("/{img}")} alt="Current wish" class="thumb-preview" />
-                                <label class="checkbox-inline">
-                                    <input
-                                        type="checkbox"
-                                        checked={*delete_image}
-                                        data-testid="wish-delete-image"
-                                        onchange={{
-                                            let delete_image = delete_image.clone();
-                                            Callback::from(move |e: Event| {
-                                                let input: HtmlInputElement = e.target_unchecked_into();
-                                                delete_image.set(input.checked());
-                                            })
-                                        }}
-                                    />
-                                    {" Delete current image"}
-                                </label>
-                            </div>
-                        }
-                        <input
-                            id="wish-image"
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp,image/avif"
-                            data-testid="wish-image-input"
-                            onchange={{
-                                let image = image.clone();
-                                Callback::from(move |e: Event| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    let file = input.files().and_then(|fl| fl.get(0));
-                                    image.edit(move |image| image.choose(file));
-                                })
-                            }}
-                        />
-                        { view_scraped_image(&image, "wish-scraped-image", {
-                            let image = image.clone();
-                            Callback::from(move |()| image.edit(|image| image.set_scraped(None)))
+                    }
+                </DropArea>
+                <div class="g3 k">
+                    <TextField
+                        id="wish-price"
+                        label="Price"
+                        optional=true
+                        value={(*price).clone()}
+                        oninput={set(&price)}
+                        test_id="wish-price-input"
+                    />
+                    <TextField
+                        id="wish-currency"
+                        label="Currency"
+                        placeholder="EUR"
+                        value={(*currency).clone()}
+                        oninput={set(&currency)}
+                        test_id="wish-currency-input"
+                    />
+                    <SelectField
+                        id="wish-wishlist"
+                        label="Wishlist"
+                        value={(*wishlist_id).clone()}
+                        onchange={set(&wishlist_id)}
+                        test_id="wish-wishlist-select"
+                    >
+                        { unlisted_option(
+                            wishlist_id.as_str(),
+                            data.wishlists.iter().map(|entry| entry.id.as_str()),
+                            UNLISTED_ENTRY,
+                        ) }
+                        { for data.wishlists.iter().map(|entry| html! {
+                            <option value={entry.id.clone()} selected={*wishlist_id == entry.id}>
+                                { &entry.name }
+                            </option>
                         }) }
-                    </div>
-
-                    <div class="form-actions">
-                        <button
-                            type="submit"
-                            class="btn btn-primary"
-                            disabled={*submitting}
-                            data-testid="wish-submit"
-                        >
-                            { if *submitting { "Saving..." } else { "Save Wish" } }
-                        </button>
-                        <Link<Route> to={cancel_route} classes="btn btn-secondary">
-                            {"Cancel"}
-                        </Link<Route>>
-                    </div>
-                </form>
-            </div>
+                    </SelectField>
+                </div>
+                <TextField
+                    id="wish-url"
+                    label="Address of a shop page"
+                    kind="url"
+                    optional=true
+                    placeholder="https://"
+                    value={(*url).clone()}
+                    oninput={set(&url)}
+                    test_id="wish-url-input"
+                />
+                <TextField
+                    id="wish-comment"
+                    label="Comment"
+                    kind="textarea"
+                    optional=true
+                    value={(*comment).clone()}
+                    oninput={set(&comment)}
+                    test_id="wish-comment-input"
+                />
+                <SelectField
+                    id="wish-visibility"
+                    label="Visibility"
+                    value={(*visibility).clone()}
+                    onchange={set(&visibility)}
+                    test_id="wish-visibility-select"
+                >
+                    { visibility_options(&visibility) }
+                </SelectField>
+                <SaveBar>
+                    <Button
+                        kind={ButtonKind::Main}
+                        submit=true
+                        busy={*submitting}
+                        test_id="wish-submit"
+                    >
+                        { if *submitting {
+                            "Saving..."
+                        } else if saved.is_some() {
+                            "Save wish"
+                        } else {
+                            "Add wish"
+                        } }
+                    </Button>
+                    <LinkButton to={cancel_route}>{"Cancel"}</LinkButton>
+                </SaveBar>
+            </Form>
         </>
     }
 }

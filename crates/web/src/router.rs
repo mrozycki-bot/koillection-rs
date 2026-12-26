@@ -1,5 +1,23 @@
 use koillection_shared::Feature;
+use serde::{Deserialize, Serialize};
+use yew::hook;
 use yew_router::prelude::*;
+
+/// The query of the forms for a new collection, wishlist or album, as in Legacy PHP.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParentQuery {
+    pub parent: Option<String>,
+}
+
+/// The id in the [`ParentQuery`] of the current address.
+#[hook]
+pub fn use_parent_query() -> Option<String> {
+    use_location()
+        .and_then(|location| location.query::<ParentQuery>().ok())
+        .and_then(|query| query.parent)
+        // Anything else is not an id and could change the address of the request
+        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
 
 #[derive(Clone, Routable, PartialEq, Eq, Debug)]
 pub enum Route {

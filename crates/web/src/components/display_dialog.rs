@@ -129,6 +129,19 @@ impl OptionsOf {
                 (ReservedLabel::QUANTITY, "Quantity"),
                 ("createdAt", "Date added"),
             ],
+            Self::RootWishlists => &[
+                ("", "Name"),
+                (ReservedLabel::NUMBER_OF_ITEMS, "Number of wishes"),
+                (
+                    ReservedLabel::NUMBER_OF_CHILDREN,
+                    "Number of wishlists inside",
+                ),
+            ],
+            Self::RootAlbums => &[
+                ("", "Title"),
+                (ReservedLabel::NUMBER_OF_ITEMS, "Number of photos"),
+                (ReservedLabel::NUMBER_OF_CHILDREN, "Number of albums inside"),
+            ],
             Self::Subcollections(_) | Self::SearchResults => &[],
         }
     }
@@ -136,7 +149,7 @@ impl OptionsOf {
     fn column_help(&self) -> &'static str {
         match self {
             Self::Items(_) | Self::SearchResults => "The grid shows the first two of them.",
-            Self::RootCollections | Self::Subcollections(_) => "Only the list shows them.",
+            _ => "Only the list shows them.",
         }
     }
 }
@@ -180,7 +193,10 @@ fn part_fields(props: &PartFieldsProps) -> Html {
 
     let switches = match list {
         OptionsOf::Items(_) | OptionsOf::SearchResults => &[VISIBILITY, ACTIONS, QUANTITIES][..],
-        _ => &[VISIBILITY, ACTIONS, CHILDREN, ITEMS],
+        OptionsOf::RootWishlists | OptionsOf::RootAlbums => &[VISIBILITY, ACTIONS],
+        OptionsOf::RootCollections | OptionsOf::Subcollections(_) => {
+            &[VISIBILITY, ACTIONS, CHILDREN, ITEMS]
+        }
     };
 
     html! {
@@ -241,17 +257,19 @@ fn part_fields(props: &PartFieldsProps) -> Html {
                     />
                 }) }
             </fieldset>
-            <fieldset class="group">
-                <legend>{"Columns"}</legend>
-                <p class="help">{ list.column_help() }</p>
-                <ColumnPicker
-                    chosen={draft.options.columns.clone()}
-                    {available}
-                    onchange={props.edit.reform(|columns| {
-                        Box::new(move |draft: &mut DisplaySettings| draft.options.columns = columns)
-                    })}
-                />
-            </fieldset>
+            if list.has_columns() {
+                <fieldset class="group">
+                    <legend>{"Columns"}</legend>
+                    <p class="help">{ list.column_help() }</p>
+                    <ColumnPicker
+                        chosen={draft.options.columns.clone()}
+                        {available}
+                        onchange={props.edit.reform(|columns| {
+                            Box::new(move |draft: &mut DisplaySettings| draft.options.columns = columns)
+                        })}
+                    />
+                </fieldset>
+            }
         </>
     }
 }

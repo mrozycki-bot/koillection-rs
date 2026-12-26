@@ -33,10 +33,9 @@ use crate::i18n::Counted;
 use crate::logic::display_settings::{changed_mode_patch, ListOptions};
 use crate::logic::table_sort::TableSort;
 use crate::navigation::{entry_crumbs, Crumb};
-use crate::pages::collection_form::NewCollectionQuery;
 use crate::pages::collections::{delete_collection_request, render_collections_list};
 use crate::pages::item_detail::delete_item_request;
-use crate::router::Route;
+use crate::router::{ParentQuery, Route};
 
 #[derive(Properties, PartialEq)]
 pub struct CollectionDetailProps {
@@ -386,7 +385,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
             </LinkButton>
         }
     };
-    let new_subcollection = NewCollectionQuery {
+    let new_subcollection = ParentQuery {
         parent: Some(col_id.clone()),
     };
 
@@ -425,13 +424,13 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                     from_left=true
                     test_id="collection-menu"
                 >
-                    <Link<Route, NewCollectionQuery>
+                    <Link<Route, ParentQuery>
                         to={Route::CollectionAdd}
                         query={Some(new_subcollection.clone())}
                     >
                         { Icon::Plus }
                         <span data-testid="add-subcollection-btn">{"Add subcollection"}</span>
-                    </Link<Route, NewCollectionQuery>>
+                    </Link<Route, ParentQuery>>
                     <NavLink
                         to={Route::CollectionEdit { id: col_id.clone() }}
                         test_id="edit-collection-btn"
@@ -483,13 +482,13 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                 test_id="collection-items-empty"
             >
                 { view_add_item(None) }
-                <Link<Route, NewCollectionQuery>
+                <Link<Route, ParentQuery>
                     to={Route::CollectionAdd}
                     query={Some(new_subcollection.clone())}
                     classes="btn"
                 >
                     {"Add subcollection"}
-                </Link<Route, NewCollectionQuery>>
+                </Link<Route, ParentQuery>>
                 <IfFeature feature={Feature::Import}>
                     <LinkButton
                         to={Route::CollectionImport { id: col_id.clone() }}

@@ -282,7 +282,8 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
     await expect(entries(page)).toHaveCount(202);
 
     const deleted = await entries(page).first().textContent();
-    await page.getByTestId('delete-photo-btn').first().click();
+    await page.getByTestId('photo-menu').first().click();
+    await page.getByTestId('delete-photo-btn').click();
     await page.getByTestId('confirm-dialog-confirm').click();
     await expect(page.getByTestId('photos-shown')).toHaveText('Showing 200 of 201');
     await page.getByTestId('photos-load-more').click();
@@ -303,7 +304,8 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
     const saved = page.waitForResponse(
       (r) => r.request().method() !== 'GET' && /wish/.test(r.url())
     );
-    await page.getByTestId('wish-card').nth(199).getByTestId('wish-move-down-btn').click();
+    await page.getByTestId('wish-card').nth(199).getByTestId('wish-menu').click();
+    await page.getByTestId('wish-move-down-btn').click();
     expect((await saved).ok()).toBe(true);
     const moved = [...numbers(0, 199), 'Entry 200', 'Entry 199'];
     await expect(page.getByTestId('wish-name')).toHaveText(moved);

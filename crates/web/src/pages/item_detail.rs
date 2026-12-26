@@ -223,6 +223,7 @@ fn item_view(props: &ItemViewProps) -> Html {
         field: None,
         title: item.name.clone().into(),
         path: path.clone(),
+        about: Html::default(),
     });
     let pictures: Vec<Picture> = own_picture
         .into_iter()

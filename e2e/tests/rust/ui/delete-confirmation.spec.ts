@@ -286,12 +286,19 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
       wishlist: `/api/wishlists/${wishlistId}`,
     });
     const wishlistUrl = `/wishlists/${wishlistId}`;
-    await expectConfirmation(wishlistUrl, 'delete-wish-btn', 'Rare LP', `/api/wishes/${wishId}`);
+    await expectConfirmation(
+      wishlistUrl,
+      'delete-wish-btn',
+      'Rare LP',
+      `/api/wishes/${wishId}`,
+      'wish-menu'
+    );
     await expectConfirmation(
       wishlistUrl,
       'delete-wishlist-btn',
       'Wantlist',
-      `/api/wishlists/${wishlistId}`
+      `/api/wishlists/${wishlistId}`,
+      'wishlist-menu'
     );
 
     const albumId = await create('/api/albums', { title: 'Shelfies' });
@@ -300,12 +307,19 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
       album: `/api/albums/${albumId}`,
     });
     const albumUrl = `/albums/${albumId}`;
-    await expectConfirmation(albumUrl, 'delete-photo-btn', 'Top Shelf', `/api/photos/${photoId}`);
+    await expectConfirmation(
+      albumUrl,
+      'delete-photo-btn',
+      'Top Shelf',
+      `/api/photos/${photoId}`,
+      'photo-menu'
+    );
     await expectConfirmation(
       albumUrl,
       'delete-album-btn',
       'Shelfies',
-      `/api/albums/${albumId}`
+      `/api/albums/${albumId}`,
+      'album-menu'
     );
 
     const tagId = await create('/api/tags', { label: 'Retro' });

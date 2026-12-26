@@ -25,6 +25,8 @@ pub enum Counted {
     Collections,
     Subcollections,
     Copies,
+    Wishes,
+    Photos,
 }
 
 /// A number with its noun, e.g. `1 item` or `1,240 items`.
@@ -41,6 +43,10 @@ pub fn count_text(locale: &str, counted: Counted, count: i64) -> String {
         (Counted::Subcollections, false) => "counter.subcollections",
         (Counted::Copies, true) => "counter.copy",
         (Counted::Copies, false) => "counter.copies",
+        (Counted::Wishes, true) => "counter.wish",
+        (Counted::Wishes, false) => "counter.wishes",
+        (Counted::Photos, true) => "counter.photo",
+        (Counted::Photos, false) => "counter.photos",
     };
     format!("{} {}", format_count(count), t(locale, key))
 }
@@ -103,6 +109,10 @@ fn translate_fr(key: &str) -> Option<&'static str> {
         "counter.subcollections" => "sous-collections",
         "counter.copy" => "exemplaire",
         "counter.copies" => "exemplaires",
+        "counter.wish" => "souhait",
+        "counter.wishes" => "souhaits",
+        "counter.photo" => "photo",
+        "counter.photos" => "photos",
         "counter.collection" => "collection",
         "counter.collections" => "collections",
         _ => return None,
@@ -152,6 +162,10 @@ fn translate_en(key: &'static str) -> &'static str {
         "counter.subcollections" => "subcollections",
         "counter.copy" => "copy",
         "counter.copies" => "copies",
+        "counter.wish" => "wish",
+        "counter.wishes" => "wishes",
+        "counter.photo" => "photo",
+        "counter.photos" => "photos",
         "counter.collection" => "collection",
         "counter.collections" => "collections",
         _ => key,

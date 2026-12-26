@@ -2,23 +2,38 @@ use koillection_shared::{
     collection_iri, is_web_address, BreadcrumbItem, CollectionDto, SortWishesRequest,
     TransferWishRequest, WishDto, WishlistDto,
 };
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::HtmlSelectElement;
+use web_sys::{HtmlElement, Url};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{Button, ButtonKind, LinkButton};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
-use crate::components::form_state::{list_or_warning, view_warnings};
+use crate::components::dialog::Dialog;
+use crate::components::entry_grid::{view_cover, view_round_grid};
+use crate::components::entry_table::EntryRow;
+use crate::components::field::SelectField;
+use crate::components::form_state::use_load;
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
-use crate::components::marks::view_visibility_icon;
+use crate::components::marks::{view_visibility, view_visibility_icon};
+use crate::components::menu::Menu;
+use crate::components::name_filter::{use_name_filter, view_no_match};
+use crate::components::nav_link::NavLink;
+use crate::components::page_head::{PageHead, SectionHead};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
-use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
-use crate::formats::use_formats;
+use crate::components::states::{Empty, LoadError, Message, MessageKind, Outline, Skeleton};
+use crate::components::toast::use_toaster;
+use crate::formats::{use_formats, Formats};
+use crate::i18n::Counted;
+use crate::logic::columns::move_entry;
 use crate::logic::delete_texts::wishlist_impact_text;
+use crate::logic::name_filter::filter_by_name;
 use crate::navigation::{entry_crumbs, Crumb};
-use crate::router::Route;
+use crate::router::{ParentQuery, Route};
 
 #[derive(Properties, PartialEq)]
 pub struct WishlistDetailProps {
@@ -28,159 +43,146 @@ pub struct WishlistDetailProps {
 #[function_component(WishlistDetailPage)]
 pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
     let formats = use_formats();
+    let toaster = use_toaster();
     let navigator = use_navigator().expect("Navigator must be available");
     let wishlist = use_state(|| None::<WishlistDto>);
     let children = use_paged_list::<WishlistDto>();
-    let wishes = use_state(Vec::<WishDto>::new);
-    let wishes_error = use_state(|| None::<String>);
-    let warnings = use_state(Vec::<String>::new);
+    let wishes = use_state(|| None::<Result<Vec<WishDto>, String>>);
     let breadcrumbs = use_state(Vec::<BreadcrumbItem>::new);
-    let collections = use_state(Vec::<CollectionDto>::new);
-    let transfer_target_col = use_state(String::new);
-    let transfer_wish_id = use_state(|| None::<String>);
+    // The wish that is moving to a collection
+    let transferred = use_state(|| None::<WishDto>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
+    let sort_error = use_state(|| None::<String>);
     let reload_trigger = use_state(|| 0u32);
     let confirm = use_state(|| None::<ConfirmRequest>);
+    let filter = use_name_filter();
+    let list_ref = use_node_ref();
+    // The id of the wish whose menu gets the focus back, because its row loses it when it moves
+    let focus = use_mut_ref(|| None::<String>);
 
     {
-        let id = props.id.clone();
         let wishlist = wishlist.clone();
         let children = children.clone();
         let wishes = wishes.clone();
-        let wishes_error = wishes_error.clone();
-        let warnings = warnings.clone();
         let breadcrumbs = breadcrumbs.clone();
-        let collections = collections.clone();
-        let transfer_target_col = transfer_target_col.clone();
         let loading = loading.clone();
         let error = error.clone();
-
-        use_effect_with((id, *reload_trigger), move |(wid, _)| {
-            let wid = wid.clone();
-            loading.set(true);
+        use_effect_with((props.id.clone(), *reload_trigger), move |(id, _)| {
+            let id = id.clone();
             spawn_page_task(async move {
-                match api::fetch_wishlist(&wid).await {
-                    Ok(wl) => {
-                        wishlist.set(Some(wl));
+                match api::fetch_wishlist(&id).await {
+                    Ok(found) => {
+                        wishlist.set(Some(found));
                         error.set(None);
                     }
                     Err(err) => {
                         error.set(Some(err));
+                        wishlist.set(None);
                         loading.set(false);
                         return;
                     }
                 }
-                let id = wid.clone();
+                if let Ok(crumbs) = api::fetch_wishlist_breadcrumbs(&id).await {
+                    breadcrumbs.set(crumbs);
+                }
+                let parent = id.clone();
                 children
-                    .load(move |page| api::fetch_wishlist_children(&id, page))
+                    .replace(move |page| api::fetch_wishlist_children(&parent, page))
                     .await;
-                match api::fetch_wishlist_wishes(&wid).await {
-                    Ok(wlist) => {
-                        wishes.set(wlist);
-                        wishes_error.set(None);
-                    }
-                    Err(err) => wishes_error.set(Some(err)),
-                }
-                if let Ok(bc) = api::fetch_wishlist_breadcrumbs(&wid).await {
-                    breadcrumbs.set(bc);
-                }
-                let mut failed = Vec::new();
-                let cols = api::fetch_all_collections().await;
-                let cols = list_or_warning(cols, "collections", &mut failed);
-                if transfer_target_col.is_empty() {
-                    if let Some(first) = cols.first() {
-                        transfer_target_col.set(first.id.clone());
-                    }
-                }
-                collections.set(cols);
-                warnings.set(failed);
+                wishes.set(Some(api::fetch_wishlist_wishes(&id).await));
                 loading.set(false);
             })
         });
     }
 
-    let on_delete_wishlist = {
+    {
+        let focus = focus.clone();
+        let list_ref = list_ref.clone();
+        use_effect_with(wishes.clone(), move |_| {
+            let Some(id) = focus.take() else { return };
+            let button = list_ref.cast::<HtmlElement>().and_then(|list| {
+                let selector = format!("[data-id=\"{id}\"] .menu-button");
+                list.query_selector(&selector).ok()??.dyn_into().ok()
+            });
+            if let Some(button) = button {
+                let _ = HtmlElement::focus(&button);
+            }
+        });
+    }
+
+    let on_reload = {
+        let reload_trigger = reload_trigger.clone();
+        Callback::from(move |()| reload_trigger.set(*reload_trigger + 1))
+    };
+    let on_delete = {
         let id = props.id.clone();
         let wishlist = wishlist.clone();
-        let navigator = navigator.clone();
         let confirm = confirm.clone();
+        let navigator = navigator.clone();
         Callback::from(move |_: MouseEvent| {
-            let Some(ref found) = *wishlist else {
-                return;
-            };
-            let request = ConfirmRequest::delete(
-                "wishlist",
-                &found.name,
-                "Everything inside it, at every level, is deleted too.",
-                {
-                    let id = id.clone();
-                    let navigator = navigator.clone();
-                    move || {
-                        let id = id.clone();
-                        let navigator = navigator.clone();
-                        async move {
-                            api::delete_wishlist(&id).await?;
-                            navigator.push(&Route::Wishlists);
-                            Ok(())
-                        }
-                    }
-                },
-            )
-            .with_count({
-                let id = id.clone();
+            let Some(found) = &*wishlist else { return };
+            let navigator = navigator.clone();
+            let on_deleted = Callback::from(move |()| navigator.push(&Route::Wishlists));
+            confirm.set(Some(delete_wishlist_request(&id, &found.name, on_deleted)));
+        })
+    };
+    let on_delete_wish = {
+        let confirm = confirm.clone();
+        let on_reload = on_reload.clone();
+        Callback::from(move |wish: WishDto| {
+            let id = wish.id;
+            let on_reload = on_reload.clone();
+            confirm.set(Some(ConfirmRequest::delete(
+                "wish",
+                &wish.name,
+                "Its image is deleted too.",
                 move || {
                     let id = id.clone();
+                    let on_reload = on_reload.clone();
                     async move {
-                        Ok(wishlist_impact_text(
-                            &api::fetch_wishlist_delete_impact(&id).await?,
-                        ))
+                        api::delete_wish(&id).await?;
+                        on_reload.emit(());
+                        Ok(())
                     }
-                }
-            });
-            confirm.set(Some(request));
+                },
+            )));
         })
     };
-
-    let on_confirm_transfer = {
-        let transfer_wish_id = transfer_wish_id.clone();
-        let transfer_target_col = transfer_target_col.clone();
-        let navigator = navigator.clone();
-        let error = error.clone();
-
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
-            let Some(ref wid) = *transfer_wish_id else {
-                return;
+    let on_move = {
+        let wishlist_id = props.id.clone();
+        let wishes = wishes.clone();
+        let sort_error = sort_error.clone();
+        Callback::from(move |(id, up): (String, bool)| {
+            let Some(Ok(current)) = &*wishes else { return };
+            let ids: Vec<String> = current.iter().map(|wish| wish.id.clone()).collect();
+            let request = SortWishesRequest {
+                wish_ids: move_entry(&ids, &id, up),
             };
-            let col_id = (*transfer_target_col).clone();
-            if col_id.is_empty() {
-                return;
-            }
-            let wid = wid.clone();
-            let navigator = navigator.clone();
-            let error = error.clone();
-            let transfer_wish_id = transfer_wish_id.clone();
+            let wishlist_id = wishlist_id.clone();
+            let wishes = wishes.clone();
+            let sort_error = sort_error.clone();
+            let focus = focus.clone();
             spawn_local(async move {
-                let req = TransferWishRequest {
-                    collection: collection_iri(&col_id),
-                };
-                match api::transfer_wish(&wid, &req).await {
-                    Ok(item) => {
-                        transfer_wish_id.set(None);
-                        navigator.push(&Route::ItemDetail { id: item.id });
+                match api::sort_wishlist_wishes(&wishlist_id, &request).await {
+                    Ok(sorted) => {
+                        focus.replace(Some(id));
+                        sort_error.set(None);
+                        wishes.set(Some(Ok(sorted)));
                     }
-                    Err(err) => error.set(Some(err)),
+                    Err(err) => sort_error.set(Some(err)),
                 }
             });
         })
     };
+    let on_transferred = Callback::from(move |item_id: String| {
+        toaster.show("The item was created and the wish removed.");
+        navigator.push(&Route::ItemDetail { id: item_id });
+    });
 
-    let page_title = wishlist
+    let title = wishlist
         .as_ref()
-        .map(|w| w.name.clone())
-        .unwrap_or_else(|| "Wishlist".to_string());
-
+        .map_or_else(|| "Wishlist".to_string(), |found| found.name.clone());
     let crumbs = entry_crumbs(
         Crumb::page("nav.wishlists", Route::Wishlists),
         &breadcrumbs,
@@ -188,287 +190,414 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
         |id| Route::WishlistDetail { id },
     );
 
+    let loaded_wishes = match &*wishes {
+        Some(Ok(wishes)) => &wishes[..],
+        _ => &[],
+    };
+    let is_filtered = !filter.typed().trim().is_empty();
+    let view_add_wish = |test_id: Option<&'static str>| {
+        html! {
+            <LinkButton
+                to={Route::WishAdd { id: props.id.clone() }}
+                kind={ButtonKind::Main}
+                icon={Icon::Plus}
+                {test_id}
+            >
+                {"Add wish"}
+            </LinkButton>
+        }
+    };
+
+    let view_head = |found: &WishlistDto| {
+        let mut facts = Vec::new();
+        if let Some(Ok(wishes)) = &*wishes {
+            facts.push(
+                formats
+                    .count(Counted::Wishes, wishes.len() as i64)
+                    .to_html(),
+            );
+        }
+        facts.push(view_visibility(&found.final_visibility));
+        html! {
+            <PageHead
+                title={found.name.clone()}
+                title_test_id="wishlist-name"
+                cover={view_cover(found.image.as_deref(), &found.name, Some(&found.color))}
+                {facts}
+            >
+                { view_add_wish(Some("add-wish-btn")) }
+                <Menu
+                    label={html! { <>{ Icon::More }<span class="sr">{"More actions"}</span></> }}
+                    from_left=true
+                    test_id="wishlist-menu"
+                >
+                    <Link<Route, ParentQuery>
+                        to={Route::WishlistAdd}
+                        query={Some(ParentQuery { parent: Some(props.id.clone()) })}
+                    >
+                        { Icon::Plus }
+                        <span data-testid="add-subwishlist-btn">{"Add wishlist inside"}</span>
+                    </Link<Route, ParentQuery>>
+                    <NavLink
+                        to={Route::WishlistEdit { id: props.id.clone() }}
+                        test_id="edit-wishlist-btn"
+                    >
+                        { Icon::Edit }{"Edit wishlist"}
+                    </NavLink>
+                    <hr />
+                    <button
+                        type="button"
+                        class="red"
+                        onclick={on_delete}
+                        data-testid="delete-wishlist-btn"
+                    >
+                        { Icon::Delete }{"Delete"}
+                    </button>
+                </Menu>
+                if loaded_wishes.len() > 1 {
+                    { filter.view("Filter wishes") }
+                }
+            </PageHead>
+        }
+    };
+
+    let view_wishes = || {
+        let shown = filter_by_name(loaded_wishes, |wish| &wish.name, filter.typed());
+        if shown.is_empty() {
+            return view_no_match();
+        }
+        let last = shown.len() - 1;
+        html! {
+            <ul ref={list_ref} class="wishes" data-testid="wishes-list">
+                { for shown.iter().enumerate().map(|(i, wish)| {
+                    // Between filtered wishes there can be others, so moving would say too little
+                    let can_move = |is_end: bool| !is_filtered && !is_end;
+                    let on_transfer = {
+                        let transferred = transferred.clone();
+                        let wish = wish.clone();
+                        Callback::from(move |_: MouseEvent| transferred.set(Some(wish.clone())))
+                    };
+                    let move_wish = |up: bool| {
+                        let id = wish.id.clone();
+                        on_move.reform(move |_: MouseEvent| (id.clone(), up))
+                    };
+                    let on_delete = {
+                        let wish = wish.clone();
+                        on_delete_wish.reform(move |_: MouseEvent| wish.clone())
+                    };
+                    let label = html! {
+                        <>
+                            { Icon::More }
+                            <span class="sr">{ format!("Actions for {}", wish.name) }</span>
+                        </>
+                    };
+                    html! {
+                        <li
+                            key={wish.id.clone()}
+                            class="wish"
+                            data-testid="wish-card"
+                            data-id={wish.id.clone()}
+                        >
+                            { view_cover(
+                                wish.image_small_thumbnail.as_deref().or(wish.image.as_deref()),
+                                &wish.name,
+                                None,
+                            ) }
+                            { view_wish_text(wish, &formats) }
+                            <Menu {label} plain=true test_id="wish-menu">
+                                <button
+                                    type="button"
+                                    onclick={on_transfer}
+                                    data-testid="transfer-wish-btn"
+                                >
+                                    { Icon::Box }{"I have it, move to a collection"}
+                                </button>
+                                <NavLink
+                                    to={Route::WishEdit { id: wish.id.clone() }}
+                                    test_id="edit-wish-btn"
+                                >
+                                    { Icon::Edit }{"Edit"}
+                                </NavLink>
+                                if can_move(i == 0) {
+                                    <button
+                                        type="button"
+                                        onclick={move_wish(true)}
+                                        data-testid="wish-move-up-btn"
+                                    >
+                                        { Icon::Up }{"Move up"}
+                                    </button>
+                                }
+                                if can_move(i == last) {
+                                    <button
+                                        type="button"
+                                        onclick={move_wish(false)}
+                                        data-testid="wish-move-down-btn"
+                                    >
+                                        { Icon::Down }{"Move down"}
+                                    </button>
+                                }
+                                <hr />
+                                <button
+                                    type="button"
+                                    class="red"
+                                    onclick={on_delete}
+                                    data-testid="delete-wish-btn"
+                                >
+                                    { Icon::Delete }{"Delete"}
+                                </button>
+                            </Menu>
+                        </li>
+                    }
+                }) }
+            </ul>
+        }
+    };
+
     html! {
-        <AppLayout title={page_title.clone()} {crumbs}>
+        <AppLayout {title} {crumbs}>
             <div data-testid="wishlist-detail">
                 if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error} test_id="wishlist-detail-error">{ err }</Message>
-                }
-
-                if *loading {
-                    <Skeleton outline={Outline::Grid} label="Loading wishlist..." />
-                } else if let Some(ref wl) = *wishlist {
-                    <div class="page-header">
-                        <h1 data-testid="wishlist-name">{ &wl.name }</h1>
-                        <div class="page-actions">
-                            <Link<Route> to={Route::WishAdd { id: wl.id.clone() }} classes="btn btn-primary">
-                                <span data-testid="add-wish-btn">{"Add Wish"}</span>
-                            </Link<Route>>
-                            <Link<Route> to={Route::WishlistEdit { id: wl.id.clone() }} classes="btn btn-secondary">
-                                <span data-testid="edit-wishlist-btn">{"Edit"}</span>
-                            </Link<Route>>
-                            <button
-                                type="button"
-                                class="btn btn-danger"
-                                data-testid="delete-wishlist-btn"
-                                onclick={on_delete_wishlist}
-                            >
-                                {"Delete"}
-                            </button>
-                        </div>
-                    </div>
-
-                    if !children.list().is_known_empty() {
-                        <section class="section">
-                            <h2>{"Sub-wishlists"}</h2>
-                            { children.view("sub-wishlists", Html::default(), |children| html! {
-                                <div class="card-grid" data-testid="wishlist-children-grid">
-                                    { for children.iter().map(|child| {
-                                        let cid = child.id.clone();
-                                        let bg = format!("background-color: #{};", child.color);
-                                        html! {
-                                            <Link<Route> to={Route::WishlistDetail { id: cid }} classes="entity-card">
-                                                <div>
-                                                    if let Some(ref img) = child.image {
-                                                        <img loading="lazy" class="card-thumb" src={format!("/{img}")} alt={child.name.clone()} />
-                                                    } else {
-                                                        <div class="card-color-banner" style={bg}>
-                                                            { child.name.chars().next().unwrap_or('W').to_uppercase().to_string() }
-                                                        </div>
-                                                    }
-                                                    <div class="card-body">
-                                                        <div class="card-title">{ &child.name }</div>
-                                                        { view_visibility_icon(&child.final_visibility) }
-                                                    </div>
-                                                </div>
-                                            </Link<Route>>
-                                        }
-                                    }) }
-                                </div>
+                    <LoadError
+                        text={format!("The wishlist could not be loaded: {err}")}
+                        on_retry={on_reload.clone()}
+                        test_id="wishlist-detail-error"
+                    />
+                } else if let Some(found) = (*wishlist).as_ref().filter(|_| !*loading) {
+                    { view_head(found) }
+                    if let Some(ref err) = *sort_error {
+                        <Message kind={MessageKind::Error}>
+                            { format!("The wish could not be moved: {err}") }
+                        </Message>
+                    }
+                    // The filter is for wishes only
+                    if !is_filtered && !children.list().is_known_empty() {
+                        <section>
+                            <SectionHead title="Wishlists inside" />
+                            { children.view("sub-wishlists", Html::default(), |children| {
+                                let rows: Vec<_> = children.iter().map(EntryRow::wishlist).collect();
+                                view_round_grid(&rows, true, "wishlist-children-grid", "wishlist-card")
                             }) }
                         </section>
                     }
-
-                    if let Some(ref active_wish_id) = *transfer_wish_id {
-                        <form
-                            class="config-panel"
-                            onsubmit={on_confirm_transfer}
-                            data-testid="transfer-wish-panel"
-                        >
-                            <h2>{"Transfer Wish to Collection"}</h2>
-                            { view_warnings(&warnings) }
-                            <div class="form-group">
-                                <label for="transfer-col-select">{"Target Collection"}</label>
-                                <select
-                                    id="transfer-col-select"
-                                    data-testid="transfer-collection-select"
-                                    value={(*transfer_target_col).clone()}
-                                    onchange={{
-                                        let transfer_target_col = transfer_target_col.clone();
-                                        Callback::from(move |e: Event| {
-                                            let sel: HtmlSelectElement = e.target_unchecked_into();
-                                            transfer_target_col.set(sel.value());
-                                        })
-                                    }}
+                    <section>
+                        <SectionHead title="Wishes" />
+                        { match &*wishes {
+                            Some(Err(err)) => html! {
+                                <LoadError
+                                    text={format!("The list of wishes could not be loaded: {err}")}
+                                    on_retry={on_reload}
+                                    test_id="wishes-load-error"
+                                />
+                            },
+                            Some(Ok(wishes)) if wishes.is_empty() => html! {
+                                <Empty
+                                    title="No wishes yet"
+                                    text="Add what you are looking for, with a price and a link if you have them."
+                                    test_id="wishes-empty"
                                 >
-                                    { for collections.iter().map(|col| {
-                                        html! {
-                                            <option
-                                                value={col.id.clone()}
-                                                selected={*transfer_target_col == col.id}
-                                            >
-                                                { &col.title }
-                                            </option>
-                                        }
-                                    }) }
-                                </select>
-                            </div>
-                            <div class="form-actions">
-                                <button
-                                    type="submit"
-                                    class="btn btn-primary"
-                                    data-testid="transfer-confirm-btn"
-                                >
-                                    {"Confirm Transfer"}
-                                </button>
-                                <button
-                                    type="button"
-                                    class="btn btn-secondary"
-                                    onclick={{
-                                        let transfer_wish_id = transfer_wish_id.clone();
-                                        let _ = active_wish_id;
-                                        Callback::from(move |_| transfer_wish_id.set(None))
-                                    }}
-                                >
-                                    {"Cancel"}
-                                </button>
-                            </div>
-                        </form>
-                    }
-
-                    <section class="section">
-                        <h2>{"Wishes"}</h2>
-                        if let Some(ref err) = *wishes_error {
-                            <Message kind={MessageKind::Error} test_id="wishes-load-error">
-                                { format!("The list of wishes could not be loaded: {err}") }
-                            </Message>
-                        } else if wishes.is_empty() {
-                            <Empty title="No wishes in this wishlist yet." test_id="wishes-empty" />
-                        } else {
-                            <div class="wishes-list" data-testid="wishes-list">
-                                { for wishes.iter().enumerate().map(|(idx, wish)| {
-                                    let wish_id = wish.id.clone();
-                                    let wl_id = wl.id.clone();
-                                    let count = wishes.len();
-
-                                    let on_move_up = {
-                                        let wishes = wishes.clone();
-                                        let wl_id = wl_id.clone();
-                                        let error = error.clone();
-                                        Callback::from(move |_| {
-                                            if idx == 0 {
-                                                return;
-                                            }
-                                            let mut ids: Vec<String> = wishes.iter().map(|w| w.id.clone()).collect();
-                                            ids.swap(idx, idx - 1);
-                                            let wishes = wishes.clone();
-                                            let wl_id = wl_id.clone();
-                                            let error = error.clone();
-                                            spawn_local(async move {
-                                                match api::sort_wishlist_wishes(&wl_id, &SortWishesRequest { wish_ids: ids }).await {
-                                                    Ok(updated) => wishes.set(updated),
-                                                    Err(err) => error.set(Some(err)),
-                                                }
-                                            });
-                                        })
-                                    };
-
-                                    let on_move_down = {
-                                        let wishes = wishes.clone();
-                                        let wl_id = wl_id.clone();
-                                        let error = error.clone();
-                                        Callback::from(move |_| {
-                                            if idx + 1 >= count {
-                                                return;
-                                            }
-                                            let mut ids: Vec<String> = wishes.iter().map(|w| w.id.clone()).collect();
-                                            ids.swap(idx, idx + 1);
-                                            let wishes = wishes.clone();
-                                            let wl_id = wl_id.clone();
-                                            let error = error.clone();
-                                            spawn_local(async move {
-                                                match api::sort_wishlist_wishes(&wl_id, &SortWishesRequest { wish_ids: ids }).await {
-                                                    Ok(updated) => wishes.set(updated),
-                                                    Err(err) => error.set(Some(err)),
-                                                }
-                                            });
-                                        })
-                                    };
-
-                                    let on_open_transfer = {
-                                        let transfer_wish_id = transfer_wish_id.clone();
-                                        let wid = wish_id.clone();
-                                        Callback::from(move |_| transfer_wish_id.set(Some(wid.clone())))
-                                    };
-
-                                    let on_delete_wish = {
-                                        let id = wish_id.clone();
-                                        let name = wish.name.clone();
-                                        let reload_trigger = reload_trigger.clone();
-                                        let confirm = confirm.clone();
-                                        Callback::from(move |_: MouseEvent| {
-                                            let id = id.clone();
-                                            let reload_trigger = reload_trigger.clone();
-                                            confirm.set(Some(ConfirmRequest::delete(
-                                                "wish",
-                                                &name,
-                                                "Its image is deleted too.",
-                                                move || {
-                                                    let id = id.clone();
-                                                    let reload_trigger = reload_trigger.clone();
-                                                    async move {
-                                                        api::delete_wish(&id).await?;
-                                                        reload_trigger.set(*reload_trigger + 1);
-                                                        Ok(())
-                                                    }
-                                                },
-                                            )));
-                                        })
-                                    };
-
-                                    html! {
-                                        <div class="wish-card" key={wish_id.clone()} data-testid="wish-card">
-                                            if let Some(ref thumb) = wish.image_small_thumbnail {
-                                                <img loading="lazy" class="wish-thumb" src={format!("/{thumb}")} alt={wish.name.clone()} />
-                                            }
-                                            <div class="wish-info">
-                                                <div class="wish-title" data-testid="wish-name">{ &wish.name }</div>
-                                                if let Some(ref price) = wish.price {
-                                                    <div class="wish-price">
-                                                        { formats.price(price, wish.currency.as_deref()) }
-                                                    </div>
-                                                }
-                                                if let Some(ref url) = wish.url {
-                                                    <div class="wish-url" data-testid="wish-url">
-                                                        if is_web_address(url.trim()) {
-                                                            <a href={url.clone()} target="_blank" rel="noopener noreferrer">{ url }</a>
-                                                        } else {
-                                                            { url }
-                                                        }
-                                                    </div>
-                                                }
-                                                if let Some(ref comment) = wish.comment {
-                                                    <p class="wish-comment">{ comment }</p>
-                                                }
-                                            </div>
-                                            <div class="wish-actions">
-                                                <button
-                                                    type="button"
-                                                    class="btn btn-secondary"
-                                                    disabled={idx == 0}
-                                                    data-testid="wish-move-up-btn"
-                                                    onclick={on_move_up}
-                                                >
-                                                    {"↑"}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    class="btn btn-secondary"
-                                                    disabled={idx + 1 >= count}
-                                                    data-testid="wish-move-down-btn"
-                                                    onclick={on_move_down}
-                                                >
-                                                    {"↓"}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    class="btn btn-primary"
-                                                    data-testid="transfer-wish-btn"
-                                                    onclick={on_open_transfer}
-                                                >
-                                                    {"Transfer to Collection"}
-                                                </button>
-                                                <Link<Route> to={Route::WishEdit { id: wish_id.clone() }} classes="btn btn-secondary">
-                                                    {"Edit"}
-                                                </Link<Route>>
-                                                <button
-                                                    type="button"
-                                                    class="btn btn-danger"
-                                                    data-testid="delete-wish-btn"
-                                                    onclick={on_delete_wish}
-                                                >
-                                                    {"Delete"}
-                                                </button>
-                                            </div>
-                                        </div>
-                                    }
-                                }) }
-                            </div>
-                        }
+                                    { view_add_wish(None) }
+                                </Empty>
+                            },
+                            _ => view_wishes(),
+                        } }
                     </section>
+                } else {
+                    <Skeleton outline={Outline::Table} label="Loading wishlist..." />
                 }
+                <Dialog
+                    id="transfer"
+                    open={transferred.is_some()}
+                    title="Move to a collection"
+                    on_close={{
+                        let transferred = transferred.clone();
+                        Callback::from(move |()| transferred.set(None))
+                    }}
+                    test_id="transfer-dialog"
+                >
+                    if let Some(ref wish) = *transferred {
+                        <TransferForm
+                            wish={wish.clone()}
+                            on_cancel={{
+                                let transferred = transferred.clone();
+                                Callback::from(move |()| transferred.set(None))
+                            }}
+                            on_done={on_transferred}
+                        />
+                    }
+                </Dialog>
                 <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }
+}
+
+fn view_wish_text(wish: &WishDto, formats: &Formats) -> Html {
+    let price = wish
+        .price
+        .as_ref()
+        .map(|price| formats.price(price, wish.currency.as_deref()));
+    let comment = wish.comment.clone().filter(|text| !text.trim().is_empty());
+    let details: Vec<String> = price.into_iter().chain(comment).collect();
+    html! {
+        <div>
+            <b data-testid="wish-name">{ &wish.name }</b>
+            { view_visibility_icon(&wish.final_visibility) }
+            if !details.is_empty() {
+                <p>{ details.join(" · ") }</p>
+            }
+            if let Some(ref url) = wish.url {
+                <p data-testid="wish-url">
+                    if is_web_address(url.trim()) {
+                        <a href={url.clone()} title={url.clone()} target="_blank" rel="noopener noreferrer">
+                            { host(url) }
+                        </a>
+                    } else {
+                        { url }
+                    }
+                </p>
+            }
+        </div>
+    }
+}
+
+/// The name of the shop in a web address, or the whole address if the browser cannot read it.
+fn host(url: &str) -> String {
+    Url::new(url.trim()).map_or_else(|_| url.to_string(), |url| url.host())
+}
+
+#[derive(Properties, PartialEq)]
+struct TransferFormProps {
+    wish: WishDto,
+    on_cancel: Callback<()>,
+    /// Gets the id of the new item.
+    on_done: Callback<String>,
+}
+
+/// Asks for the collection of the item that replaces a wish.
+#[function_component(TransferForm)]
+fn transfer_form(props: &TransferFormProps) -> Html {
+    let collections = use_load(api::fetch_all_collections);
+    let chosen = use_state(|| None::<String>);
+    let saving = use_state(|| false);
+    let error = use_state(|| None::<String>);
+
+    let options = collections.ready().cloned().unwrap_or_default();
+    let target = (*chosen)
+        .clone()
+        .or_else(|| options.first().map(|first| first.id.clone()));
+    let onsubmit = {
+        let target = target.clone();
+        let wish_id = props.wish.id.clone();
+        let on_done = props.on_done.clone();
+        let saving = saving.clone();
+        let error = error.clone();
+        Callback::from(move |e: SubmitEvent| {
+            e.prevent_default();
+            let Some(target) = &target else { return };
+            let request = TransferWishRequest {
+                collection: collection_iri(target),
+            };
+            let wish_id = wish_id.clone();
+            let on_done = on_done.clone();
+            let saving = saving.clone();
+            let error = error.clone();
+            saving.set(true);
+            spawn_local(async move {
+                match api::transfer_wish(&wish_id, &request).await {
+                    Ok(item) => on_done.emit(item.id),
+                    Err(err) => {
+                        error.set(Some(err));
+                        saving.set(false);
+                    }
+                }
+            });
+        })
+    };
+    let view_select = |collections: &[CollectionDto]| {
+        if collections.is_empty() {
+            return html! { <p>{"You have no collection yet."}</p> };
+        }
+        html! {
+            <SelectField
+                id="transfer-collection"
+                label="Collection"
+                value={target.clone().unwrap_or_default()}
+                onchange={Callback::from(move |id| chosen.set(Some(id)))}
+                test_id="transfer-collection-select"
+            >
+                { for collections.iter().map(|collection| html! {
+                    <option
+                        value={collection.id.clone()}
+                        selected={target.as_ref() == Some(&collection.id)}
+                    >
+                        { &collection.title }
+                    </option>
+                }) }
+            </SelectField>
+        }
+    };
+
+    html! {
+        <form {onsubmit} data-testid="transfer-wish-panel">
+            <p class="mute intro">
+                { format!("Creates an item from “{}” and removes the wish.", props.wish.name) }
+            </p>
+            { collections.view(|collections| view_select(&collections)) }
+            if let Some(ref err) = *error {
+                <Message kind={MessageKind::Error}>{ err }</Message>
+            }
+            <div class="act">
+                <Button
+                    disabled={*saving}
+                    onclick={props.on_cancel.reform(|_: MouseEvent| ())}
+                >
+                    {"Cancel"}
+                </Button>
+                if collections.ready().is_some_and(|collections| collections.is_empty()) {
+                    <LinkButton to={Route::CollectionAdd} kind={ButtonKind::Main}>
+                        {"Add collection"}
+                    </LinkButton>
+                } else {
+                    <Button
+                        kind={ButtonKind::Main}
+                        submit=true
+                        busy={*saving}
+                        disabled={collections.ready().is_none()}
+                        test_id="transfer-confirm-btn"
+                    >
+                        {"Create item"}
+                    </Button>
+                }
+            </div>
+        </form>
+    }
+}
+
+pub fn delete_wishlist_request(id: &str, name: &str, on_deleted: Callback<()>) -> ConfirmRequest {
+    let id = id.to_string();
+    ConfirmRequest::delete(
+        "wishlist",
+        name,
+        "Everything inside it, at every level, is deleted too.",
+        {
+            let id = id.clone();
+            move || {
+                let id = id.clone();
+                let on_deleted = on_deleted.clone();
+                async move {
+                    api::delete_wishlist(&id).await?;
+                    on_deleted.emit(());
+                    Ok(())
+                }
+            }
+        },
+    )
+    .with_count(move || {
+        let id = id.clone();
+        async move {
+            Ok(wishlist_impact_text(
+                &api::fetch_wishlist_delete_impact(&id).await?,
+            ))
+        }
+    })
 }

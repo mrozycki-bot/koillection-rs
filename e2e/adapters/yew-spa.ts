@@ -228,7 +228,8 @@ export class YewSpaAdapter implements AppAdapter {
   async transferFirstWishToCollection(wishlistId: string, collectionId: string): Promise<void> {
     await this.page.goto(`/wishlists/${wishlistId}`);
     await expect(this.page.getByTestId('wishlist-detail')).toBeVisible();
-    await this.page.getByTestId('transfer-wish-btn').first().click();
+    await this.page.getByTestId('wish-menu').first().click();
+    await this.page.getByTestId('transfer-wish-btn').click();
     await expect(this.page.getByTestId('transfer-wish-panel')).toBeVisible();
     const colSelect = this.page.getByTestId('transfer-collection-select');
     await expect(colSelect.locator(`option[value="${collectionId}"]`)).toBeAttached();

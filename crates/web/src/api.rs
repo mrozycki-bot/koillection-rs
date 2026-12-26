@@ -671,6 +671,10 @@ pub async fn fetch_wishlist(id: &str) -> Result<WishlistDto, String> {
     get_json(&format!("/api/wishlists/{id}")).await
 }
 
+pub async fn fetch_wishlist_if_found(id: &str) -> Result<Option<WishlistDto>, String> {
+    get_json_if_found(&format!("/api/wishlists/{id}")).await
+}
+
 pub fn fetch_wishlist_children(
     id: &str,
     page: usize,
@@ -760,6 +764,10 @@ pub async fn fetch_all_albums() -> Result<Vec<AlbumDto>, String> {
 
 pub async fn fetch_album(id: &str) -> Result<AlbumDto, String> {
     get_json(&format!("/api/albums/{id}")).await
+}
+
+pub async fn fetch_album_if_found(id: &str) -> Result<Option<AlbumDto>, String> {
+    get_json_if_found(&format!("/api/albums/{id}")).await
 }
 
 pub fn fetch_album_children(

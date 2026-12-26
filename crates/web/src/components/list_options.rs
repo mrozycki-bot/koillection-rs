@@ -13,7 +13,7 @@ use super::icon::Icon;
 use super::states::{Message, MessageKind};
 use crate::api;
 use crate::components::page_task::spawn_page_task;
-use crate::logic::columns::{move_column, selectable_columns, toggle_column, unique_columns};
+use crate::logic::columns::{move_entry, selectable_columns, toggle_column, unique_columns};
 use crate::logic::display_settings::ListOptions;
 
 /// The list that the options belong to.
@@ -25,6 +25,15 @@ pub enum OptionsOf {
     /// With the id of the collection
     Items(String),
     SearchResults,
+    RootWishlists,
+    RootAlbums,
+}
+
+impl OptionsOf {
+    /// Whether the entries have fields that can be columns.
+    pub fn has_columns(&self) -> bool {
+        !matches!(self, Self::RootWishlists | Self::RootAlbums)
+    }
 }
 
 /// A setting that is on or off, with its label.
@@ -74,6 +83,7 @@ pub fn use_available_columns(list: OptionsOf, chosen: &[String]) -> AvailableCol
                     }
                     OptionsOf::Items(id) => Some(api::fetch_items_available_columns(id).await),
                     OptionsOf::SearchResults => None,
+                    OptionsOf::RootWishlists | OptionsOf::RootAlbums => return,
                 };
                 // The types are needed only for sorting and for the results of a search
                 let fields = match &list {
@@ -171,7 +181,7 @@ pub fn column_picker(props: &ColumnPickerProps) -> Html {
                     let move_button = |up: bool, disabled: bool| {
                         let (on_change, moved, chosen) = (on_change.clone(), name.clone(), chosen.clone());
                         let onclick = Callback::from(move |_: MouseEvent| {
-                            let columns = move_column(&chosen, &moved, up);
+                            let columns = move_entry(&chosen, &moved, up);
                             // The button for the same direction is disabled at the end of the list
                             let at_end = if up { columns.first() } else { columns.last() };
                             let up_next = up != (at_end == Some(&moved));

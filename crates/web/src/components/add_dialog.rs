@@ -11,8 +11,7 @@ use super::icon::Icon;
 use super::nav_link::NavLink;
 use super::states::{LoadError, Outline, Skeleton};
 use crate::api;
-use crate::pages::collection_form::NewCollectionQuery;
-use crate::router::Route;
+use crate::router::{ParentQuery, Route};
 
 /// An entry that always belongs to another one, which the user has to choose first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,13 +155,13 @@ pub fn add_dialog(props: &AddDialogProps) -> Html {
             } else {
                 <nav class="rows" aria-label="Add">
                     { view_child(Child::Item, Icon::Box, "Item", "add-item") }
-                    <Link<Route, NewCollectionQuery>
+                    <Link<Route, ParentQuery>
                         to={Route::CollectionAdd}
-                        query={parent.map(|id| NewCollectionQuery { parent: Some(id) })}
+                        query={parent.map(|id| ParentQuery { parent: Some(id) })}
                     >
                         { Icon::Folder }
                         <span data-testid="add-collection">{"Collection"}</span>
-                    </Link<Route, NewCollectionQuery>>
+                    </Link<Route, ParentQuery>>
                     <IfFeature feature={Feature::Wishlists}>
                         { view_child(Child::Wish, Icon::Heart, "Wish", "add-wish") }
                     </IfFeature>

@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use gloo_events::{EventListener, EventListenerOptions};
-use koillection_shared::{CollectionCountersDto, CollectionDto, ColumnValueDto, Feature, ItemDto};
+use koillection_shared::{
+    AlbumDto, CollectionCountersDto, CollectionDto, ColumnValueDto, Feature, ItemDto, WishlistDto,
+};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlElement, KeyboardEvent, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
@@ -18,6 +20,7 @@ use crate::components::nav_link::NavLink;
 use crate::formats::use_formats;
 use crate::logic::display_settings::ListOptions;
 use crate::logic::format::format_count;
+use crate::logic::paging::Entry;
 use crate::logic::table_sort::TableSort;
 use crate::router::Route;
 
@@ -26,7 +29,7 @@ const PHONE_COLUMNS: usize = 2;
 /// From here on there is room for the panel. The same width is in `components.css`.
 const PANEL_QUERY: &str = "(min-width: 1320px)";
 
-/// An item or a collection as a row of an [`EntryTable`].
+/// An item, a collection, a wishlist or an album as a row of an [`EntryTable`].
 #[derive(Clone, PartialEq)]
 pub struct EntryRow {
     pub id: String,
@@ -34,7 +37,7 @@ pub struct EntryRow {
     pub image: Option<String>,
     pub route: Route,
     pub edit_route: Route,
-    /// `None` for collections
+    /// Only items have one
     pub quantity: Option<i32>,
     pub lent: bool,
     pub visibility: String,
@@ -84,8 +87,48 @@ impl EntryRow {
         }
     }
 
+    pub fn wishlist(wishlist: &WishlistDto) -> Self {
+        let id = || wishlist.id.clone();
+        Self {
+            id: id(),
+            name: wishlist.name.clone(),
+            image: wishlist.image.clone(),
+            route: Route::WishlistDetail { id: id() },
+            edit_route: Route::WishlistEdit { id: id() },
+            quantity: None,
+            lent: false,
+            visibility: wishlist.final_visibility.clone(),
+            color: Some(wishlist.color.clone()),
+            counters: None,
+            values: Vec::new(),
+        }
+    }
+
+    pub fn album(album: &AlbumDto) -> Self {
+        let id = || album.id.clone();
+        Self {
+            id: id(),
+            name: album.title.clone(),
+            image: album.image.clone(),
+            route: Route::AlbumDetail { id: id() },
+            edit_route: Route::AlbumEdit { id: id() },
+            quantity: None,
+            lent: false,
+            visibility: album.final_visibility.clone(),
+            color: Some(album.color.clone()),
+            counters: None,
+            values: Vec::new(),
+        }
+    }
+
     fn value(&self, column: &str) -> Option<&ColumnValueDto> {
         self.values.iter().find(|value| value.label == column)
+    }
+}
+
+impl Entry for EntryRow {
+    fn id(&self) -> &str {
+        &self.id
     }
 }
 

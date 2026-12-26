@@ -18,6 +18,8 @@ pub struct Picture {
     pub field: Option<String>,
     pub title: AttrValue,
     pub path: String,
+    /// More about the picture, below it.
+    pub about: Html,
 }
 
 /// All pictures among the fields.
@@ -28,6 +30,7 @@ pub fn field_pictures(fields: &[DatumDto]) -> impl Iterator<Item = Picture> + '_
             field: Some(field.id.clone()),
             title: field.label.clone().unwrap_or_default().into(),
             path: field.image.clone().filter(|_| is_picture)?,
+            about: Html::default(),
         })
     })
 }
@@ -130,6 +133,9 @@ pub fn picture_viewer(props: &PictureViewerProps) -> Html {
                     {onpointerdown}
                     {onpointerup}
                 />
+            }
+            if let Some(picture) = picture.filter(|picture| picture.about != Html::default()) {
+                <div class="viewer-about">{ picture.about.clone() }</div>
             }
             if let Some(index) = index.filter(|_| count > 1) {
                 <div class="viewer-nav">

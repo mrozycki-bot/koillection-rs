@@ -491,6 +491,128 @@ section:has(> .sh) {
   white-space: nowrap;
 }
 
+/* ---- Wishes and photos ---- */
+
+.wishes {
+  list-style: none;
+}
+
+.wish {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.wish > .cv {
+  width: 76px;
+  height: 76px;
+  border-radius: 10px;
+}
+
+.wish b {
+  font-weight: 600;
+}
+
+.wish p {
+  color: var(--mute);
+}
+
+/* Rows of the same height, in which each photo is as wide as its shape needs */
+.photos {
+  --height: 210px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+}
+
+.photos li {
+  --shape: 1.33;
+  position: relative;
+  flex: var(--shape) 1 calc(var(--shape) * var(--height) * 0.8);
+  min-width: 100px;
+  max-width: 100%;
+  height: var(--height);
+}
+
+/* Takes the free room of the last row, so that its photos do not become too wide */
+.photos::after {
+  content: "";
+  flex: 9 1 200px;
+}
+
+.photos .open {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding: 0;
+  background: var(--soft);
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.photos .open > :is(img, .cv) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photos .name {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 26px 12px 9px;
+  background: linear-gradient(#0000, #000c 60%);
+  border-radius: 0 0 8px 8px;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.photos .name b {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.photos .name small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photos .name .vis {
+  color: inherit;
+}
+
+.photos .menu {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.photos .menu > .menu-button {
+  min-height: 44px;
+  background: #0b1a1899;
+  color: #fff;
+}
+
+.photos .menu > .menu-button:hover {
+  background: #0b1a18d9;
+}
+
 /* ---- Tables of entries, with a side panel ---- */
 
 .scroll {
@@ -1744,7 +1866,7 @@ select:is(.vs, .condition) {
   margin-top: 0.5rem;
 }
 
-.dlg .seg {
+.dlg :is(.seg, .intro) {
   margin-bottom: 18px;
 }
 
@@ -1802,6 +1924,14 @@ select:is(.vs, .condition) {
   user-select: none;
 }
 
+.viewer-about {
+  grid-column: 1 / -1;
+  max-height: 6em;
+  overflow-y: auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 .viewer-nav {
   display: flex;
   grid-column: 1 / -1;
@@ -1841,6 +1971,24 @@ select:is(.vs, .condition) {
 
   .items {
     gap: 18px 12px;
+  }
+
+  .wish {
+    grid-template-columns: 60px minmax(0, 1fr) auto;
+  }
+
+  .wish > .cv {
+    width: 60px;
+    height: 60px;
+  }
+
+  .photos {
+    --height: 130px;
+  }
+
+  /* The larger picture shows it */
+  .photos .name small {
+    display: none;
   }
 
   .entries,

@@ -11,8 +11,7 @@ use crate::pages::admin::{
 };
 use crate::pages::advanced_search::AdvancedSearchPage;
 use crate::pages::album_detail::AlbumDetailPage;
-use crate::pages::album_form::AlbumFormPage;
-use crate::pages::albums::AlbumsPage;
+use crate::pages::album_form::{AlbumAddPage, AlbumFormPage};
 use crate::pages::batch_tagging::BatchTaggingPage;
 use crate::pages::choice_list_form::ChoiceListFormPage;
 use crate::pages::choice_lists::ChoiceListsPage;
@@ -29,6 +28,7 @@ use crate::pages::item_form::ItemFormPage;
 use crate::pages::loans::{LoanFormPage, LoansPage};
 use crate::pages::login::LoginPage;
 use crate::pages::more::MorePage;
+use crate::pages::overview::{Overview, OverviewPage};
 use crate::pages::photo_form::PhotoFormPage;
 use crate::pages::profile::ProfilePage;
 use crate::pages::scrapers::{ScraperFormPage, ScrapersPage};
@@ -51,8 +51,7 @@ use crate::pages::templates::TemplatesPage;
 use crate::pages::tools::{PrintableListPage, ToolsPage};
 use crate::pages::wish_form::WishFormPage;
 use crate::pages::wishlist_detail::WishlistDetailPage;
-use crate::pages::wishlist_form::WishlistFormPage;
-use crate::pages::wishlists::WishlistsPage;
+use crate::pages::wishlist_form::{WishlistAddPage, WishlistFormPage};
 use crate::router::Route;
 
 #[function_component(HomeRedirect)]
@@ -127,16 +126,16 @@ fn view_page(route: Route) -> Html {
             html! { <ChoiceListFormPage key={id} id={Some(id.clone())} /> }
         }
         Route::Signatures => html! { <SignaturesPage /> },
-        Route::Wishlists => html! { <WishlistsPage /> },
-        Route::WishlistAdd => html! { <WishlistFormPage /> },
+        Route::Wishlists => html! { <OverviewPage key="wishlists" of={Overview::Wishlists} /> },
+        Route::WishlistAdd => html! { <WishlistAddPage /> },
         Route::WishlistDetail { id } => html! { <WishlistDetailPage key={id} id={id.clone()} /> },
         Route::WishlistEdit { id } => html! { <WishlistFormPage key={id} id={Some(id.clone())} /> },
         Route::WishAdd { id } => {
             html! { <WishFormPage key={id} default_wishlist_id={Some(id.clone())} /> }
         }
         Route::WishEdit { id } => html! { <WishFormPage key={id} wish_id={Some(id.clone())} /> },
-        Route::Albums => html! { <AlbumsPage /> },
-        Route::AlbumAdd => html! { <AlbumFormPage /> },
+        Route::Albums => html! { <OverviewPage key="albums" of={Overview::Albums} /> },
+        Route::AlbumAdd => html! { <AlbumAddPage /> },
         Route::AlbumDetail { id } => html! { <AlbumDetailPage key={id} id={id.clone()} /> },
         Route::AlbumEdit { id } => html! { <AlbumFormPage key={id} id={Some(id.clone())} /> },
         Route::PhotoAdd { id } => {

@@ -17,8 +17,8 @@ pub fn toggle_column(chosen: &[String], name: &str) -> Vec<String> {
     changed
 }
 
-/// Moves a column by one place, unless it is already the first or the last one.
-pub fn move_column(chosen: &[String], name: &str, up: bool) -> Vec<String> {
+/// Moves an entry by one place, unless it is already the first or the last one.
+pub fn move_entry(chosen: &[String], name: &str, up: bool) -> Vec<String> {
     let mut changed = chosen.to_vec();
     if let Some(from) = changed.iter().position(|c| c == name) {
         let to = if up {
@@ -67,12 +67,12 @@ mod tests {
 
     #[test]
     fn moving_stops_at_the_ends() {
-        assert_eq!(move_column(&names("a b c"), "b", true), names("b a c"));
-        assert_eq!(move_column(&names("a b c"), "b", false), names("a c b"));
-        assert_eq!(move_column(&names("a b c"), "a", true), names("a b c"));
-        assert_eq!(move_column(&names("a b c"), "c", false), names("a b c"));
-        assert_eq!(move_column(&names("a"), "x", true), names("a"));
-        assert!(move_column(&[], "x", false).is_empty());
+        assert_eq!(move_entry(&names("a b c"), "b", true), names("b a c"));
+        assert_eq!(move_entry(&names("a b c"), "b", false), names("a c b"));
+        assert_eq!(move_entry(&names("a b c"), "a", true), names("a b c"));
+        assert_eq!(move_entry(&names("a b c"), "c", false), names("a b c"));
+        assert_eq!(move_entry(&names("a"), "x", true), names("a"));
+        assert!(move_entry(&[], "x", false).is_empty());
     }
 
     #[test]

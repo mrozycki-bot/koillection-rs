@@ -1,14 +1,24 @@
-use koillection_shared::{album_iri, PhotoCreateRequest, PhotoDto, PhotoUpdateRequest};
+use koillection_shared::{
+    album_iri, AlbumDto, BreadcrumbItem, PhotoCreateRequest, PhotoDto, PhotoUpdateRequest,
+};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
+use web_sys::File;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
-use crate::components::form_state::{image_error, use_load, use_page_open};
+use crate::components::button::{Button, ButtonKind, LinkButton};
+use crate::components::drop_area::{DropArea, IMAGE_FORMATS, IMAGE_TYPES};
+use crate::components::field::{visibility_options, SaveBar, SelectField, TextField};
+use crate::components::form::{Form, SaveError};
+use crate::components::form_state::{
+    image_error, list_or_warning, unlisted_option, use_load, use_page_open, view_warnings,
+    UNLISTED_ENTRY,
+};
 use crate::components::layout::AppLayout;
-use crate::components::states::{Message, MessageKind};
+use crate::components::page_head::PageHead;
 use crate::logic::changes::{changed, changed_text, linked_id, non_blank};
+use crate::navigation::{entry_crumbs, Crumb};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -25,68 +35,88 @@ fn taken_on(photo: &PhotoDto) -> &str {
     taken_at.and_then(|date| date.get(..10)).unwrap_or_default()
 }
 
+/// Everything that the form shows when it opens.
+#[derive(Clone, PartialEq, Default)]
+struct PhotoFormData {
+    /// `None` for a new photo.
+    saved: Option<PhotoDto>,
+    album_id: String,
+    /// The visibility that the form shows at first.
+    visibility: String,
+    albums: Vec<AlbumDto>,
+    /// The pages above the form.
+    trail: Vec<BreadcrumbItem>,
+    warnings: Vec<String>,
+}
+
+async fn load_form(id: Option<String>, album_id: Option<String>) -> Result<PhotoFormData, String> {
+    let mut data = PhotoFormData::default();
+    if let Some(id) = id {
+        let photo = api::fetch_photo(&id).await?;
+        data.album_id = linked_id(Some(&photo.album)).to_string();
+        data.visibility = photo.visibility.clone();
+        data.saved = Some(photo);
+    } else {
+        data.album_id = album_id.unwrap_or_default();
+        // A new photo starts with the visibility of its album
+        data.visibility = api::fetch_album(&data.album_id).await?.visibility;
+    }
+    // Without the names, there is still the link to all albums
+    if let Ok(trail) = api::fetch_album_breadcrumbs(&data.album_id).await {
+        data.trail = trail;
+    }
+    data.albums = list_or_warning(api::fetch_all_albums().await, "albums", &mut data.warnings);
+    Ok(data)
+}
+
 #[function_component(PhotoFormPage)]
 pub fn photo_form_page(props: &PhotoFormProps) -> Html {
     let loader = {
         let id = props.photo_id.clone();
-        let album_id = props.default_album_id.clone().unwrap_or_default();
-        use_load(move || {
-            let id = id.clone();
-            let album_id = album_id.clone();
-            async move {
-                // A new photo starts with the visibility of its album
-                Ok(match id {
-                    Some(id) => {
-                        let photo = api::fetch_photo(&id).await?;
-                        (photo.visibility.clone(), Some(photo))
-                    }
-                    None => (api::fetch_album(&album_id).await?.visibility, None),
-                })
-            }
-        })
+        let album_id = props.default_album_id.clone();
+        use_load(move || load_form(id.clone(), album_id.clone()))
     };
     let title = if props.photo_id.is_some() {
-        "Edit Photo"
+        "Edit photo"
     } else {
-        "Add Photo"
+        "Add photo"
     };
+    let crumbs = entry_crumbs(
+        Crumb::page("nav.albums", Route::Albums),
+        loader.ready().map_or(&[][..], |data| &data.trail),
+        None,
+        |id| Route::AlbumDetail { id },
+    );
 
     html! {
-        <AppLayout {title}>
-            { loader.view(|data| {
-                let (visibility, photo) = (*data).clone();
-                let album_id = props.default_album_id.clone().unwrap_or_default();
-                html! { <PhotoForm {photo} {album_id} {visibility} /> }
-            }) }
+        <AppLayout {title} {crumbs}>
+            { loader.view(|data| html! { <PhotoForm data={(*data).clone()} /> }) }
         </AppLayout>
     }
 }
 
 #[derive(Properties, PartialEq)]
 struct PhotoFormInnerProps {
-    /// `None` for a new photo.
-    photo: Option<PhotoDto>,
-    album_id: String,
-    /// The visibility that the form shows at first.
-    visibility: String,
+    data: PhotoFormData,
 }
 
 #[function_component(PhotoForm)]
 fn photo_form(props: &PhotoFormInnerProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
     let page_open = use_page_open();
+    let data = &props.data;
     let initial = |get: fn(&PhotoDto) -> &str, default: &str| {
-        props.photo.as_ref().map_or(default, get).to_string()
+        data.saved.as_ref().map_or(default, get).to_string()
     };
 
     // What the server has. A new photo gets it with the first successful request.
-    let saved = use_state(|| props.photo.clone());
+    let saved = use_state(|| data.saved.clone());
     let title = use_state(|| initial(|p| &p.title, ""));
-    let album_id = use_state(|| initial(|p| linked_id(Some(&p.album)), &props.album_id));
+    let album_id = use_state(|| data.album_id.clone());
     let comment = use_state(|| initial(|p| p.comment.as_deref().unwrap_or_default(), ""));
     let place = use_state(|| initial(|p| p.place.as_deref().unwrap_or_default(), ""));
     let taken_at = use_state(|| initial(taken_on, ""));
-    let visibility = use_state(|| props.visibility.clone());
+    let visibility = use_state(|| data.visibility.clone());
     let selected_file = use_state(|| None::<File>);
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
@@ -103,8 +133,7 @@ fn photo_form(props: &PhotoFormInnerProps) -> Html {
         let submitting = submitting.clone();
         let error = error.clone();
 
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
+        Callback::from(move |()| {
             submitting.set(true);
             error.set(None);
 
@@ -126,8 +155,8 @@ fn photo_form(props: &PhotoFormInnerProps) -> Html {
                     let photo = if let Some(ref old) = *saved {
                         let req = PhotoUpdateRequest {
                             title: changed(&old.title, &*title),
-                            // The form cannot move a photo to another album
-                            album: None,
+                            album: changed(linked_id(Some(&old.album)), &*album_id)
+                                .map(|id| album_iri(&id)),
                             comment: changed_text(old.comment.as_deref(), &comment),
                             place: changed_text(old.place.as_deref(), &place),
                             taken_at: changed_text(Some(taken_on(old)), &taken_at),
@@ -169,157 +198,114 @@ fn photo_form(props: &PhotoFormInnerProps) -> Html {
     };
 
     let heading = if saved.is_some() {
-        "Edit Photo"
+        "Edit photo"
     } else {
-        "Add Photo"
+        "Add photo"
     };
     let existing_image = saved.as_ref().and_then(|saved| saved.image.as_ref());
-    let cancel_route = if album_id.is_empty() {
-        Route::Albums
-    } else {
-        Route::AlbumDetail {
-            id: (*album_id).clone(),
-        }
+    // Back to where the form was opened
+    let cancel_route = Route::AlbumDetail {
+        id: data.album_id.clone(),
+    };
+    let set = |state: &UseStateHandle<String>| {
+        let state = state.clone();
+        Callback::from(move |text: String| state.set(text))
     };
 
     html! {
         <>
-            <div class="form-container">
-                <h1>{ heading }</h1>
-
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error} test_id="photo-form-error">{ err }</Message>
-                }
-
-                <form onsubmit={on_submit} data-testid="photo-form">
-                    <div class="form-group">
-                        <label for="photo-title">{"Title"}</label>
-                        <input
-                            id="photo-title"
-                            type="text"
-                            required=true
-                            data-testid="photo-title-input"
-                            value={(*title).clone()}
-                            oninput={{
-                                let title = title.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    title.set(input.value());
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="photo-place">{"Place"}</label>
-                            <input
-                                id="photo-place"
-                                type="text"
-                                data-testid="photo-place-input"
-                                value={(*place).clone()}
-                                oninput={{
-                                    let place = place.clone();
-                                    Callback::from(move |e: InputEvent| {
-                                        let input: HtmlInputElement = e.target_unchecked_into();
-                                        place.set(input.value());
-                                    })
-                                }}
-                            />
-                        </div>
-                        <div class="form-group">
-                            <label for="photo-taken-at">{"Taken At"}</label>
-                            <input
-                                id="photo-taken-at"
-                                type="date"
-                                data-testid="photo-taken-at-input"
-                                value={(*taken_at).clone()}
-                                oninput={{
-                                    let taken_at = taken_at.clone();
-                                    Callback::from(move |e: InputEvent| {
-                                        let input: HtmlInputElement = e.target_unchecked_into();
-                                        taken_at.set(input.value());
-                                    })
-                                }}
-                            />
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="photo-comment">{"Comment"}</label>
-                        <textarea
-                            id="photo-comment"
-                            rows="3"
-                            data-testid="photo-comment-input"
-                            value={(*comment).clone()}
-                            oninput={{
-                                let comment = comment.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let ta: HtmlTextAreaElement = e.target_unchecked_into();
-                                    comment.set(ta.value());
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div class="form-group">
-                        <label for="photo-visibility">{"Visibility"}</label>
-                        <select
-                            id="photo-visibility"
-                            data-testid="photo-visibility-select"
-                            value={(*visibility).clone()}
-                            onchange={{
-                                let visibility = visibility.clone();
-                                Callback::from(move |e: Event| {
-                                    let sel: HtmlSelectElement = e.target_unchecked_into();
-                                    visibility.set(sel.value());
-                                })
-                            }}
-                        >
-                            <option value="public" selected={*visibility == "public"}>{"Public"}</option>
-                            <option value="internal" selected={*visibility == "internal"}>{"Internal"}</option>
-                            <option value="private" selected={*visibility == "private"}>{"Private"}</option>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="photo-image">{"Photo File"}</label>
-                        if let Some(img) = existing_image {
-                            <div class="existing-image-preview">
-                                <img src={format!("/{img}")} alt="Current photo" class="thumb-preview" />
-                            </div>
-                        }
-                        <input
-                            id="photo-image"
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp,image/avif"
-                            data-testid="photo-image-input"
-                            onchange={{
-                                let selected_file = selected_file.clone();
-                                Callback::from(move |e: Event| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    let file = input.files().and_then(|fl| fl.get(0));
-                                    selected_file.set(file);
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div class="form-actions">
-                        <button
-                            type="submit"
-                            class="btn btn-primary"
-                            disabled={*submitting}
-                            data-testid="photo-submit"
-                        >
-                            { if *submitting { "Saving..." } else { "Save Photo" } }
-                        </button>
-                        <Link<Route> to={cancel_route} classes="btn btn-secondary">
-                            {"Cancel"}
-                        </Link<Route>>
-                    </div>
-                </form>
-            </div>
+            <PageHead title={heading} />
+            { view_warnings(&data.warnings) }
+            if let Some(ref err) = *error {
+                <SaveError text={err.clone()} test_id="photo-form-error" />
+            }
+            <Form onsubmit={on_submit} test_id="photo-form">
+                <DropArea
+                    id="photo-image"
+                    label="Photo"
+                    accept={IMAGE_TYPES}
+                    formats={IMAGE_FORMATS}
+                    current={existing_image.map(|image| format!("/{image}"))}
+                    onfile={Callback::from(move |file| selected_file.set(file))}
+                    test_id="photo-image-input"
+                />
+                <TextField
+                    id="photo-title"
+                    label="Title"
+                    required=true
+                    value={(*title).clone()}
+                    oninput={set(&title)}
+                    test_id="photo-title-input"
+                />
+                <div class="g2">
+                    <TextField
+                        id="photo-place"
+                        label="Place"
+                        optional=true
+                        value={(*place).clone()}
+                        oninput={set(&place)}
+                        test_id="photo-place-input"
+                    />
+                    <TextField
+                        id="photo-taken-at"
+                        label="Taken on"
+                        kind="date"
+                        optional=true
+                        value={(*taken_at).clone()}
+                        oninput={set(&taken_at)}
+                        test_id="photo-taken-at-input"
+                    />
+                </div>
+                <TextField
+                    id="photo-comment"
+                    label="Comment"
+                    kind="textarea"
+                    optional=true
+                    value={(*comment).clone()}
+                    oninput={set(&comment)}
+                    test_id="photo-comment-input"
+                />
+                <div class="g2">
+                    <SelectField
+                        id="photo-album"
+                        label="Album"
+                        value={(*album_id).clone()}
+                        onchange={set(&album_id)}
+                        test_id="photo-album-select"
+                    >
+                        { unlisted_option(
+                            album_id.as_str(),
+                            data.albums.iter().map(|entry| entry.id.as_str()),
+                            UNLISTED_ENTRY,
+                        ) }
+                        { for data.albums.iter().map(|entry| html! {
+                            <option value={entry.id.clone()} selected={*album_id == entry.id}>
+                                { &entry.title }
+                            </option>
+                        }) }
+                    </SelectField>
+                    <SelectField
+                        id="photo-visibility"
+                        label="Visibility"
+                        value={(*visibility).clone()}
+                        onchange={set(&visibility)}
+                        test_id="photo-visibility-select"
+                    >
+                        { visibility_options(&visibility) }
+                    </SelectField>
+                </div>
+                <SaveBar>
+                    <Button
+                        kind={ButtonKind::Main}
+                        submit=true
+                        busy={*submitting}
+                        test_id="photo-submit"
+                    >
+                        { if *submitting { "Saving..." } else { "Save photo" } }
+                    </Button>
+                    <LinkButton to={cancel_route}>{"Cancel"}</LinkButton>
+                </SaveBar>
+            </Form>
         </>
     }
 }

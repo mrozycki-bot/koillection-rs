@@ -8,6 +8,7 @@ use koillection_shared::{
 };
 
 use crate::logic::format::format_count;
+use crate::logic::name_filter::filter_by_name;
 
 /// Entries per request in lists with "Load more" and in lists that are loaded completely.
 pub const PAGE_SIZE: usize = 200;
@@ -224,6 +225,40 @@ where
     Ok(all)
 }
 
+/// One page of the entries whose name contains `filter`, for lists that the server cannot filter.
+/// With a filter, this loads all pages.
+pub async fn filtered_page<T, F>(
+    filter: String,
+    page: usize,
+    name: fn(&T) -> &str,
+    fetch_page: impl Fn(usize) -> F,
+) -> Result<Page<T>, String>
+where
+    T: Clone,
+    F: Future<Output = Result<Page<T>, String>>,
+{
+    if filter.is_empty() {
+        return fetch_page(page).await;
+    }
+    let mut all = Vec::new();
+    for number in 1.. {
+        let loaded = fetch_page(number).await?;
+        all.extend(loaded.entries);
+        if number >= last_page(loaded.total, PAGE_SIZE) {
+            break;
+        }
+    }
+    let found = filter_by_name(&all, name, &filter);
+    Ok(Page {
+        total: found.len(),
+        entries: found
+            .into_iter()
+            .skip((page - 1) * PAGE_SIZE)
+            .take(PAGE_SIZE)
+            .collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,21 +410,22 @@ mod tests {
     /// Loads `total` entries in pages of 200. Also returns the number of requested pages.
     fn load(total: usize, failing_page: Option<usize>) -> (Result<Vec<usize>, String>, usize) {
         let mut requests = 0;
-        let result = {
-            let all = pin!(fetch_all_pages(200, |page| {
-                requests += 1;
-                ready(if Some(page) == failing_page {
-                    Err("Disk is on fire".to_string())
-                } else {
-                    Ok((0..total).skip((page - 1) * 200).take(200).collect())
-                })
-            }));
-            match all.poll(&mut Context::from_waker(Waker::noop())) {
-                Poll::Ready(result) => result,
-                Poll::Pending => unreachable!("all pages are ready"),
-            }
-        };
+        let result = run(fetch_all_pages(200, |page| {
+            requests += 1;
+            ready(if Some(page) == failing_page {
+                Err("Disk is on fire".to_string())
+            } else {
+                Ok((0..total).skip((page - 1) * 200).take(200).collect())
+            })
+        }));
         (result, requests)
+    }
+
+    fn run<T>(work: impl Future<Output = T>) -> T {
+        match pin!(work).poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(result) => result,
+            Poll::Pending => unreachable!("all pages are ready"),
+        }
     }
 
     #[test]
@@ -406,5 +442,59 @@ mod tests {
         for page in [1, 2] {
             assert_eq!(load(201, Some(page)).0, Err("Disk is on fire".to_string()));
         }
+    }
+
+    #[test]
+    fn a_filter_searches_all_pages() {
+        let find = |filter: &str, page| {
+            let filter = filter.to_string();
+            run(filtered_page(
+                filter,
+                page,
+                |name: &String| name,
+                |page| ready(Ok(page_of(450, page))),
+            ))
+            .unwrap()
+        };
+        // Without a filter, only the requested page is loaded
+        assert_eq!(find("", 2), page_of(450, 2));
+
+        let on_the_last_page = find("449", 1);
+        assert_eq!(on_the_last_page.entries, ["449"]);
+        assert_eq!(on_the_last_page.total, 1);
+        assert_eq!(find("no such name", 1).total, 0);
+
+        // The entries around the end of the first page of results
+        let matching = || (0..2100).map(|i| i.to_string()).filter(|i| i.contains('4'));
+        let find_page = |page| {
+            run(filtered_page(
+                "4".to_string(),
+                page,
+                |name: &String| name,
+                |page| ready(Ok(page_of(2100, page))),
+            ))
+            .unwrap()
+        };
+        let mut found = find_page(1).entries;
+        assert_eq!(found.len(), PAGE_SIZE);
+        found.extend((2..=4).flat_map(|page| find_page(page).entries));
+        assert_eq!(found, matching().collect::<Vec<_>>());
+        assert_eq!(find_page(1).total, matching().count());
+    }
+
+    #[test]
+    fn a_failed_page_is_not_a_missing_name() {
+        let result = run(filtered_page(
+            "449".to_string(),
+            1,
+            |name: &String| name,
+            |page| {
+                ready(match page {
+                    1 => Ok(page_of(450, 1)),
+                    _ => Err("Disk is on fire".to_string()),
+                })
+            },
+        ));
+        assert_eq!(result, Err("Disk is on fire".to_string()));
     }
 }

@@ -4,6 +4,7 @@ use koillection_shared::{CollectionDto, ColumnValueDto, ItemDto};
 use yew::prelude::*;
 
 use super::datum_display::view_short_value;
+use super::entry_table::EntryRow;
 use super::icon::Icon;
 use super::marks::view_visibility_icon;
 use super::nav_link::NavLink;
@@ -74,6 +75,28 @@ pub fn view_collection_grid(
                 }) }
             </div>
         }
+}
+
+/// Wishlists or albums as round covers.
+pub fn view_round_grid(
+    rows: &[EntryRow],
+    show_visibility: bool,
+    test_id: &'static str,
+    card_test_id: &'static str,
+) -> Html {
+    html! {
+        <div class="rounds" data-testid={test_id}>
+            { for rows.iter().map(|row| html! {
+                <NavLink key={row.id.clone()} to={row.route.clone()} test_id={card_test_id}>
+                    { view_cover(row.image.as_deref(), &row.name, row.color.as_deref()) }
+                    <b title={row.name.clone()}>{ &row.name }</b>
+                    if show_visibility {
+                        <small>{ view_visibility_icon(&row.visibility) }</small>
+                    }
+                </NavLink>
+            }) }
+        </div>
+    }
 }
 
 /// Items as tiles.

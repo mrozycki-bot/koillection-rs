@@ -432,23 +432,6 @@ textarea {
   cursor: pointer;
 }
 
-.lightbox-overlay {
-  position: fixed;
-  inset: 0;
-  background: #0b1a18d9;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  padding: 2rem;
-}
-
-.lightbox-overlay img {
-  max-width: 92vw;
-  max-height: 90vh;
-  border-radius: var(--radius);
-}
-
 .form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -553,78 +536,9 @@ textarea {
 }
 
 /* Wishlists & Albums */
-.wishes-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.wish-card {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  padding: 0.9rem 1rem;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
-.wish-thumb {
-  width: 64px;
-  height: 64px;
-  object-fit: cover;
-  border-radius: 6px;
-  flex-shrink: 0;
-}
-
-.wish-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.wish-title {
-  font-weight: 600;
-  font-size: 1rem;
-}
-
-.wish-price {
-  color: var(--accent);
-  font-weight: 600;
-  font-size: 0.9rem;
-  margin-top: 0.2rem;
-}
-
-.wish-url {
-  font-size: 0.85rem;
-  margin-top: 0.2rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wish-comment {
-  color: var(--mute);
-  font-size: 0.88rem;
-  margin: 0.3rem 0 0;
-}
-
-.wish-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  align-items: center;
-}
-
-.card-meta {
-  font-size: 0.85rem;
-  color: var(--mute);
-  margin-top: 0.2rem;
-}
-
 .action-group,
 .actions-cell,
-.filter-bar,
-.scrape-mode-tabs {
+.filter-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
@@ -649,36 +563,9 @@ textarea {
   margin-bottom: 0.75rem;
 }
 
-.thumb-preview {
-  display: block;
-  max-width: 160px;
-  border-radius: var(--radius);
-}
-
 .card-link {
   color: var(--ink);
   text-decoration: none;
-}
-
-.card-actions {
-  display: flex;
-  gap: 0.4rem;
-  margin-top: 0.6rem;
-}
-
-.clickable {
-  cursor: pointer;
-}
-
-.lightbox-content {
-  text-align: center;
-}
-
-.lightbox-caption {
-  color: #fff;
-  margin-top: 0.75rem;
-  font-size: 1rem;
-  font-weight: 500;
 }
 
 /* Stage 8: Quick Search, Advanced Search & Statistics */
@@ -845,13 +732,5 @@ textarea {
   .datum-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.15rem;
-  }
-
-  .wish-card {
-    flex-wrap: wrap;
-  }
-
-  .wish-info {
-    flex-basis: 60%;
   }
 }

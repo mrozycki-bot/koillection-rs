@@ -189,15 +189,11 @@ test.describe('@ui-partial-updates Saving a form changes only its own fields', (
     const tag = await create('/api/tags', { label: 'space' });
     const roots = await read('/api/me/display-configurations');
     const tagSettings = await read(`${tag}/display-configuration`);
+    const labels = { heading: 'Heading', mode: 'Show as', sorting: 'Sort by' };
     const pages = [
-      {
-        path: '/collections',
-        prefix: 'root',
-        id: roots.collections.id,
-        labels: { heading: 'Heading', mode: 'Show as', sorting: 'Sort by' },
-      },
-      { path: '/wishlists', prefix: 'wishlists', id: roots.wishlists.id },
-      { path: '/albums', prefix: 'albums', id: roots.albums.id },
+      { path: '/collections', prefix: 'root', id: roots.collections.id, labels },
+      { path: '/wishlists', prefix: 'wishlists', id: roots.wishlists.id, labels },
+      { path: '/albums', prefix: 'albums', id: roots.albums.id, labels },
       { path: tag.replace('/api', ''), prefix: 'tag', id: tagSettings.id },
     ];
 
@@ -206,7 +202,7 @@ test.describe('@ui-partial-updates Saving a form changes only its own fields', (
       const { heading, mode, sorting } = labels ?? oldLabels;
       const control = (label: string) =>
         labels
-          ? page.getByTestId('root-display-config-form').getByLabel(label)
+          ? page.getByTestId(`${prefix}-display-config-form`).getByLabel(label)
           : field(page, label);
       const config = `/api/display-configurations/${id}`;
       expect((await client.patch(config, ITEMS_SETTINGS)).status()).toBe(200);

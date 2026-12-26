@@ -2,7 +2,6 @@ use koillection_shared::{
     collection_iri, extract_id_from_iri, template_iri, BreadcrumbItem, CollectionCreateRequest,
     CollectionDto, CollectionUpdateRequest, Feature, ScrapeResultDto, TemplateDto,
 };
-use serde::{Deserialize, Serialize};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
@@ -31,13 +30,7 @@ use crate::logic::changes::{
 use crate::logic::display_settings::{changed_mode_patch, DEFAULT_DISPLAY_MODE};
 use crate::logic::new_visibility::NewVisibility;
 use crate::navigation::{entry_crumbs, Crumb};
-use crate::router::Route;
-
-/// The query of [`Route::CollectionAdd`], as in Legacy PHP.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewCollectionQuery {
-    pub parent: Option<String>,
-}
+use crate::router::{use_parent_query, Route};
 
 #[derive(Properties, PartialEq)]
 pub struct CollectionFormProps {
@@ -89,11 +82,7 @@ async fn load_form(
 /// The form for a new collection, with the parent from the address.
 #[function_component(CollectionAddPage)]
 pub fn collection_add_page() -> Html {
-    let parent_id = use_location()
-        .and_then(|location| location.query::<NewCollectionQuery>().ok())
-        .and_then(|query| query.parent)
-        // Anything else is not an id and could change the address of the request
-        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+    let parent_id = use_parent_query();
     let key = parent_id.clone().unwrap_or_default();
     html! { <CollectionFormPage {key} default_parent_id={parent_id} /> }
 }
