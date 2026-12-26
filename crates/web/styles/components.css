@@ -1404,7 +1404,7 @@ textarea.form-control,
 }
 
 select.form-control,
-:is(.f, .fr, .fb, .fb-between, .form-group, .heat-legend) select {
+:is(.f, .fr, .fb, .fb-between, .form-group, .heat-legend, .columns) select {
   appearance: none;
   padding-right: 38px;
   background: var(--bg)
@@ -1412,7 +1412,7 @@ select.form-control,
     right 12px center / 17px no-repeat;
 }
 
-:is(.f, .fr) [aria-invalid="true"] {
+:is(.f, .fr, .columns) [aria-invalid="true"] {
   border: 2px solid var(--danger) !important;
 }
 
@@ -1984,6 +1984,203 @@ select:is(.vs, .condition) {
 
 .inventory-bar {
   margin: 20px 0;
+}
+
+/* ---- Import and export ---- */
+
+.narrow {
+  max-width: 876px;
+}
+
+.tools,
+.columns,
+.plain {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tools li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 18px;
+  align-items: start;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tools li > .i {
+  margin-top: 3px;
+  color: var(--accent);
+}
+
+.tools p {
+  max-width: 60ch;
+  color: var(--mute);
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 26px;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--mute);
+  font-weight: 600;
+}
+
+.steps li:not(:last-child)::after {
+  content: "";
+  width: 26px;
+  border-top: 2px solid var(--line);
+}
+
+.steps b {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--field);
+  border-radius: 50%;
+  font-size: 14px;
+}
+
+.steps [aria-current] {
+  color: var(--ink);
+}
+
+.steps :is([aria-current], .done) b {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.steps .i {
+  width: 16px;
+  height: 16px;
+}
+
+.columns > li {
+  display: grid;
+  grid-template-columns: minmax(110px, 240px) minmax(0, 1fr);
+  gap: 8px 18px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.columns code {
+  padding-top: 11px;
+  overflow-wrap: anywhere;
+}
+
+.columns > li > div {
+  display: grid;
+  gap: 8px;
+}
+
+.columns .g2 {
+  gap: 8px;
+}
+
+.columns .help {
+  margin: 0;
+}
+
+.columns input,
+.columns select {
+  width: 100%;
+  min-height: 46px;
+  padding-block: 9px;
+  background-color: var(--bg);
+  color: var(--ink);
+  border: 1.5px solid var(--field);
+  border-radius: 10px;
+  font: 16px/1.5 var(--font-text);
+}
+
+.columns input {
+  padding-inline: 13px;
+}
+
+.columns select {
+  padding-left: 13px;
+}
+
+/* Its table can have many columns */
+.form:has(.checked) {
+  max-width: none;
+}
+
+.checked .ck {
+  justify-content: center;
+}
+
+.entries tr:has(+ .notes) td {
+  border-bottom: 0;
+}
+
+.entries .notes td {
+  height: auto;
+  max-width: none;
+  padding-top: 0;
+}
+
+.box {
+  padding: 22px 24px;
+  background: var(--soft);
+  border-radius: 16px;
+}
+
+.box + .box {
+  margin-top: 16px;
+}
+
+.box > .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* A plain table that stays one on a phone and on paper */
+.paper {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.paper :is(th, td) {
+  padding: 7px 10px 7px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.paper th {
+  color: var(--mute);
+  font-size: 14.5px;
+  font-weight: 500;
+}
+
+.paper :is(th, td):nth-child(2) {
+  width: 32%;
+}
+
+.paper .r {
+  width: 84px;
+  padding-right: 0;
+  text-align: right;
 }
 
 /* ---- Statistics ---- */
@@ -2650,6 +2847,39 @@ select:is(.vs, .condition) {
 
   .log > :last-child {
     grid-column: 3;
+  }
+
+  .box {
+    padding: 18px 16px;
+  }
+
+  .tools li {
+    gap: 14px;
+  }
+
+  .columns > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .columns code {
+    padding: 0;
+  }
+
+  .entries.checked tr {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+
+  .entries.checked td.im {
+    width: 44px;
+  }
+
+  .entries tr:has(+ .notes) {
+    padding-bottom: 4px;
+    border-bottom: 0;
+  }
+
+  .entries .notes {
+    padding-top: 0;
   }
 
   /* These have no pictures */

@@ -8,7 +8,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::button::{Button, ButtonKind, LinkButton};
-use crate::components::drop_area::{DropArea, IMAGE_FORMATS, IMAGE_TYPES};
+use crate::components::drop_area::DropArea;
 use crate::components::features::IfFeature;
 use crate::components::field::{visibility_options, Checkbox, SaveBar, SelectField, TextField};
 use crate::components::form::{Form, SaveError};
@@ -291,8 +291,6 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
                 <DropArea
                     id="wish-image"
                     label="Image"
-                    accept={IMAGE_TYPES}
-                    formats={IMAGE_FORMATS}
                     current={existing_image.map(|image| format!("/{image}"))}
                     onfile={{
                         let image = image.clone();

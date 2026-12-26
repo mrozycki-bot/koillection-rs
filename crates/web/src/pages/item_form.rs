@@ -12,7 +12,7 @@ use crate::components::button::{Button, ButtonKind, LinkButton};
 use crate::components::datum_editor::{
     apply_scraped, save_drafts, DataOwner, DatumEditor, DraftList,
 };
-use crate::components::drop_area::{DropArea, IMAGE_FORMATS, IMAGE_TYPES};
+use crate::components::drop_area::DropArea;
 use crate::components::features::{use_feature, IfFeature};
 use crate::components::field::{
     visibility_options, Checkbox, Field, SaveBar, SelectField, TextField,
@@ -535,8 +535,6 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
                 <DropArea
                     id="item-image"
                     label="Image"
-                    accept={IMAGE_TYPES}
-                    formats={IMAGE_FORMATS}
                     current={existing_image.map(|image| format!("/{image}"))}
                     onfile={{
                         let image = image.clone();

@@ -8,7 +8,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::button::{Button, ButtonKind, LinkButton};
-use crate::components::drop_area::{DropArea, IMAGE_FORMATS, IMAGE_TYPES};
+use crate::components::drop_area::DropArea;
 use crate::components::field::{visibility_options, SaveBar, SelectField, TextField};
 use crate::components::form::{Form, SaveError};
 use crate::components::form_state::{
@@ -223,8 +223,6 @@ fn photo_form(props: &PhotoFormInnerProps) -> Html {
                 <DropArea
                     id="photo-image"
                     label="Photo"
-                    accept={IMAGE_TYPES}
-                    formats={IMAGE_FORMATS}
                     current={existing_image.map(|image| format!("/{image}"))}
                     onfile={Callback::from(move |file| selected_file.set(file))}
                     test_id="photo-image-input"

@@ -189,64 +189,66 @@ fn write_zip(entries: &[ZipEntry], output: impl Write) -> io::Result<()> {
     Ok(())
 }
 
+/// Black on white, with the fonts of the app. Paper needs no colours.
+const PRINTABLE_LIST_CSS: &str = "\
+@font-face{font-family:'Cooper Hewitt';font-weight:700;src:url('/fonts/cooper-hewitt-bold.woff2')}\
+@font-face{font-family:Figtree;font-weight:300 900;src:url('/fonts/figtree.woff2')}\
+:root{color-scheme:light}\
+body{max-width:820px;margin:2rem auto;padding:0 1rem;background:#fff;color:#000;\
+font:16px/1.4 Figtree,system-ui,sans-serif;overflow-wrap:anywhere}\
+h1,h2{margin:0;font-family:'Cooper Hewitt',Figtree,system-ui,sans-serif;line-height:1.12}\
+h1{font-size:36px}\
+h2{margin:1.8rem 0 .3rem;font-size:22px;break-after:avoid}\
+p{margin:.3rem 0}\
+table{width:100%;border-collapse:collapse}\
+th,td{padding:.3rem .8rem .3rem 0;border-bottom:1px solid #999;text-align:left;vertical-align:top}\
+th{border-color:#000;font-weight:600}\
+tr{break-inside:avoid}\
+th:nth-child(2),td:nth-child(2){width:32%}\
+.r{width:5rem;padding-right:0;text-align:right;font-variant-numeric:tabular-nums}\
+button{min-height:44px;margin-bottom:1.5rem;padding:0 1.2rem;background:#fff;color:#000;\
+border:2px solid #000;border-radius:22px;font:600 16px Figtree,system-ui,sans-serif;cursor:pointer}\
+@media print{body{max-width:none;margin:0;padding:0;font-size:11pt}button{display:none}}";
+
 /// Renders a standalone printable HTML page for `GET /tools/export/printable-list`.
 pub fn render_printable_list_html(list: &PrintableListDto) -> String {
-    let mut html = String::from(
+    let mut html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <title>Printable List - Koillection</title>\
-         <style>\
-         body{font-family:system-ui,-apple-system,sans-serif;margin:2rem;color:#111;}\
-         h1{margin-bottom:0.25rem;}\
-         .meta{color:#555;margin-bottom:1.5rem;}\
-         section{margin-bottom:1.5rem;break-inside:avoid;}\
-         h2{border-bottom:1px solid #ccc;padding-bottom:0.25rem;}\
-         ul{padding-left:1.25rem;}\
-         li{margin:0.25rem 0;}\
-         @media print{.no-print{display:none;}}\
-         </style></head><body>\
-         <div class=\"no-print\"><button onclick=\"window.print()\">Print</button></div>\
-         <h1>Printable List</h1>",
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>List for printing</title><style>{PRINTABLE_LIST_CSS}</style></head><body>\
+         <button type=\"button\" onclick=\"window.print()\">Print</button>\
+         <h1>List for printing</h1><p>{}, {}</p>",
+        counted(list.total_collections, "collection"),
+        counted(list.total_items, "item"),
     );
 
-    html.push_str(&format!(
-        "<p class=\"meta\">{} collections, {} items</p>",
-        list.total_collections, list.total_items
-    ));
-
-    for col in &list.collections {
-        html.push_str("<section><h2>");
-        html.push_str(&escape_html(&col.title));
-        html.push_str("</h2>");
-
-        if col.items.is_empty() {
-            html.push_str("<p><em>No items</em></p>");
-        } else {
-            html.push_str("<ul>");
-            for item in &col.items {
-                html.push_str("<li>");
-                html.push_str(&escape_html(&item.name));
-                if item.quantity > 1 {
-                    html.push_str(&format!(" (x{})", item.quantity));
-                }
-                if !item.tags.is_empty() {
-                    let tags_str = item
-                        .tags
-                        .iter()
-                        .map(|t| escape_html(t))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    html.push_str(&format!(" — [{}]", tags_str));
-                }
-                html.push_str("</li>");
-            }
-            html.push_str("</ul>");
+    for collection in &list.collections {
+        html.push_str(&format!("<h2>{}</h2>", escape_html(&collection.title)));
+        if collection.items.is_empty() {
+            html.push_str("<p>No items</p>");
+            continue;
         }
-
-        html.push_str("</section>");
+        html.push_str(
+            "<table><thead><tr><th>Name</th><th>Tags</th><th class=\"r\">Quantity</th></tr></thead><tbody>",
+        );
+        for item in &collection.items {
+            html.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td class=\"r\">{}</td></tr>",
+                escape_html(&item.name),
+                escape_html(&item.tags.join(", ")),
+                item.quantity,
+            ));
+        }
+        html.push_str("</tbody></table>");
     }
 
     html.push_str("</body></html>");
     html
+}
+
+fn counted(count: i64, noun: &str) -> String {
+    let ending = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{ending}")
 }
 
 fn escape_html(input: &str) -> String {
@@ -265,6 +267,7 @@ mod tests {
     use axum::body::to_bytes;
     use axum::{routing, Router};
     use futures_util::StreamExt;
+    use koillection_shared::{PrintableCollectionDto, PrintableItemDto};
     use rand::RngCore;
     use std::io::{Cursor, Read};
     use std::time::Duration;
@@ -298,6 +301,44 @@ mod tests {
             lines[1],
             "01950000-0000-7000-8000-000000000002,\"Book, \"\"Deluxe\"\" Edition\",\"Sci-Fi, Classics\""
         );
+    }
+
+    #[test]
+    fn the_printable_list_escapes_what_users_enter() {
+        let evil = "<script>alert(\"1\")</script> & 'more'";
+        let list = PrintableListDto {
+            collections: vec![
+                PrintableCollectionDto {
+                    id: "1".to_string(),
+                    title: evil.to_string(),
+                    parent_id: None,
+                    items: vec![PrintableItemDto {
+                        id: "2".to_string(),
+                        name: evil.to_string(),
+                        quantity: 3,
+                        visibility: "private".to_string(),
+                        tags: vec!["folk".to_string(), evil.to_string()],
+                    }],
+                },
+                PrintableCollectionDto {
+                    id: "3".to_string(),
+                    title: "Empty".to_string(),
+                    parent_id: None,
+                    items: Vec::new(),
+                },
+            ],
+            total_collections: 2,
+            total_items: 1,
+        };
+        let html = render_printable_list_html(&list);
+        let escaped = "&lt;script&gt;alert(&quot;1&quot;)&lt;/script&gt; &amp; &#39;more&#39;";
+        assert!(!html.contains("<script"));
+        assert!(html.contains(&format!("<h2>{escaped}</h2>")));
+        assert!(html.contains(&format!(
+            "<tr><td>{escaped}</td><td>folk, {escaped}</td><td class=\"r\">3</td></tr>"
+        )));
+        assert!(html.contains("<h2>Empty</h2><p>No items</p>"));
+        assert!(html.contains("<p>2 collections, 1 item</p>"));
     }
 
     fn unpack(zip: &[u8]) -> Vec<(String, Vec<u8>)> {

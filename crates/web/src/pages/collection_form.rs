@@ -12,7 +12,7 @@ use crate::components::button::{Button, ButtonKind, LinkButton};
 use crate::components::datum_editor::{
     apply_scraped, save_drafts, DataOwner, DatumEditor, DraftList,
 };
-use crate::components::drop_area::{DropArea, IMAGE_FORMATS, IMAGE_TYPES};
+use crate::components::drop_area::DropArea;
 use crate::components::features::IfFeature;
 use crate::components::field::{visibility_options, Checkbox, SaveBar, SelectField, TextField};
 use crate::components::form::{Form, SaveError};
@@ -338,8 +338,6 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                 <DropArea
                     id="collection-image"
                     label="Cover"
-                    accept={IMAGE_TYPES}
-                    formats={IMAGE_FORMATS}
                     current={existing_image.map(|image| format!("/{image}"))}
                     onfile={{
                         let image = image.clone();

@@ -116,10 +116,6 @@ fn parse_score(value: &str) -> u8 {
     value.parse().unwrap_or(0).min(10)
 }
 
-pub fn view_field_value(field: &FieldValue, formats: &Formats) -> Html {
-    html! { <div class="datum-value">{ view_value(field, formats) }</div> }
-}
-
 /// A field below the name of an entry: one line, without its label unless the value alone says
 /// nothing. It must not contain links, because it is part of one.
 pub fn view_short_value(field: &ColumnValueDto, formats: &Formats) -> Html {

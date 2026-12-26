@@ -10,7 +10,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::auth::AuthContext;
 use crate::components::button::{Button, ButtonKind, LinkButton};
-use crate::components::drop_area::{DropArea, IMAGE_FORMATS, IMAGE_TYPES};
+use crate::components::drop_area::DropArea;
 use crate::components::field::{visibility_options, Checkbox, SaveBar, SelectField, TextField};
 use crate::components::form::{Form, SaveError};
 use crate::components::form_state::{
@@ -251,8 +251,6 @@ fn album_form(props: &AlbumFormInnerProps) -> Html {
                 <DropArea
                     id="album-image"
                     label="Cover"
-                    accept={IMAGE_TYPES}
-                    formats={IMAGE_FORMATS}
                     current={existing_image.map(|image| format!("/{image}"))}
                     onfile={Callback::from(move |file| selected_file.set(file))}
                     test_id="album-image-input"

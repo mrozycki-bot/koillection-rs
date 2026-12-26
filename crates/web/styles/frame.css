@@ -600,7 +600,8 @@ html {
   .sidebar,
   .topbar,
   .phone-bar,
-  .visitor-bar {
+  .visitor-bar,
+  .head-act {
     display: none;
   }
 

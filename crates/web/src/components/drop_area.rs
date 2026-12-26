@@ -1,21 +1,70 @@
 use web_sys::{File, HtmlInputElement, Url};
 use yew::prelude::*;
 
+use super::form::{use_field_errors, view_field_error};
 use super::icon::Icon;
+use crate::logic::format::format_bytes;
 
-/// The images that the server accepts, for `accept`.
-pub const IMAGE_TYPES: &str = "image/png,image/jpeg,image/webp,image/avif";
-/// For `formats`.
-pub const IMAGE_FORMATS: &str = "JPEG, PNG, WebP or AVIF";
+/// What can be chosen.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum DropKind {
+    #[default]
+    Image,
+    /// A CSV file for the import.
+    Csv,
+    /// Images for the import.
+    Zip,
+}
+
+impl DropKind {
+    /// For the file picker. The system does not know a type for every file, so names count too.
+    fn accept(self) -> &'static str {
+        match self {
+            // What the server accepts
+            Self::Image => "image/png,image/jpeg,image/webp,image/avif",
+            Self::Csv => ".csv,text/csv",
+            Self::Zip => ".zip,application/zip",
+        }
+    }
+
+    fn choose(self) -> &'static str {
+        match self {
+            Self::Image => "Choose image",
+            Self::Csv => "Choose CSV file",
+            Self::Zip => "Choose ZIP file",
+        }
+    }
+
+    fn replace(self) -> &'static str {
+        match self {
+            Self::Image => "Replace image",
+            Self::Csv => "Replace CSV file",
+            Self::Zip => "Replace ZIP file",
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Self::Image => "Or drop a file here. JPEG, PNG, WebP or AVIF.",
+            Self::Csv => "Or drop a file here. Its first row has the names of the columns.",
+            Self::Zip => {
+                "Or drop a file here. A column of the CSV file names the image of each row."
+            }
+        }
+    }
+}
 
 #[derive(Properties, PartialEq)]
 pub struct DropAreaProps {
     pub id: AttrValue,
     pub label: AttrValue,
-    /// Types for the file picker, as in the `accept` attribute.
-    pub accept: AttrValue,
-    /// The same types for people.
-    pub formats: AttrValue,
+    #[prop_or_default]
+    pub kind: DropKind,
+    #[prop_or_default]
+    pub required: bool,
+    /// Marks the field as optional next to its label.
+    #[prop_or_default]
+    pub optional: bool,
     /// The chosen file, `None` if the user took the choice back.
     pub onfile: Callback<Option<File>>,
     /// Address of the image that is stored now.
@@ -28,9 +77,11 @@ pub struct DropAreaProps {
     pub test_id: Option<AttrValue>,
 }
 
-/// Field for an image: a button that opens the file picker, and an area to drop a file on.
+/// Field for a file: a button that opens the file picker, and an area to drop a file on.
 #[function_component(DropArea)]
 pub fn drop_area(props: &DropAreaProps) -> Html {
+    let DropAreaProps { id, kind, .. } = props;
+    let errors = use_field_errors();
     let input_ref = use_node_ref();
     let file = use_state(|| None::<File>);
     let preview = use_state(|| None::<String>);
@@ -38,9 +89,11 @@ pub fn drop_area(props: &DropAreaProps) -> Html {
 
     {
         let preview = preview.clone();
+        let kind = *kind;
         use_effect_with((*file).clone(), move |file| {
             let url = file
                 .as_ref()
+                .filter(|_| kind == DropKind::Image)
                 .and_then(|file| Url::create_object_url_with_blob(file).ok());
             preview.set(url.clone());
             move || {
@@ -78,7 +131,7 @@ pub fn drop_area(props: &DropAreaProps) -> Html {
         let input_ref = input_ref.clone();
         let over = over.clone();
         let read_input = read_input.clone();
-        let accept = props.accept.clone();
+        let accept = kind.accept();
         Callback::from(move |e: DragEvent| {
             e.prevent_default();
             over.set(false);
@@ -86,7 +139,7 @@ pub fn drop_area(props: &DropAreaProps) -> Html {
             let Some(files) = files.filter(|files| {
                 files
                     .get(0)
-                    .is_some_and(|file| accepts(&accept, &file.type_()))
+                    .is_some_and(|file| accepts(accept, &file.name(), &file.type_()))
             }) else {
                 return;
             };
@@ -97,20 +150,24 @@ pub fn drop_area(props: &DropAreaProps) -> Html {
         })
     };
 
-    let help_id = format!("{}-help", props.id);
     let picture = (*preview)
         .clone()
         .map(AttrValue::from)
         .or_else(|| props.current.clone());
-    let choose = if picture.is_some() {
-        "Replace image"
+    let choose = if picture.is_some() || file.is_some() {
+        kind.replace()
     } else {
-        "Choose image"
+        kind.choose()
     };
 
     html! {
         <div class="f">
-            <div class="lb"><label for={props.id.clone()}>{ &props.label }</label></div>
+            <div class="lb">
+                <label for={id.clone()}>{ &props.label }</label>
+                if props.optional {
+                    <em>{" optional"}</em>
+                }
+            </div>
             <div
                 class={classes!("drop", over.then_some("over"))}
                 ondragover={on_drag(true)}
@@ -123,48 +180,57 @@ pub fn drop_area(props: &DropAreaProps) -> Html {
                 <div>
                     <input
                         ref={input_ref}
-                        id={props.id.clone()}
+                        id={id.clone()}
                         class="sr"
                         type="file"
-                        accept={props.accept.clone()}
-                        aria-describedby={help_id.clone()}
+                        accept={kind.accept()}
+                        required={props.required}
+                        aria-describedby={format!("{id}-error {id}-help")}
+                        aria-invalid={errors.invalid(id)}
                         data-testid={props.test_id.clone()}
                         onchange={read_input.reform(|_: Event| ())}
                     />
-                    <label class="btn sm" for={props.id.clone()}>{ Icon::Upload }{ choose }</label>
-                    <p class="help" id={help_id}>
+                    <label class="btn sm" for={id.clone()}>{ Icon::Upload }{ choose }</label>
+                    <p class="help" id={format!("{id}-help")}>
                         if let Some(ref file) = *file {
-                            { format!("{} is uploaded when you save.", file.name()) }
+                            if *kind == DropKind::Image {
+                                { format!("{} is uploaded when you save.", file.name()) }
+                            } else {
+                                <b>{ file.name() }</b>
+                                { format!(", {}", format_bytes(file.size() as u64)) }
+                            }
                         } else {
-                            { format!("Or drop a file here. {}.", props.formats) }
+                            { kind.help() }
                         }
                     </p>
                     { props.children.clone() }
                 </div>
             </div>
+            { view_field_error(id, errors.get(id)) }
         </div>
     }
 }
 
-/// Whether a type is in the list of an `accept` attribute, e.g. `image/png,image/*`.
-fn accepts(accept: &str, mime_type: &str) -> bool {
-    accept.split(',').map(str::trim).any(|allowed| {
-        allowed
-            .strip_suffix('*')
-            .map_or(allowed == mime_type, |start| mime_type.starts_with(start))
+/// Whether a file is in the list of an `accept` attribute, e.g. `.csv,text/csv`.
+fn accepts(accept: &str, name: &str, mime_type: &str) -> bool {
+    accept.split(',').any(|allowed| {
+        allowed == mime_type || (allowed.starts_with('.') && name.to_lowercase().ends_with(allowed))
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::accepts;
+    use super::*;
 
     #[test]
-    fn only_listed_types_can_be_dropped() {
-        assert!(accepts("image/png,image/webp", "image/webp"));
-        assert!(!accepts("image/png,image/webp", "image/svg+xml"));
-        assert!(accepts("image/*", "image/avif"));
-        assert!(!accepts("image/*", "text/plain"));
-        assert!(!accepts("image/png", ""));
+    fn only_listed_files_can_be_dropped() {
+        let accepts = |kind: DropKind, name, mime_type| accepts(kind.accept(), name, mime_type);
+        assert!(accepts(DropKind::Image, "a.webp", "image/webp"));
+        assert!(!accepts(DropKind::Image, "a.svg", "image/svg+xml"));
+        assert!(!accepts(DropKind::Image, "a", ""));
+        // Windows with Excel calls CSV files so
+        assert!(accepts(DropKind::Csv, "A.CSV", "application/vnd.ms-excel"));
+        assert!(!accepts(DropKind::Csv, "a.xls", "application/vnd.ms-excel"));
+        assert!(accepts(DropKind::Zip, "a", "application/zip"));
     }
 }

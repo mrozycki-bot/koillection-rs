@@ -3,7 +3,7 @@ use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
-use super::button::{ButtonKind, LinkButton};
+use super::button::{Button, ButtonKind, LinkButton};
 use super::dialog::Dialog;
 use super::features::IfFeature;
 use super::field::SelectField;
@@ -186,6 +186,45 @@ pub fn add_dialog(props: &AddDialogProps) -> Html {
                 </div>
             }
         </Dialog>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct CsvImportButtonProps {
+    pub children: Html,
+    /// Whether it is the most important action of the page.
+    #[prop_or_default]
+    pub main: bool,
+}
+
+/// Starts an import from a CSV file, which needs a collection first.
+#[function_component(CsvImportButton)]
+pub fn csv_import_button(props: &CsvImportButtonProps) -> Html {
+    let open = use_state_eq(|| false);
+    let set_open = |is_open: bool| {
+        let open = open.clone();
+        Callback::from(move |()| open.set(is_open))
+    };
+    html! {
+        <>
+            <Button
+                kind={if props.main { ButtonKind::Main } else { ButtonKind::Plain }}
+                icon={props.main.then_some(Icon::Upload)}
+                onclick={set_open(true).reform(|_: MouseEvent| ())}
+                test_id="csv-import-btn"
+            >
+                { props.children.clone() }
+            </Button>
+            <Dialog
+                id="csv-import"
+                open={*open}
+                title={Child::CsvImport.title()}
+                on_close={set_open(false)}
+                test_id="csv-import-dialog"
+            >
+                <ParentChoice child={Child::CsvImport} on_cancel={set_open(false)} />
+            </Dialog>
+        </>
     }
 }
 

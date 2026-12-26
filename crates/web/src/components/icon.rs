@@ -4,6 +4,7 @@ use yew::prelude::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Box,
+    Branch,
     Chart,
     Check,
     Checklist,
@@ -26,6 +27,7 @@ pub enum Icon {
     More,
     Photo,
     Plus,
+    Print,
     Public,
     Reload,
     Right,
@@ -71,6 +73,8 @@ impl Icon {
             Self::Clock => "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
             Self::Checklist => "M9 5H5v15h14V5h-4M9 3h6v4H9zM8.5 13l2.5 2.5 4.5-4.5",
             Self::Chart => "M4 20V10M10 20V4M16 20v-8M21 20H3",
+            Self::Branch => "M6 3v12M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9c0 6-7 4-11 7",
+            Self::Print => "M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7z",
             Self::Box => "M4 8h16v12H4zM3 4h18v4H3zM10 12h4",
             Self::Check => "M5 13l4 4L19 7",
             Self::Close => "M6 6l12 12M18 6L6 18",
