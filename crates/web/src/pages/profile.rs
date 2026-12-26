@@ -241,6 +241,7 @@ fn profile_form(props: &ProfileFormProps) -> Html {
                         label="Username"
                         required=true
                         autocomplete="username"
+                        verbatim=true
                         value={draft.username.clone()}
                         oninput={on_text(|me, text| me.username = text)}
                         test_id="profile-username-input"

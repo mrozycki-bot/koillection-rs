@@ -23,7 +23,15 @@ impl FieldErrors {
         self.get(id).map(|_| "true")
     }
 
-    /// The message below the control, which needs `{id}-error` in its `aria-describedby`.
+    /// `aria-describedby` for the control with this id: its error, if there is one, and the elements
+    /// with the ids `others`.
+    pub fn described_by(&self, id: &str, others: &[String]) -> Option<String> {
+        let error = self.get(id).map(|_| format!("{id}-error"));
+        let ids: Vec<_> = error.iter().chain(others).map(String::as_str).collect();
+        (!ids.is_empty()).then(|| ids.join(" "))
+    }
+
+    /// The message below the control, see [`Self::described_by`].
     pub fn view(&self, id: &str) -> Html {
         view_field_error(id, self.get(id))
     }

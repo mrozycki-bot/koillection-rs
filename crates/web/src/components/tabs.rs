@@ -17,6 +17,8 @@ pub struct TabsProps {
     pub label: AttrValue,
     pub tabs: Vec<Tab>,
     pub current: Route,
+    #[prop_or_default]
+    pub test_id: Option<&'static str>,
 }
 
 /// Links between pages that belong together.
@@ -25,7 +27,7 @@ pub fn tabs(props: &TabsProps) -> Html {
     let nav_ref = use_node_ref();
     use_current_in_view(&nav_ref, props.current.clone());
     html! {
-        <nav ref={nav_ref} class="tabs" aria-label={props.label.clone()}>
+        <nav ref={nav_ref} class="tabs" aria-label={props.label.clone()} data-testid={props.test_id}>
             { for props.tabs.iter().map(|tab| html! {
                 <NavLink
                     to={tab.to.clone()}

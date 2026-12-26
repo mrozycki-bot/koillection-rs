@@ -34,3 +34,7 @@ rsa.opt-level = 3
 salsa20.opt-level = 3
 scrypt.opt-level = 3
 sha2.opt-level = 3
+
+# Browsers have to load it before they show anything
+[profile.release.package.koillection-web]
+opt-level = "s"

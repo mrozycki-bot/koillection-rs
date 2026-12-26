@@ -47,6 +47,11 @@
   --star: #c47d00;
   --off: #d3dad8;
 
+  /* Steps of the calendar in the statistics */
+  --step-1: #a9d8d0;
+  --step-2: #4fa99d;
+  --step-3: #00796b;
+
   --raised: var(--surface);
   --soft: var(--surface-alt);
   --line: var(--border);
@@ -90,6 +95,9 @@
   --warn-soft: #453818;
   --star: #ffc247;
   --off: #4b5653;
+  --step-1: #1d5750;
+  --step-2: #2f8f83;
+  --step-3: #5fd3c4;
 }
 
 /* Until the app has started and knows the theme, a dark device shows no white page */

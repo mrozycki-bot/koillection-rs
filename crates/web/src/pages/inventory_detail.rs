@@ -23,7 +23,7 @@ use crate::components::name_filter::{use_name_filter, view_no_match};
 use crate::components::name_table::view_delete_entry;
 use crate::components::page_head::PageHead;
 use crate::components::page_task::spawn_page_task;
-use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
+use crate::components::states::{Empty, LoadError, Message, MessageKind, Outline, Skeleton};
 use crate::logic::check_queue::CheckQueue;
 use crate::logic::format::format_count;
 use crate::logic::inventory::{
@@ -62,6 +62,7 @@ pub fn inventory_detail_page(props: &InventoryDetailProps) -> Html {
     let inventory = use_edited(|| None::<Inventory>);
     let queue = use_mut_ref(CheckQueue::default);
     let loading = use_state(|| true);
+    let attempt = use_state(|| 0u32);
     let error = use_state(|| None::<String>);
     let confirm = use_state(|| None::<ConfirmRequest>);
     let hides_checked = use_state(|| false);
@@ -72,7 +73,7 @@ pub fn inventory_detail_page(props: &InventoryDetailProps) -> Html {
         let inventory = inventory.clone();
         let loading = loading.clone();
         let error = error.clone();
-        use_effect_with(id, move |id| {
+        use_effect_with((id, *attempt), move |(id, _)| {
             let id = id.clone();
             loading.set(true);
             spawn_page_task(async move {
@@ -259,7 +260,10 @@ pub fn inventory_detail_page(props: &InventoryDetailProps) -> Html {
                 } else if let Some(ref found) = *inventory {
                     { view(found) }
                 } else if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error}>{ err }</Message>
+                    <LoadError
+                        text={format!("The inventory could not be loaded: {err}")}
+                        on_retry={Callback::from(move |()| attempt.set(*attempt + 1))}
+                    />
                 }
                 <ConfirmDialog request={confirm} />
             </div>

@@ -96,6 +96,44 @@ test.describe('@ui-frame Menu, top bar and phone navigation', () => {
     await expect(page).toHaveURL(new RegExp(`/collections/${novels}$`));
   });
 
+  test('the page after the sign-in starts at its top @ui-frame', async ({ page }) => {
+    // As low as a phone with its keyboard open, so that the form has to be scrolled
+    await page.setViewportSize({ width: 360, height: 320 });
+    await page.goto('/login');
+    await page.getByTestId('login-identifier').fill('alice');
+    await page.getByTestId('login-password').fill('Password123!');
+    await page.getByTestId('login-submit').scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await page.getByTestId('login-submit').click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Collections' })).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test('keyboards of phones do not change usernames @ui-frame', async ({ page }) => {
+    const expectVerbatim = async (testId: string) => {
+      const field = page.getByTestId(testId);
+      await expect(field).toHaveAttribute('autocapitalize', 'none');
+      await expect(field).toHaveAttribute('autocorrect', 'off');
+      await expect(field).toHaveAttribute('spellcheck', 'false');
+    };
+    await page.goto('/login');
+    await expectVerbatim('login-identifier');
+    await login(page);
+    await page.goto('/profile');
+    await expectVerbatim('profile-username-input');
+  });
+
+  test('the theme follows the device without reloading @ui-frame', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' });
+    await login(page);
+    const root = page.locator('html');
+    await expect(root).toHaveAttribute('data-theme', 'light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(root).toHaveAttribute('data-theme', 'dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(root).toHaveAttribute('data-theme', 'light');
+  });
+
   test('the account menu closes and gives the focus back @ui-frame', async ({ page }) => {
     await login(page);
     const button = page.getByRole('button', { name: 'Account' });

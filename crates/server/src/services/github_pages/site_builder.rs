@@ -1163,7 +1163,7 @@ fn render_wish(
         assets.skipped_note(&[wish.image.as_deref(), wish.image_small_thumbnail.as_deref()])
     };
     format!(
-        "<li class=\"wish\" id=\"wish-{}\">{cover}<div><h3>{}</h3>{about}{link}{note}</div></li>",
+        "<li class=\"wish\" id=\"wish-{}\">{cover}<div><p class=\"wish-name\">{}</p>{about}{link}{note}</div></li>",
         wish.id,
         esc(&wish.name)
     )

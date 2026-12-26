@@ -52,7 +52,12 @@ fn admin_page(props: &AdminPageProps) -> Html {
     html! {
         <AppLayout title={props.title.clone()}>
             if is_admin {
-                <Tabs label="Administration" {tabs} current={props.tab.clone()} />
+                <Tabs
+                    label="Administration"
+                    {tabs}
+                    current={props.tab.clone()}
+                    test_id="admin-tabs"
+                />
             }
             <div data-testid={props.test_id}>
                 if is_admin {

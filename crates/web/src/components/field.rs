@@ -87,6 +87,10 @@ pub struct TextFieldProps {
     pub placeholder: Option<AttrValue>,
     #[prop_or_default]
     pub autocomplete: Option<AttrValue>,
+    /// Keeps the text as it is typed. The keyboards of phones otherwise start it with a capital
+    /// letter and correct it, which gives a wrong username.
+    #[prop_or_default]
+    pub verbatim: bool,
     #[prop_or_default]
     pub help: Option<AttrValue>,
     #[prop_or_default]
@@ -125,6 +129,9 @@ pub fn text_field(props: &TextFieldProps) -> Html {
                 required={props.required}
                 placeholder={props.placeholder.clone()}
                 autocomplete={props.autocomplete.clone()}
+                autocapitalize={props.verbatim.then_some("none")}
+                autocorrect={props.verbatim.then_some("off")}
+                spellcheck={props.verbatim.then_some("false")}
                 aria-describedby={describedby}
                 aria-invalid={invalid}
                 data-testid={props.test_id.clone()}

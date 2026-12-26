@@ -114,7 +114,7 @@ fn element(tag: Tag, children: Vec<Html>, parent: &Open) -> Html {
         Tag::List(None) => html! { <ul>{ content }</ul> },
         Tag::List(Some(start)) => html! { <ol start={start.to_string()}>{ content }</ol> },
         Tag::Item => html! { <li>{ content }</li> },
-        Tag::Table(_) => html! { <table class="data-table">{ content }</table> },
+        Tag::Table(_) => html! { <table>{ content }</table> },
         Tag::TableHead => html! { <thead><tr>{ content }</tr></thead> },
         Tag::TableRow => html! { <tr>{ content }</tr> },
         Tag::TableCell if matches!(parent.tag, Some(Tag::TableHead)) => {

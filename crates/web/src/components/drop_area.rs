@@ -185,7 +185,7 @@ pub fn drop_area(props: &DropAreaProps) -> Html {
                         type="file"
                         accept={kind.accept()}
                         required={props.required}
-                        aria-describedby={format!("{id}-error {id}-help")}
+                        aria-describedby={errors.described_by(id, &[format!("{id}-help")])}
                         aria-invalid={errors.invalid(id)}
                         data-testid={props.test_id.clone()}
                         onchange={read_input.reform(|_: Event| ())}

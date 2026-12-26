@@ -259,7 +259,11 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
             }
         } else {
             let route = |id| Route::ItemDetail { id };
-            view_item_grid(items, &ListOptions::default(), true, route, &formats)
+            html! {
+                <div data-testid="tag-items-grid">
+                    { view_item_grid(items, &ListOptions::default(), true, route, &formats) }
+                </div>
+            }
         }
     };
 

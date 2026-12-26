@@ -567,6 +567,10 @@ section {
     min-height: 44px;
     border-radius: 22px;
   }
+
+  .sh > a {
+    padding-block: 10px;
+  }
 }
 
 /* ---- Item page ---- */
@@ -693,12 +697,11 @@ section {
   border-radius: 10px;
 }
 
-.wish h3 {
-  font: inherit;
+.wish-name {
   font-weight: 600;
 }
 
-.wish p {
+.wish p:not(.wish-name) {
   color: var(--mute);
 }
 

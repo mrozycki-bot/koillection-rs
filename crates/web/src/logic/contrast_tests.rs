@@ -5,7 +5,7 @@ use std::collections::HashMap;
 const TOKENS: &str = include_str!("../../styles/tokens.css");
 
 /// Text or mark, what it stands on, and the contrast that it needs.
-const PAIRS: [(&str, &str, f64); 27] = [
+const PAIRS: [(&str, &str, f64); 28] = [
     ("ink", "bg", 4.5),
     ("ink", "raised", 4.5),
     ("ink", "soft", 4.5),
@@ -16,6 +16,7 @@ const PAIRS: [(&str, &str, f64); 27] = [
     ("accent", "bg", 4.5),
     ("accent", "soft", 4.5),
     ("accent", "raised", 4.5),
+    ("accent-hover", "tint", 4.5),
     ("on-accent", "accent", 4.5),
     ("on-accent", "accent-hover", 4.5),
     ("coral", "bg", 4.5),

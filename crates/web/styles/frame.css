@@ -322,7 +322,9 @@ html {
 }
 
 .content:focus,
-.content h1:focus {
+.content h1:focus,
+.bare:focus,
+.bare h1:focus {
   outline: 0;
 }
 
@@ -409,6 +411,7 @@ html {
 }
 
 .visitor-brand {
+  min-height: 44px;
   display: flex;
   flex: 0 1 auto;
   align-items: center;
@@ -541,6 +544,18 @@ html {
 .visitor-crumbs a {
   color: inherit;
   text-underline-offset: 3px;
+}
+
+@media (pointer: coarse) {
+  .visitor-crumbs {
+    row-gap: 0;
+    align-items: center;
+    margin-block: -10px 8px;
+  }
+
+  .visitor-crumbs a {
+    padding-block: 10px;
+  }
 }
 
 /* The links and the search do not fit next to each other */

@@ -2,6 +2,24 @@
 
 A Rust + Yew (WASM) drop-in replacement for [Koillection](https://github.com/benjaminjonard/koillection) v1.9.1 with 100% PostgreSQL schema parity, Legacy `/api/*` compatibility, and a decoupled Yew SPA frontend.
 
+<img src="docs/images/collection.jpg" alt="A collection as a list, with the selected item in a panel at the right" width="100%">
+
+## What You Can Do With It
+
+- Keep collections of anything, inside each other, with your own fields for each item: texts, dates, prices, ratings, lists, pictures, videos and more. Templates add the same fields to every item.
+- Show entries as a grid of pictures or as a list with the columns you choose. In a wide window, the list shows the selected item next to it, and the arrow keys go through the rows.
+- Tag items, lend them, wish for new ones, collect photos in albums, and tick off your shelves in an inventory.
+- Fill in items from web pages, import them from CSV files, and export everything again.
+- Share what you choose: every entry can be public, only for signed-in users, or private. Public entries can also become a website of their own in a git repository, such as on GitHub Pages.
+
+The app works in the browser of a computer, a tablet and a phone, in a light and a dark theme that follow the device or your setting. Each user can switch off the features they do not need, and an administrator can set the name, the logo and additional CSS.
+
+| An item | On a phone |
+| --- | --- |
+| <img src="docs/images/item-dark.jpg" alt="The page of an item in the dark theme: picture, actions, tags and fields" width="560"> | <img src="docs/images/phone.jpg" alt="Three pages on a phone: collections, an inventory, and a form with the button to save at the bottom" width="560"> |
+
+The pictures show invented data.
+
 ## Repository Structure
 
 - `crates/shared/` — Shared DTOs, enums, IRI helpers, and `SearchNormalizer`.
@@ -42,13 +60,13 @@ The headings that you choose for your collections, wishlists and albums, and for
 | `ALLOWED_LOCAL_SERVERS` | *(empty)* | Servers on the local network that scraping and image downloads of CSV imports may connect to, as comma-separated `host:port` entries (e.g. `nas.lan:8080,192.168.1.5:80`). By default only public addresses are allowed. An entry matches only that exact host and port. Cloud metadata and link-local addresses are always blocked. |
 | `PUID` / `PGID` | *(unset)* | Optional UID/GID user-switching in Docker when starting as `root`. |
 
-Unlike the PHP version, scraping from a URL does not run the JavaScript of the page, so content that a page loads with JavaScript is not found. As a workaround, open the page in your browser, save it as a complete web page and choose "From File" in the scrape panel. Images and links that have a relative address in the saved file are left empty, which includes the images that the browser saved next to the file. Images with a full `http` or `https` address are downloaded by the server.
+Unlike the PHP version, scraping from a URL does not run the JavaScript of the page, so content that a page loads with JavaScript is not found. As a workaround, open the page in your browser, save it as a complete web page and open "Fill in from a web page" in the form and choose "From file". Images and links that have a relative address in the saved file are left empty, which includes the images that the browser saved next to the file. Images with a full `http` or `https` address are downloaded by the server.
 
 `ALLOWED_LOCAL_SERVERS` does not apply to the GitHub Pages export. Which git servers it may use is a setting on the admin configuration page. By default all public servers are allowed, over `https` on port 443 or `ssh` on port 22 or 443, and no local ones. Exports to a local git server stop until an admin allows it there. Access tokens that were used over `http://` were sent unencrypted and should be replaced. Exports over `https` need git 2.37 or later on the server.
 
 Exports over SSH check the key of the git server. GitHub's published keys are built in. For every other server, the user who set up the export compares the fingerprint of the key and confirms it once on the export page. **After updating from a version without this check, SSH exports to servers other than GitHub stop until that is done.** They also stop when the server's key changes, until the new key is confirmed. Automatic exports then wait, and the export page says why. The `known_hosts` files of the machine are not used.
 
-An automatic GitHub Pages export starts when nothing has changed for the delay set on the export page, but at the latest 10 minutes after the first change, or twice the delay if that is longer. "Export Now" does not wait. Exports that wait or run when the server stops are started again after the next start.
+An automatic GitHub Pages export starts when nothing has changed for the delay set on the export page, but at the latest 10 minutes after the first change, or twice the delay if that is longer. "Export now" does not wait. Exports that wait or run when the server stops are started again after the next start.
 
 The GitHub Pages export keeps files in the repository that it did not create, but overwrites those at the paths of the exported site. It writes the paths of its files to `.koillection-exported-files.json` in the target folder, and later exports delete only files on that list. A git submodule at the path of a file or folder of the site is replaced too, and its section in `.gitmodules` is removed; other submodules stay. If the target folder itself is or lies in a submodule, the export stops with an error. After you change the target folder or the branch, delete the site in the old place yourself. **Older versions deleted all other files in the target folder.** You can restore them from the git history. The first export after an update removes outdated pages of an older version only if nothing else was committed to the branch since. Otherwise all old files stay, and you can delete them yourself.
 
@@ -251,6 +269,8 @@ just nix-gc
 `check-affected` and `check-all` print the result of each suite and write the complete output to `target/check/`. The tests against Legacy PHP are not part of either, unless a change modifies them. `CONTRIBUTING.md` explains when to use which, and how agents record the runs with `task-tracker run`. Both need Python 3, [cargo-nextest](https://nexte.st) 0.9.143 or later (`cargo install --locked cargo-nextest`), and the free ports 8081, 8082 and 18082 when they run the drop-in and MySQL tests.
 
 `test-rust-parallel` and `test-rust-dev` build the image, start their stacks, run the tests and remove everything again. They use no host ports and do not touch a stack started with `just rust-up`. Both accept Playwright arguments, for example `just test-rust-dev tests/rust/api/features.spec.ts`. The number of stacks is 4; set `E2E_STACKS` to change it. Docker needs about 8 GB of memory.
+
+`all-pages.spec.ts` opens every page of the web app at the width of a phone. A new route has to be added to its list; `scripts/test_check.py` fails until then.
 
 The development image (`docker build --build-arg BUILD=dev`) keeps its build folders between builds and optimises less. Use `test-rust-parallel`, which tests the production image, before merging.
 

@@ -75,6 +75,10 @@ RULES = [
     # Part of the web app and of the server
     ("fonts", r"crates/web/fonts/.*", {"unit", "e2e", "drop-in"}),
     ("shared code", r"crates/shared/.*\.rs", {"unit", "e2e", "drop-in"}),
+    # A test of the server compares them with those of the published website
+    ("colours", r"crates/web/styles/tokens\.css", {"unit", "e2e"}),
+    # A test of the tools compares them with those that the E2E tests visit
+    ("addresses of the pages", r"crates/web/src/router\.rs", {"tool-tests", "unit-web", "e2e"}),
     ("web code", r"crates/web/.*\.(rs|css)", {"unit-web", "e2e"}),
     ("E2E test file", r"e2e/tests/.*\.spec\.ts", {"typecheck", "e2e-files"}),
     ("E2E fixtures and adapters", r"e2e/(fixtures|adapters)/.*\.ts", {"typecheck", "e2e"}),

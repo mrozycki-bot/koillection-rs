@@ -131,7 +131,7 @@ impl<T: Entry> UsePagedList<T> {
                         if list.has_more() {
                             <button
                                 type="button"
-                                class="btn btn-secondary"
+                                class="btn"
                                 data-testid={test_id(name, "load-more")}
                                 aria-label={format!("Load more {name}")}
                                 disabled={list.is_loading()}
@@ -283,7 +283,7 @@ impl<T> NumberedList<T> {
             html! {
                 <button
                     type="button"
-                    class={classes!("btn", "btn-sm", if current { "btn-primary" } else { "btn-secondary" })}
+                    class={classes!("btn", "sm", current.then_some("pri"))}
                     aria-label={name}
                     aria-current={current.then_some("page")}
                     data-testid={test_id}

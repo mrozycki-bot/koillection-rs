@@ -106,6 +106,16 @@ test.describe('@ui-item-page The page of an item', () => {
     expect(await width(page)).toBe(360);
   });
 
+  test('an item that could not be loaded can be tried again @ui-item-page', async ({ page }) => {
+    await page.route(`**/api/items/${item}`, (route) => route.abort());
+    await page.goto(`/items/${item}`);
+    await expect(page.getByRole('alert')).toContainText('The item could not be loaded');
+    await page.unroute(`**/api/items/${item}`);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
   test('an open loan can be ended here @ui-item-page', async ({ page }) => {
     const loan = { item: `/api/items/${item}`, lentAt: '2026-11-03' };
     await create('/api/loans', { ...loan, lentTo: 'Bob', returnedAt: '2026-11-04' });

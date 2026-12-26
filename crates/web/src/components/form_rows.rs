@@ -148,7 +148,7 @@ pub fn row_input(props: &RowInputProps) -> Html {
                 placeholder={props.placeholder.clone()}
                 aria-label={props.label.clone()}
                 aria-invalid={errors.invalid(&props.id)}
-                aria-describedby={format!("{}-error", props.id)}
+                aria-describedby={errors.described_by(&props.id, &[])}
                 data-testid={props.test_id.clone()}
                 value={props.value.clone()}
                 oninput={props.oninput.reform(|e: InputEvent| {
@@ -184,7 +184,7 @@ pub fn row_select(props: &RowSelectProps) -> Html {
                 required={props.required}
                 aria-label={props.label.clone()}
                 aria-invalid={errors.invalid(&props.id)}
-                aria-describedby={format!("{}-error", props.id)}
+                aria-describedby={errors.described_by(&props.id, &[])}
                 data-testid={props.test_id.clone()}
                 value={props.value.clone()}
                 onchange={props.onchange.reform(|e: Event| {

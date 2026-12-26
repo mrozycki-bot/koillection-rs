@@ -143,13 +143,13 @@ test.describe('@ui-entry-table Items as a table with a side panel', () => {
     await client.patch(`/api/items/${items[1]}`, { tags: [`/api/tags/${tag}`] });
     await page.setViewportSize(WIDE);
     await page.goto(`/collections/${root}`);
-    await expect(row(page, 0)).toHaveAttribute('aria-selected', 'true');
+    await expect(row(page, 0)).toHaveAttribute('aria-current', 'true');
     await expect(panel(page).getByRole('heading')).toHaveText('Coastline');
 
     await row(page, 1).getByText('Ada Vale').click();
     await expect(page).toHaveURL(`/collections/${root}`);
-    await expect(row(page, 0)).toHaveAttribute('aria-selected', 'false');
-    await expect(row(page, 1)).toHaveAttribute('aria-selected', 'true');
+    await expect(row(page, 0)).not.toHaveAttribute('aria-current');
+    await expect(row(page, 1)).toHaveAttribute('aria-current', 'true');
     await expect(panel(page).getByRole('heading')).toHaveText('Fernsong');
     await expect(panel(page).getByTestId('datum-list')).toContainText('€9.00');
     await expect(panel(page).getByRole('link', { name: 'folk' })).toBeVisible();
@@ -175,7 +175,7 @@ test.describe('@ui-entry-table Items as a table with a side panel', () => {
     const loaded = recordDetails(page);
     await page.goto(`/collections/${root}`);
     await expect(panel(page).getByTestId('datum-list')).toContainText('Moss Atlas');
-    const selected = table(page).locator('tr[aria-selected="true"] .nm > a');
+    const selected = table(page).locator('tr[aria-current="true"] .nm > a');
 
     // Only the row where the user stops is loaded
     await page.keyboard.press('ArrowDown');
@@ -238,7 +238,7 @@ test.describe('@ui-entry-table Items as a table with a side panel', () => {
     await page.setViewportSize({ width: 1319, height: 800 });
     const loaded = recordDetails(page);
     await page.goto(`/collections/${root}`);
-    await expect(row(page, 1)).not.toHaveAttribute('aria-selected');
+    await expect(row(page, 1)).not.toHaveAttribute('aria-current');
     await expect(panel(page)).toHaveCount(0);
     expect(loaded).toEqual([]);
     await row(page, 1).getByText('Ada Vale').click();

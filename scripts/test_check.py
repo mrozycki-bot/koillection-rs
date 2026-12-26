@@ -42,8 +42,9 @@ class Rules(unittest.TestCase):
             "crates/server/src/routes/items.rs": server,
             "crates/shared/src/dto/item.rs": server,
             "crates/web/src/pages/login.rs": {"unit-web", "e2e"},
+            "crates/web/src/router.rs": {"tool-tests", "unit-web", "e2e"},
             "crates/web/styles.css": {"unit-web", "e2e"},
-            "crates/web/styles/tokens.css": {"unit-web", "e2e"},
+            "crates/web/styles/tokens.css": {"unit", "e2e"},
             "crates/web/fonts/figtree.woff2": {"unit", "e2e", "drop-in"},
             "crates/server/src/services/github_pages/site/app.js": {"unit", "e2e", "drop-in"},
             "crates/server/src/services/github_pages/site/style.css": {"unit", "e2e", "drop-in"},
@@ -188,6 +189,18 @@ class ChangedPaths(unittest.TestCase):
             self.assertEqual(check.changed_paths("base", cwd=root),
                              {"committed", "edited", "deleted", "old", "renamed", "new file"})
             self.assertEqual(check.changed_paths("base", "HEAD", cwd=root), {"committed"})
+
+
+class Pages(unittest.TestCase):
+    def test_the_e2e_tests_visit_every_page(self):
+        root = Path(__file__).parent.parent
+        router = (root / "crates/web/src/router.rs").read_text()
+        visited = (root / "e2e/tests/rust/ui/all-pages.spec.ts").read_text()
+        pages = re.findall(r'#\[at\("([^"]+)"\)\]', router)
+        self.assertGreater(len(pages), 80)
+        missing = [page for page in pages if f"['{page}', " not in visited]
+        missing.remove("/first-connection")  # has a test of its own
+        self.assertEqual(missing, [], "add these pages to all-pages.spec.ts")
 
 
 if __name__ == "__main__":

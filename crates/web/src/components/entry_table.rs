@@ -17,6 +17,7 @@ use crate::components::icon::Icon;
 use crate::components::item_panel::ItemPanel;
 use crate::components::lend_dialog::{LendDialog, ToLend};
 use crate::components::marks::{view_visibility, view_visibility_icon};
+use crate::components::media_query::use_media_query;
 use crate::components::menu::Menu;
 use crate::components::nav_link::NavLink;
 use crate::formats::use_formats;
@@ -419,7 +420,7 @@ fn table_row(props: &TableRowProps) -> Html {
     html! {
         <tr
             class="go"
-            aria-selected={props.selected.map(|selected| if selected { "true" } else { "false" })}
+            aria-current={(props.selected == Some(true)).then_some("true")}
             data-testid={format!("{}-{}", props.test_id, row.id)}
             {onclick}
         >
@@ -502,28 +503,9 @@ fn view_actions(
     }
 }
 
-/// Whether the window matches a media query, also after it has changed.
-#[hook]
-fn use_media_query(query: &'static str) -> bool {
-    let list = use_memo((), |()| {
-        gloo_utils::window().match_media(query).ok().flatten()
-    });
-    let matches = use_state_eq(|| list.as_ref().as_ref().is_some_and(|list| list.matches()));
-    {
-        let matches = matches.clone();
-        use_effect_with((), move |()| {
-            let listener = list.as_ref().clone().map(|list| {
-                let target = list.clone();
-                EventListener::new(&target, "change", move |_| matches.set(list.matches()))
-            });
-            move || drop(listener)
-        });
-    }
-    *matches
-}
-
 /// Up and down select a row, Enter opens it, and `/` goes to the search. Nothing happens while
-/// something else needs these keys.
+/// something else needs these keys. The focus goes to the name in the selected row: a screen reader
+/// then says it, and Tab goes on from there.
 #[hook]
 fn use_table_keys(
     position: Option<usize>,
@@ -543,6 +525,7 @@ fn use_table_keys(
                 let Some(event) = event.dyn_ref::<KeyboardEvent>().filter(|e| is_free(e)) else {
                     return;
                 };
+                let position = focused_row(event).unwrap_or(position);
                 let target = match event.key().as_str() {
                     "ArrowDown" => (position + 1).min(rows.len().saturating_sub(1)),
                     "ArrowUp" => position.saturating_sub(1),
@@ -588,6 +571,16 @@ fn is_free(event: &KeyboardEvent) -> bool {
     !has_modifier && !in_field && !is_open && !event.default_prevented()
 }
 
+/// The position of the row that has the focus.
+fn focused_row(event: &KeyboardEvent) -> Option<usize> {
+    let target = event.target()?.dyn_into::<Element>().ok()?;
+    let row = target.closest(".entries > tbody > tr").ok()??;
+    let above = std::iter::successors(row.previous_element_sibling(), |row| {
+        row.previous_element_sibling()
+    });
+    Some(above.count())
+}
+
 fn focus_search(event: &KeyboardEvent) {
     let field = gloo_utils::document().query_selector("[data-testid=topbar-search-input]");
     if let Some(field) = field
@@ -610,5 +603,9 @@ fn show_row(table: &NodeRef, position: usize) {
         let options = ScrollIntoViewOptions::new();
         options.set_block(ScrollLogicalPosition::Nearest);
         row.scroll_into_view_with_scroll_into_view_options(&options);
+        let name = row.query_selector(".nm > a").ok().flatten();
+        if let Some(name) = name.and_then(|name| name.dyn_into::<HtmlElement>().ok()) {
+            let _ = name.focus();
+        }
     }
 }

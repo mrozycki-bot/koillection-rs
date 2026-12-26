@@ -22,7 +22,7 @@ use crate::components::nav_link::NavLink;
 use crate::components::page_head::{PageHead, SectionHead};
 use crate::components::paged_list::{title_with_count, use_paged_list, UsePagedList};
 use crate::components::shared_layout::SharedLayout;
-use crate::components::states::{Empty, LoadError, Message, MessageKind, Outline, Skeleton};
+use crate::components::states::{Empty, LoadError, Outline, Skeleton};
 use crate::formats::{use_formats, Formats};
 use crate::logic::display_settings::ListOptions;
 use crate::logic::format::format_count;
@@ -74,6 +74,12 @@ pub fn search_page() -> Html {
             search.start(&term, *search_in_data);
         })
     };
+    let on_retry = {
+        let term = term.clone();
+        let search_in_data = search_in_data.clone();
+        let search = search.clone();
+        Callback::from(move |()| search.start(&term, *search_in_data))
+    };
 
     html! {
         <AppLayout title="Search">
@@ -105,7 +111,7 @@ pub fn search_page() -> Html {
                 </form>
 
                 if let Some(err) = search.error() {
-                    <Message kind={MessageKind::Error}>{ err }</Message>
+                    <LoadError text={format!("The search failed: {err}")} {on_retry} />
                 }
                 { search.view_own(&shown_kind, &mode, &chosen_mode, preferences.names_in_grid, &formats) }
             </div>

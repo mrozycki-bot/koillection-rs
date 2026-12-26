@@ -26,6 +26,7 @@ pub mod list_options;
 pub mod lists_tabs;
 pub mod markdown;
 pub mod marks;
+pub mod media_query;
 pub mod menu;
 pub mod name_filter;
 pub mod name_table;

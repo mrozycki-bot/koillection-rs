@@ -2,8 +2,9 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
+use super::bare_page::Logo;
 use super::features::use_shared_features;
-use super::icon::{view_logo, Icon};
+use super::icon::Icon;
 use super::layout::view_skip_link;
 use super::nav_link::{use_current_in_view, NavLink};
 use super::page_change::use_page_change;
@@ -80,7 +81,7 @@ pub fn shared_layout(props: &SharedLayoutProps) -> Html {
             <header class="visitor-bar">
                 <div>
                     <NavLink to={home.clone()} class="visitor-brand">
-                        { view_logo() }
+                        <Logo />
                         <span>{ format!("Collections of {}", props.username) }</span>
                     </NavLink>
                     <nav aria-label="Main" ref={nav_ref}>

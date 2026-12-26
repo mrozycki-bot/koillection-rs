@@ -4,6 +4,7 @@ use yew::prelude::*;
 
 use crate::api;
 use crate::auth::AuthContext;
+use crate::components::media_query::use_media_query;
 
 #[derive(Clone, PartialEq)]
 pub struct BrandingContext {
@@ -47,11 +48,17 @@ pub fn branding_provider(props: &BrandingProviderProps) -> Html {
         .map(|u| u.theme.clone())
         .unwrap_or_else(|| "browser".to_string());
 
+    let device_is_dark = use_media_query("(prefers-color-scheme: dark)");
+    let is_dark = match user_theme.as_str() {
+        "dark" => true,
+        "light" => false,
+        _ => device_is_dark,
+    };
+
     {
         let cfg = (*config).clone();
-        let theme = user_theme.clone();
-        use_effect_with((cfg, theme), |(cfg, theme)| {
-            apply_branding_to_dom(cfg, theme);
+        use_effect_with((cfg, is_dark), |(cfg, is_dark)| {
+            apply_branding_to_dom(cfg, *is_dark);
             || ()
         });
     }
@@ -120,23 +127,12 @@ pub fn branding_provider(props: &BrandingProviderProps) -> Html {
     }
 }
 
-fn apply_branding_to_dom(cfg: &PublicConfigDto, user_theme: &str) {
+fn apply_branding_to_dom(cfg: &PublicConfigDto, is_dark: bool) {
     let Some(window) = web_sys::window() else {
         return;
     };
     let Some(document) = window.document() else {
         return;
-    };
-
-    let is_dark = match user_theme {
-        "dark" => true,
-        "light" => false,
-        _ => window
-            .match_media("(prefers-color-scheme: dark)")
-            .ok()
-            .flatten()
-            .map(|mql| mql.matches())
-            .unwrap_or(false),
     };
 
     if let Some(root) = document.document_element() {

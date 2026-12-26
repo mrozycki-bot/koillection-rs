@@ -138,7 +138,7 @@ fn view_stats(stats: &GitHubPagesExportStatsDto) -> Html {
                 </Message>
             }
             if !stats.skipped_files.is_empty() {
-                <details open=true class="left-out">
+                <details open=true>
                     <summary>
                         { match stats.skipped_files.len() {
                             1 => "1 file left out".to_string(),

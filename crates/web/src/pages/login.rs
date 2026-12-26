@@ -76,6 +76,7 @@ pub fn login_page() -> Html {
                     label="Username or email"
                     required=true
                     autocomplete="username"
+                    verbatim=true
                     value={(*login).clone()}
                     oninput={Callback::from(move |text| login.set(text))}
                     test_id="login-identifier"

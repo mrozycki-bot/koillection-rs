@@ -32,7 +32,7 @@ pub fn css_hex_color(raw: &str) -> String {
 /// all names stand below each other.
 pub fn view_colour_dot(colour: Option<&str>) -> Html {
     let style = colour.map(|colour| format!("background: {}", css_hex_color(colour)));
-    html! { <i class={classes!("dot", colour.is_none().then_some("empty"))} {style} /> }
+    html! { <i class={classes!("dot", colour.is_none().then_some("open"))} {style} /> }
 }
 
 /// As in PHP

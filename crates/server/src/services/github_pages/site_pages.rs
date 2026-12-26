@@ -553,6 +553,7 @@ pub fn esc_lines(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     #[test]
     fn counts_are_grouped_and_have_the_right_noun() {
@@ -564,6 +565,65 @@ mod tests {
             (1_234_567, "1,234,567 items"),
         ] {
             assert_eq!(count_of(count, "item", "items"), text);
+        }
+    }
+
+    /// The variables of the first rule of `css` that starts with `selector`, with the names behind
+    /// `var()` replaced by what `more` and the rule itself say.
+    fn variables(
+        css: &str,
+        selector: &str,
+        more: &HashMap<String, String>,
+    ) -> HashMap<String, String> {
+        let start = css.find(selector).expect("the rule") + selector.len();
+        let rule = css[start..].split('}').next().unwrap_or_default();
+        let mut all = more.clone();
+        for declaration in rule.split(';') {
+            // Without a comment before it
+            let declaration = declaration.rsplit("*/").next().unwrap_or_default().trim();
+            if let Some((name, value)) = declaration
+                .strip_prefix("--")
+                .and_then(|d| d.split_once(':'))
+            {
+                all.insert(name.to_string(), value.trim().to_string());
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn the_site_has_the_colors_of_the_app() {
+        let app_css = include_str!("../../../../web/styles/tokens.css");
+        let none = HashMap::new();
+        let app_light = variables(app_css, "\n:root {", &none);
+        let app_dark = variables(
+            app_css,
+            "\n:root:where([data-theme=\"dark\"], .theme-dark) {",
+            &app_light,
+        );
+        let site_light = variables(STATIC_CSS, "\n:root {", &none);
+        let site_dark = variables(
+            STATIC_CSS,
+            "(prefers-color-scheme: dark) {\n  :root {",
+            &site_light,
+        );
+        for (theme, app, site) in [
+            ("light", app_light, site_light),
+            ("dark", app_dark, site_dark),
+        ] {
+            for (name, value) in &site {
+                // The bar of the site has its own height
+                if name == "top-height" {
+                    continue;
+                }
+                let mut expected = app
+                    .get(name)
+                    .unwrap_or_else(|| panic!("{name} is not a token of the app"));
+                while let Some(other) = expected.strip_prefix("var(--") {
+                    expected = &app[other.trim_end_matches(')')];
+                }
+                assert_eq!(value, expected, "{theme}: {name}");
+            }
         }
     }
 

@@ -149,6 +149,7 @@ fn user_form(props: &UserFormProps) -> Html {
                         id="admin_user_username"
                         label="Username"
                         required=true
+                        verbatim=true
                         autocomplete="off"
                         value={(*username).clone()}
                         oninput={on_text(&username)}

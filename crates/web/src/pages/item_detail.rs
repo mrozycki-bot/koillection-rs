@@ -24,7 +24,7 @@ use crate::components::page_task::spawn_page_task;
 use crate::components::picture_viewer::{
     field_pictures, show_field_picture, Picture, PictureViewer,
 };
-use crate::components::states::{Message, MessageKind, Outline, Skeleton};
+use crate::components::states::{LoadError, Outline, Skeleton};
 use crate::components::tag_chips::TagChips;
 use crate::formats::use_formats;
 use crate::i18n::Counted;
@@ -51,6 +51,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
     let tag_warnings = use_state(Vec::<String>::new);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
+    let attempt = use_state(|| 0u32);
     let formats = use_formats();
     let confirm = use_state(|| None::<ConfirmRequest>);
 
@@ -67,7 +68,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
         let loading = loading.clone();
         let error = error.clone();
 
-        use_effect_with(id, move |item_id| {
+        use_effect_with((id, *attempt), move |(item_id, _)| {
             let item_id = item_id.clone();
             loading.set(true);
             spawn_page_task(async move {
@@ -148,12 +149,13 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
     html! {
         <AppLayout title={page_title} {crumbs}>
             <div data-testid="item-detail">
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error}>{ err }</Message>
-                }
-
                 if *loading {
                     <Skeleton outline={Outline::Item} label="Loading item..." />
+                } else if let Some(ref err) = *error {
+                    <LoadError
+                        text={format!("The item could not be loaded: {err}")}
+                        on_retry={Callback::from(move |()| attempt.set(*attempt + 1))}
+                    />
                 } else if let Some(ref it) = *item {
                     { view_warnings(&warnings) }
                     <IfFeature feature={Feature::Tags}>{ view_warnings(&tag_warnings) }</IfFeature>

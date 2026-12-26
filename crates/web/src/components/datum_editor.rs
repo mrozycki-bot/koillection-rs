@@ -338,7 +338,7 @@ fn render_draft_row(
                         required=true
                         aria-label="Label"
                         aria-invalid={errors.invalid(&id)}
-                        aria-describedby={format!("{id}-error {id}-type")}
+                        aria-describedby={errors.described_by(&id, &[format!("{id}-type")])}
                         data-testid={format!("datum-label-{idx}")}
                         value={draft.label.clone()}
                         oninput={on_change(drafts, key, input_text, |row, label| row.label = label)}
@@ -472,7 +472,7 @@ fn render_value_input(
                         {placeholder}
                         aria-label={name}
                         aria-invalid={errors.invalid(&id)}
-                        aria-describedby={errors.get(&id).map(|_| format!("{id}-error"))}
+                        aria-describedby={errors.described_by(&id, &[])}
                         data-testid={test_id}
                         value={draft.value.clone()}
                         oninput={on_change(drafts, key, input_text, set_value)}
@@ -579,7 +579,7 @@ fn edit_entries(row: &mut DraftDatum, edit: impl FnOnce(&mut Vec<String>)) {
 fn render_read_only(idx: usize, value: &str) -> Html {
     html! {
         <div>
-            <pre class="code-block" data-testid={format!("datum-readonly-{idx}")}>{ value }</pre>
+            <pre class="pre" data-testid={format!("datum-readonly-{idx}")}>{ value }</pre>
             <small class="mute">
                 {"This value is not a list of texts, so it cannot be edited here. Saving keeps it unchanged."}
             </small>

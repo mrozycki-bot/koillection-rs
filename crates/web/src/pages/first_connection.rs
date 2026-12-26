@@ -87,6 +87,7 @@ pub fn first_connection_page() -> Html {
                     label="Username"
                     required=true
                     autocomplete="username"
+                    verbatim=true
                     value={(*username).clone()}
                     oninput={Callback::from(move |text| username.set(text))}
                     test_id="fc-username"

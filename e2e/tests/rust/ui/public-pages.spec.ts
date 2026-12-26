@@ -1,5 +1,12 @@
 import { test, expect, Page } from '@playwright/test';
-import { resetDatabase, seedUser, setUserFeatures, closePool, getPool } from '../../../fixtures/shared/db';
+import {
+  resetDatabase,
+  seedUser,
+  setConfiguration,
+  setUserFeatures,
+  closePool,
+  getPool,
+} from '../../../fixtures/shared/db';
 import { ApiClient } from '../../../fixtures/shared/api-client';
 import { createAdapter } from '../../../adapters';
 
@@ -119,6 +126,15 @@ test.describe('@ui-public-pages Pages for visitors', () => {
     await page.goto(`/user/alice/items/${secret}`);
     await page.getByRole('link', { name: 'All collections' }).click();
     await expect(page.getByTestId('shared-profile-page')).toBeVisible();
+  });
+
+  test('the header has the logo of the administrator @ui-public-pages', async ({ page }) => {
+    const logo = page.getByTestId('shared-shell').getByRole('banner').locator('.logo');
+    await page.goto('/user/alice');
+    await expect(logo).toHaveJSProperty('tagName', 'svg');
+    await setConfiguration('app-logo', 'uploads/branding/logo.png');
+    await page.reload();
+    await expect(logo).toHaveAttribute('src', '/uploads/branding/logo.png');
   });
 
   test('the pages above an entry are linked @ui-public-pages', async ({ page }) => {
