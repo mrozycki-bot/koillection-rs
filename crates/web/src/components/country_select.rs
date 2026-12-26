@@ -8,6 +8,9 @@ pub struct CountrySelectProps {
     /// The code of the country, or an empty text.
     pub value: AttrValue,
     pub test_id: AttrValue,
+    /// Only if no `<label>` belongs to it.
+    #[prop_or_default]
+    pub label: Option<AttrValue>,
     pub onchange: Callback<Event>,
     /// What the entry without a country is called.
     #[prop_or(AttrValue::Static("None"))]
@@ -22,7 +25,11 @@ pub fn country_select(props: &CountrySelectProps) -> Html {
     let value = props.value.as_str();
 
     html! {
-        <select data-testid={props.test_id.clone()} onchange={props.onchange.clone()}>
+        <select
+            aria-label={props.label.clone()}
+            data-testid={props.test_id.clone()}
+            onchange={props.onchange.clone()}
+        >
             <option value="" selected={value.is_empty()}>{ &props.empty_label }</option>
             { unlisted_option(value, countries.iter().map(|(code, _)| *code), value) }
             { for countries.iter().map(|(code, name)| html! {

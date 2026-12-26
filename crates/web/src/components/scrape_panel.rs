@@ -2,10 +2,12 @@ use std::collections::HashSet;
 
 use koillection_shared::{is_web_address, ScrapeRequest, ScrapeResultDto, ScraperDto};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{File, HtmlInputElement, HtmlSelectElement};
+use web_sys::{File, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::api;
+use crate::components::button::Button;
+use crate::components::field::{Checkbox, Field, SelectField, TextField};
 use crate::components::states::{Message, MessageKind};
 use crate::components::tabs::{Choice, Switch};
 use crate::logic::url_pattern::url_matches_pattern;
@@ -24,7 +26,6 @@ pub struct ScrapePanelProps {
 #[function_component(ScrapePanel)]
 pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
     let scrapers = use_state(Vec::<ScraperDto>::new);
-    let expanded = use_state(|| false);
     let selected_scraper_id = use_state(String::new);
     let mode_file = use_state(|| false);
     let url = use_state(String::new);
@@ -64,24 +65,16 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
         return html! {};
     }
 
-    let on_toggle = {
-        let expanded = expanded.clone();
-        Callback::from(move |_| expanded.set(!*expanded))
-    };
-
     let on_scraper_change = {
         let selected_scraper_id = selected_scraper_id.clone();
-        Callback::from(move |e: Event| {
-            selected_scraper_id.set(e.target_unchecked_into::<HtmlSelectElement>().value());
-        })
+        Callback::from(move |id: String| selected_scraper_id.set(id))
     };
 
     let on_url_input = {
         let url = url.clone();
         let scrapers = scrapers.clone();
         let selected_scraper_id = selected_scraper_id.clone();
-        Callback::from(move |e: InputEvent| {
-            let val = e.target_unchecked_into::<HtmlInputElement>().value();
+        Callback::from(move |val: String| {
             // Auto-select scraper whose urlPattern matches the entered URL
             for s in scrapers.iter() {
                 if let Some(ref pat) = s.url_pattern {
@@ -187,140 +180,118 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
     let is_wish = props.scraper_type == "wish";
 
     html! {
-        <div class="card scrape-panel-card" data-testid="scrape-panel-wrapper">
-            <div class="scrape-panel-header">
-                <button
-                    type="button"
-                    class="btn btn-secondary btn-sm"
-                    data-testid="scrape-toggle-btn"
-                    onclick={on_toggle}
-                >
-                    { if *expanded { "Hide Scraper" } else { "Scrape from URL or File" } }
-                </button>
-            </div>
-
-            if *expanded {
-                <div class="scrape-panel-body" data-testid="scrape-panel">
-                    if let Some(ref err) = *error {
-                        <Message kind={MessageKind::Error} test_id="scrape-error">{ err }</Message>
-                    }
-                    if *success {
-                        <Message kind={MessageKind::Ok} test_id="scrape-success">
-                            {"Scraped fields applied to form."}
-                        </Message>
-                    }
-                    { for warnings.iter().map(|warning| html! {
-                        <Message kind={MessageKind::Warning} test_id="scrape-warning">{ warning }</Message>
-                    }) }
-                    if let Some(ref address) = props.scraped_from_url {
-                        <Message kind={MessageKind::Info} test_id="scraped-from-url">
-                            {"Scraped from: "}
-                            if is_web_address(address) {
-                                <a href={address.clone()} target="_blank" rel="noopener noreferrer">
-                                    { address }
-                                </a>
-                            } else {
+        <details class="fill-in" data-testid="scrape-panel-wrapper">
+            <summary data-testid="scrape-toggle-btn">{"Fill in from a web page"}</summary>
+            <div data-testid="scrape-panel">
+                if let Some(ref address) = props.scraped_from_url {
+                    <p class="help" data-testid="scraped-from-url">
+                        {"Scraped from: "}
+                        if is_web_address(address) {
+                            <a class="a" href={address.clone()} target="_blank" rel="noopener noreferrer">
                                 { address }
-                            }
-                        </Message>
-                    }
-
-                    <div class="form-group">
-                        <label>{"Scraper"}</label>
-                        <select
-                            data-testid="scrape-scraper-select"
-                            value={(*selected_scraper_id).clone()}
-                            onchange={on_scraper_change}
-                        >
-                            { for scrapers.iter().map(|s| {
-                                html! {
-                                    <option
-                                        key={s.id.clone()}
-                                        value={s.id.clone()}
-                                        selected={*selected_scraper_id == s.id}
-                                    >
-                                        { &s.name }
-                                    </option>
-                                }
-                            }) }
-                        </select>
-                    </div>
-
-                    <div class="scrape-mode-tabs">
-                        <Switch<bool>
-                            label="Source"
-                            choices={vec![
-                                Choice {
-                                    value: false,
-                                    label: "From URL",
-                                    icon: None,
-                                    test_id: Some("scrape-mode-url"),
-                                },
-                                Choice {
-                                    value: true,
-                                    label: "From file",
-                                    icon: None,
-                                    test_id: Some("scrape-mode-file"),
-                                },
-                            ]}
-                            value={*mode_file}
-                            onchange={{
-                                let mode_file = mode_file.clone();
-                                Callback::from(move |from_file| mode_file.set(from_file))
-                            }}
-                        />
-                    </div>
-
-                    if *mode_file {
-                        <div class="form-group">
-                            <label>{"HTML or JSON File"}</label>
-                            <input
-                                type="file"
-                                data-testid="scrape-file-input"
-                                onchange={on_file_change}
-                            />
-                        </div>
-                    } else {
-                        <div class="form-group">
-                            <label>{"URL"}</label>
-                            <input
-                                type="url"
-                                data-testid="scrape-url-input"
-                                placeholder="https://example.com/item/123"
-                                value={(*url).clone()}
-                                oninput={on_url_input}
-                            />
-                        </div>
-                    }
-
-                    <div
-                        class="scrape-options-row"
-                        role="group"
-                        aria-label="Fields to scrape"
-                        data-testid="scrape-fields"
-                    >
-                        { view_choice("Name", "scrape-field-name", *scrap_name, {
-                            let scrap_name = scrap_name.clone();
-                            Callback::from(move |ticked| scrap_name.set(ticked))
-                        }) }
-                        { view_choice("Image", "scrape-field-image", *scrap_image, {
-                            let scrap_image = scrap_image.clone();
-                            Callback::from(move |ticked| scrap_image.set(ticked))
-                        }) }
-                        if is_wish {
-                            { view_choice("Price", "scrape-field-price", *scrap_price, {
-                                let scrap_price = scrap_price.clone();
-                                Callback::from(move |ticked| scrap_price.set(ticked))
-                            }) }
+                            </a>
+                        } else {
+                            { address }
                         }
-                        { for data_paths.iter().enumerate().map(|(idx, path)| {
-                            let id = path.id.clone();
-                            let unticked_paths = unticked_paths.clone();
-                            view_choice(
-                                &path.name,
-                                &format!("scrape-field-{idx}"),
-                                !unticked_paths.contains(&id),
-                                Callback::from(move |ticked| {
+                    </p>
+                }
+                <div class="f">
+                    <Switch<bool>
+                        label="Source"
+                        choices={vec![
+                            Choice {
+                                value: false,
+                                label: "From URL",
+                                icon: None,
+                                test_id: Some("scrape-mode-url"),
+                            },
+                            Choice {
+                                value: true,
+                                label: "From file",
+                                icon: None,
+                                test_id: Some("scrape-mode-file"),
+                            },
+                        ]}
+                        value={*mode_file}
+                        onchange={{
+                            let mode_file = mode_file.clone();
+                            Callback::from(move |from_file| mode_file.set(from_file))
+                        }}
+                    />
+                </div>
+                if *mode_file {
+                    <Field id="scrape-file" label="HTML or JSON file">
+                        <input
+                            id="scrape-file"
+                            type="file"
+                            data-testid="scrape-file-input"
+                            onchange={on_file_change}
+                        />
+                    </Field>
+                } else {
+                    <TextField
+                        id="scrape-url"
+                        label="Address of the page"
+                        kind="url"
+                        placeholder="https://example.com/item/123"
+                        value={(*url).clone()}
+                        oninput={on_url_input}
+                        test_id="scrape-url-input"
+                    />
+                }
+                <SelectField
+                    id="scrape-scraper"
+                    label="Scraper"
+                    value={(*selected_scraper_id).clone()}
+                    onchange={on_scraper_change}
+                    test_id="scrape-scraper-select"
+                >
+                    { for scrapers.iter().map(|s| html! {
+                        <option
+                            key={s.id.clone()}
+                            value={s.id.clone()}
+                            selected={*selected_scraper_id == s.id}
+                        >
+                            { &s.name }
+                        </option>
+                    }) }
+                </SelectField>
+
+                <div
+                    class="act"
+                    role="group"
+                    aria-label="Fields to scrape"
+                    data-testid="scrape-fields"
+                >
+                    <Checkbox
+                        label="Name"
+                        checked={*scrap_name}
+                        onchange={Callback::from(move |ticked| scrap_name.set(ticked))}
+                        test_id="scrape-field-name"
+                    />
+                    <Checkbox
+                        label="Image"
+                        checked={*scrap_image}
+                        onchange={Callback::from(move |ticked| scrap_image.set(ticked))}
+                        test_id="scrape-field-image"
+                    />
+                    if is_wish {
+                        <Checkbox
+                            label="Price"
+                            checked={*scrap_price}
+                            onchange={Callback::from(move |ticked| scrap_price.set(ticked))}
+                            test_id="scrape-field-price"
+                        />
+                    }
+                    { for data_paths.iter().enumerate().map(|(idx, path)| {
+                        let id = path.id.clone();
+                        let unticked_paths = unticked_paths.clone();
+                        html! {
+                            <Checkbox
+                                key={path.id.clone()}
+                                label={path.name.clone()}
+                                checked={!unticked_paths.contains(&id)}
+                                onchange={Callback::from(move |ticked| {
                                     let mut next = (*unticked_paths).clone();
                                     if ticked {
                                         next.remove(&id);
@@ -328,41 +299,29 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
                                         next.insert(id.clone());
                                     }
                                     unticked_paths.set(next);
-                                }),
-                            )
-                        }) }
-                    </div>
-
-                    <div class="form-actions">
-                        <button
-                            type="button"
-                            class="btn btn-primary btn-sm"
-                            data-testid="scrape-submit-btn"
-                            disabled={*loading}
-                            onclick={on_scrape}
-                        >
-                            { if *loading { "Scraping..." } else { "Scrape" } }
-                        </button>
-                    </div>
+                                })}
+                                test_id={format!("scrape-field-{idx}")}
+                            />
+                        }
+                    }) }
                 </div>
-            }
-        </div>
-    }
-}
-
-/// Checkbox for one field to scrape.
-fn view_choice(label: &str, test_id: &str, ticked: bool, on_change: Callback<bool>) -> Html {
-    let onchange = on_change
-        .reform(|event: Event| event.target_unchecked_into::<HtmlInputElement>().checked());
-    html! {
-        <label class="checkbox-label">
-            <input
-                type="checkbox"
-                data-testid={test_id.to_string()}
-                checked={ticked}
-                {onchange}
-            />
-            { format!(" {label}") }
-        </label>
+                <div class="act">
+                    <Button small=true busy={*loading} onclick={on_scrape} test_id="scrape-submit-btn">
+                        { if *loading { "Fetching..." } else { "Fetch" } }
+                    </Button>
+                </div>
+                if let Some(ref err) = *error {
+                    <Message kind={MessageKind::Error} test_id="scrape-error">{ err }</Message>
+                }
+                if *success {
+                    <Message kind={MessageKind::Ok} test_id="scrape-success">
+                        {"The fields are filled in below."}
+                    </Message>
+                }
+                { for warnings.iter().map(|warning| html! {
+                    <Message kind={MessageKind::Warning} test_id="scrape-warning">{ warning }</Message>
+                }) }
+            </div>
+        </details>
     }
 }

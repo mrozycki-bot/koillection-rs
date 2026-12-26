@@ -221,7 +221,7 @@ test.describe('@ui-features Switched-off features', () => {
       ['loans', itemPage, 'edit-item-btn', 'lend-item-btn'],
       ['tags', itemPage, 'item-quantity', 'item-tags'],
       ['tags', `${itemPage}/edit`, 'item-form', 'item-tags-input'],
-      ['templates', `${itemPage}/edit`, 'item-form', 'datum-load-template-select'],
+      ['templates', `${itemPage}/edit`, 'item-form', 'datum-load-template-btn'],
       ['scraping', `${itemPage}/edit`, 'item-form', 'scrape-panel-wrapper'],
       ['templates', `${collectionPage}/edit`, 'collection-form', 'collection-template-select'],
       ['import', '/tools', 'export-csv-btn', 'tools-imports-link'],

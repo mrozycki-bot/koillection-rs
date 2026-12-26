@@ -1203,10 +1203,10 @@ a.chip:hover {
 
 .form-input,
 .form-control,
-:is(.f, .form-group)
+:is(.f, .fr, .form-group)
   input:not([type="checkbox"], [type="radio"], [type="file"], [type="color"], [type="range"]),
-:is(.f, .form-group) select,
-:is(.f, .form-group) textarea {
+:is(.f, .fr, .form-group) select,
+:is(.f, .fr, .form-group) textarea {
   width: 100%;
   min-height: 46px;
   padding: 9px 13px;
@@ -1218,14 +1218,14 @@ a.chip:hover {
 }
 
 textarea.form-control,
-:is(.f, .form-group) textarea {
+:is(.f, .fr, .form-group) textarea {
   display: block;
   min-height: 96px;
   resize: vertical;
 }
 
 select.form-control,
-:is(.f, .form-group) select {
+:is(.f, .fr, .form-group) select {
   appearance: none;
   padding-right: 38px;
   background: var(--bg)
@@ -1233,7 +1233,7 @@ select.form-control,
     right 12px center / 17px no-repeat;
 }
 
-.f [aria-invalid="true"] {
+:is(.f, .fr) [aria-invalid="true"] {
   border: 2px solid var(--danger) !important;
 }
 
@@ -1241,6 +1241,218 @@ select.form-control,
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 18px;
+}
+
+.g3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 18px;
+}
+
+.with-button {
+  display: flex;
+  gap: 8px;
+}
+
+.f > .chips,
+.suggestions {
+  margin-bottom: 8px;
+}
+
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.suggestions .btn,
+.f > .chips .chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.save-error:focus {
+  outline: none;
+}
+
+/* The buttons of a form are above the lower bar and must not hide a focused field either */
+html:has(.save) {
+  scroll-padding-bottom: calc(var(--bar-height) + 100px);
+}
+
+.fill-in {
+  max-width: 876px;
+  padding: 16px 20px;
+  background: var(--soft);
+  border-radius: 14px;
+  margin-bottom: 26px;
+}
+
+.fill-in > summary {
+  min-height: 28px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fill-in > div {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.fill-in > div > * {
+  margin: 0;
+}
+
+.scraped {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+
+.scraped .cv {
+  width: 64px;
+  height: 64px;
+}
+
+/* ---- Rows of custom fields in a form ---- */
+
+.fr {
+  display: grid;
+  grid-template-columns: 44px minmax(110px, 190px) minmax(0, 1fr) 112px 44px;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.fr.sec {
+  margin: 8px 0;
+  background: var(--soft);
+  border: 0;
+  border-radius: 10px;
+}
+
+.fr .mv {
+  display: grid;
+}
+
+.fr .mv button {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  background: none;
+  border: 0;
+  color: var(--mute);
+  cursor: pointer;
+}
+
+.fr .mv button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.fr .mv .i {
+  width: 17px;
+  height: 17px;
+}
+
+.fr .ty {
+  display: block;
+  margin-top: 3px;
+  color: var(--mute);
+  font-size: 13.5px;
+}
+
+.fr .vl {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fr select.vs {
+  padding: 9px 24px 9px 10px;
+  background-position: right 6px center;
+  background-size: 14px;
+}
+
+.fr > .btn {
+  border: 0;
+}
+
+.rate {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rate > input {
+  flex: 1;
+  min-width: 0;
+  max-width: 280px;
+  min-height: 44px;
+  accent-color: var(--accent);
+}
+
+.money {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px;
+  gap: 6px;
+}
+
+.file {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.file > .cv {
+  width: 46px;
+  height: 46px;
+}
+
+.file > input:focus-visible + .btn {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.list-input {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.list-input > div {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+}
+
+.list-input > div > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.list-input .btn.ic {
+  width: 34px;
+  min-width: 34px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+}
+
+.add-fields {
+  margin: 16px 0;
+}
+
+.add-fields .menu-list {
+  min-width: 200px;
 }
 
 .group {
@@ -1620,8 +1832,50 @@ select.form-control,
     grid-template-columns: 116px minmax(0, 1fr);
   }
 
+  .fr {
+    grid-template-columns: minmax(0, 1fr) 112px 44px;
+    padding: 12px 0;
+  }
+
+  .fr.sec {
+    padding: 12px;
+  }
+
+  .fr .lb {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .fr .vs {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .fr > .btn {
+    grid-row: 1;
+    grid-column: 3;
+  }
+
+  .fr .vl {
+    grid-row: 2;
+    grid-column: 1 / 3;
+  }
+
+  .fr .mv {
+    grid-row: 2;
+    grid-column: 3;
+  }
+
   .g2:not(.k) {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .g3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .g3 > :nth-child(3) {
+    grid-column: 1 / -1;
   }
 
   .sk-grid {

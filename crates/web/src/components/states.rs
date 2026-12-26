@@ -7,7 +7,6 @@ use super::icon::Icon;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MessageKind {
-    Info,
     Ok,
     Warning,
     Error,
@@ -31,10 +30,9 @@ pub struct MessageProps {
 #[function_component(Message)]
 pub fn message(props: &MessageProps) -> Html {
     let (class, icon) = match props.kind {
-        MessageKind::Info => (None, Icon::Info),
-        MessageKind::Ok => (Some("ok"), Icon::Check),
-        MessageKind::Warning => (Some("warn"), Icon::Warning),
-        MessageKind::Error => (Some("bad"), Icon::Warning),
+        MessageKind::Ok => ("ok", Icon::Check),
+        MessageKind::Warning => ("warn", Icon::Warning),
+        MessageKind::Error => ("bad", Icon::Warning),
     };
     let role = if props.kind == MessageKind::Error {
         "alert"

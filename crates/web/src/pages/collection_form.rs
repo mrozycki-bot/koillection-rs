@@ -1,32 +1,36 @@
 use koillection_shared::{
-    collection_iri, extract_id_from_iri, template_iri, CollectionCreateRequest, CollectionDto,
-    CollectionUpdateRequest, Feature, ScrapeResultDto, TemplateDto,
+    collection_iri, extract_id_from_iri, template_iri, BreadcrumbItem, CollectionCreateRequest,
+    CollectionDto, CollectionUpdateRequest, Feature, ScrapeResultDto, TemplateDto,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
 use crate::auth::AuthContext;
+use crate::components::button::{Button, ButtonKind, LinkButton};
 use crate::components::datum_editor::{
     apply_scraped, save_drafts, DataOwner, DatumEditor, DraftList,
 };
+use crate::components::drop_area::{DropArea, IMAGE_FORMATS, IMAGE_TYPES};
 use crate::components::features::IfFeature;
+use crate::components::field::{visibility_options, Checkbox, SaveBar, SelectField, TextField};
+use crate::components::form::{Form, SaveError};
 use crate::components::form_state::{
     image_error, list_or_warning, unlisted_option, use_edited, use_load, use_page_open,
     view_warnings, UNLISTED_ENTRY,
 };
 use crate::components::layout::AppLayout;
+use crate::components::page_head::PageHead;
 use crate::components::scrape_panel::ScrapePanel;
 use crate::components::scraped_image::{view_scraped_image, UploadChoice};
-use crate::components::states::{Message, MessageKind};
 use crate::logic::changes::{
     changed, changed_color, changed_link, changed_source, link, linked_id, non_blank,
 };
 use crate::logic::display_settings::{changed_mode_patch, DEFAULT_DISPLAY_MODE};
 use crate::logic::new_visibility::NewVisibility;
+use crate::navigation::{entry_crumbs, Crumb};
 use crate::router::Route;
 
 /// The query of [`Route::CollectionAdd`], as in Legacy PHP.
@@ -53,6 +57,8 @@ struct CollectionFormData {
     drafts: DraftList,
     collections: Vec<CollectionDto>,
     templates: Vec<TemplateDto>,
+    /// The pages above the form.
+    trail: Vec<BreadcrumbItem>,
     warnings: Vec<String>,
 }
 
@@ -67,6 +73,12 @@ async fn load_form(
     } else if let Some(id) = parent_id {
         // A failed request must not open the form without the parent and its visibility
         data.parent = api::fetch_collection_if_found(&id).await?;
+    }
+    // Without the names, there is still the link to all collections
+    if let Some(opened) = data.saved.as_ref().or(data.parent.as_ref()) {
+        if let Ok(trail) = api::fetch_collection_breadcrumbs(&opened.id).await {
+            data.trail = trail;
+        }
     }
     let warnings = &mut data.warnings;
     data.collections = list_or_warning(api::fetch_all_collections().await, "collections", warnings);
@@ -94,13 +106,20 @@ pub fn collection_form_page(props: &CollectionFormProps) -> Html {
         use_load(move || load_form(id.clone(), parent_id.clone()))
     };
     let title = if props.id.is_some() {
-        "Edit Collection"
+        "Edit collection"
     } else {
-        "Add Collection"
+        "Add collection"
     };
 
+    let crumbs = entry_crumbs(
+        Crumb::page("nav.collections", Route::Collections),
+        loader.ready().map_or(&[][..], |data| &data.trail),
+        None,
+        |id| Route::CollectionDetail { id },
+    );
+
     html! {
-        <AppLayout {title}>
+        <AppLayout {title} {crumbs}>
             { loader.view(|data| html! { <CollectionForm data={(*data).clone()} /> }) }
         </AppLayout>
     }
@@ -167,8 +186,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
         let submitting = submitting.clone();
         let error = error.clone();
 
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
+        Callback::from(move |()| {
             submitting.set(true);
             error.set(None);
 
@@ -262,9 +280,9 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
     };
 
     let heading = if saved.is_some() {
-        "Edit Collection"
+        "Edit collection"
     } else {
-        "Add Collection"
+        "Add collection"
     };
     let saved_id = saved.as_ref().map(|c| c.id.as_str());
     let existing_image = saved.as_ref().and_then(|c| c.image.as_ref());
@@ -284,8 +302,29 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
         })
     };
 
+    let on_parent = {
+        let parent_id = parent_id.clone();
+        let collections = data.collections.clone();
+        let visibility = visibility.clone();
+        let is_new = saved.is_none();
+        Callback::from(move |id: String| {
+            if is_new {
+                let parent = collections.iter().find(|c| c.id == id);
+                let parent = parent.map_or("public", |c| &c.visibility).to_string();
+                visibility.edit(move |v| v.follow(&parent));
+            }
+            parent_id.set(id);
+        })
+    };
+    // Back to where the form was opened
+    let cancel_id = saved_id.or(default_parent.map(|parent| parent.id.as_str()));
+    let cancel_route = cancel_id.map_or(Route::Collections, |id| Route::CollectionDetail {
+        id: id.to_string(),
+    });
+
     html! {
         <>
+            <PageHead title={heading} />
             <IfFeature feature={Feature::Scraping}>
                 <ScrapePanel
                     scraper_type="collection"
@@ -295,224 +334,141 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
                 />
             </IfFeature>
             { view_warnings(&data.warnings) }
-            <div class="card">
-                <h1>{ heading }</h1>
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error} test_id="collection-form-error">{ err }</Message>
-                }
-                <form onsubmit={on_submit} data-testid="collection-form">
-                    <div class="form-group">
-                        <label for="collection-title">{"Title"}</label>
-                        <input
-                            id="collection-title"
-                            type="text"
-                            required=true
-                            data-testid="collection-title-input"
-                            value={(*title).clone()}
-                            oninput={{
-                                let title = title.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    title.set(input.value());
-                                })
-                            }}
+            if let Some(ref err) = *error {
+                <SaveError text={err.clone()} test_id="collection-form-error" />
+            }
+            <Form onsubmit={on_submit} test_id="collection-form">
+                <TextField
+                    id="collection-title"
+                    label="Title"
+                    required=true
+                    value={(*title).clone()}
+                    oninput={Callback::from(move |text| title.set(text))}
+                    test_id="collection-title-input"
+                />
+                <DropArea
+                    id="collection-image"
+                    label="Cover"
+                    accept={IMAGE_TYPES}
+                    formats={IMAGE_FORMATS}
+                    current={existing_image.map(|image| format!("/{image}"))}
+                    onfile={{
+                        let image = image.clone();
+                        Callback::from(move |file| image.edit(move |image| image.choose(file)))
+                    }}
+                    test_id="collection-image-input"
+                >
+                    { view_scraped_image(&image, "collection-scraped-image", {
+                        let image = image.clone();
+                        Callback::from(move |()| image.edit(|image| image.set_scraped(None)))
+                    }) }
+                    if existing_image.is_some() {
+                        <Checkbox
+                            label="Delete current image"
+                            checked={*delete_image}
+                            onchange={Callback::from(move |on| delete_image.set(on))}
+                            test_id="collection-delete-image"
                         />
-                    </div>
-
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="collection-parent">{"Parent Collection"}</label>
-                            <select
-                                id="collection-parent"
-                                data-testid="collection-parent-select"
-                                value={(*parent_id).clone()}
-                                onchange={{
-                                    let parent_id = parent_id.clone();
-                                    let collections = data.collections.clone();
-                                    let visibility = visibility.clone();
-                                    let is_new = saved.is_none();
-                                    Callback::from(move |e: Event| {
-                                        let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        let id = sel.value();
-                                        if is_new {
-                                            let parent = collections.iter().find(|c| c.id == id);
-                                            let parent = parent
-                                                .map_or("public", |c| &c.visibility)
-                                                .to_string();
-                                            visibility.edit(move |v| v.follow(&parent));
-                                        }
-                                        parent_id.set(id);
-                                    })
-                                }}
-                            >
-                                <option value="" selected={parent_id.is_empty()}>{"None (root)"}</option>
-                                { unlisted_option(
-                                    parent_id.as_str(),
-                                    data.collections.iter().map(|c| c.id.as_str()),
-                                    UNLISTED_ENTRY,
-                                ) }
-                                { for data.collections.iter().filter(|c| saved_id != Some(c.id.as_str())).map(|c| {
-                                    let cid = c.id.clone();
-                                    let selected = *parent_id == cid;
-                                    html! {
-                                        <option value={cid} selected={selected}>{ &c.title }</option>
-                                    }
-                                }) }
-                            </select>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="collection-visibility">{"Visibility"}</label>
-                            <select
-                                id="collection-visibility"
-                                data-testid="collection-visibility-select"
-                                value={visibility.get().to_string()}
-                                onchange={{
-                                    let visibility = visibility.clone();
-                                    Callback::from(move |e: Event| {
-                                        let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        let chosen = sel.value();
-                                        visibility.edit(move |v| v.choose(chosen));
-                                    })
-                                }}
-                            >
-                                <option value="public" selected={visibility.get() == "public"}>{"Public"}</option>
-                                <option value="internal" selected={visibility.get() == "internal"}>{"Internal"}</option>
-                                <option value="private" selected={visibility.get() == "private"}>{"Private"}</option>
-                            </select>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="collection-display-mode">{"Display Mode"}</label>
-                            <select
-                                id="collection-display-mode"
-                                data-testid="collection-display-mode-select"
-                                value={(*display_mode).clone()}
-                                onchange={{
-                                    let display_mode = display_mode.clone();
-                                    Callback::from(move |e: Event| {
-                                        let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        display_mode.set(sel.value());
-                                    })
-                                }}
-                            >
-                                <option value="grid" selected={*display_mode == "grid"}>{"Grid"}</option>
-                                <option value="list" selected={*display_mode == "list"}>{"List"}</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="collection-color">{"Color (6-char hex)"}</label>
-                            <input
-                                id="collection-color"
-                                type="text"
-                                placeholder="e.g. E3F2FD"
-                                data-testid="collection-color-input"
-                                value={(*color).clone()}
-                                oninput={{
-                                    let color = color.clone();
-                                    Callback::from(move |e: InputEvent| {
-                                        let input: HtmlInputElement = e.target_unchecked_into();
-                                        color.set(input.value());
-                                    })
-                                }}
-                            />
-                        </div>
-
-                        <div class="form-group">
-                            <label for="collection-image">{"Cover Image"}</label>
-                            <input
-                                id="collection-image"
-                                type="file"
-                                accept="image/*"
-                                data-testid="collection-image-input"
-                                onchange={{
-                                    let image = image.clone();
-                                    Callback::from(move |e: Event| {
-                                        let input: HtmlInputElement = e.target_unchecked_into();
-                                        let file = input.files().and_then(|fl| fl.get(0));
-                                        image.edit(move |image| image.choose(file));
-                                    })
-                                }}
-                            />
-                            { view_scraped_image(&image, "collection-scraped-image", {
-                                let image = image.clone();
-                                Callback::from(move |()| image.edit(|image| image.set_scraped(None)))
-                            }) }
-                        </div>
-                        <IfFeature feature={Feature::Templates}>
-                            <div class="form-group">
-                                <label for="collection-template">{"Default Item Template"}</label>
-                                <select
-                                    id="collection-template"
-                                    data-testid="collection-template-select"
-                                    value={(*default_template_id).clone()}
-                                    onchange={{
-                                        let default_template_id = default_template_id.clone();
-                                        Callback::from(move |e: Event| {
-                                            let sel: HtmlSelectElement = e.target_unchecked_into();
-                                            default_template_id.set(sel.value());
-                                        })
-                                    }}
-                                >
-                                    <option value="" selected={default_template_id.is_empty()}>{"None"}</option>
-                                    { unlisted_option(
-                                        default_template_id.as_str(),
-                                        data.templates.iter().map(|t| t.id.as_str()),
-                                        UNLISTED_ENTRY,
-                                    ) }
-                                    { for data.templates.iter().map(|t| {
-                                        let tid = t.id.clone();
-                                        html! {
-                                            <option value={tid.clone()} selected={*default_template_id == tid}>
-                                                { &t.name }
-                                            </option>
-                                        }
-                                    }) }
-                                </select>
-                            </div>
-                        </IfFeature>
-                    </div>
-
-                    if let Some(img) = existing_image {
-                        <div class="form-group">
-                            <img src={format!("/{img}")} alt="Current cover" style="max-width: 120px; border-radius: 6px; display: block; margin-bottom: 0.5rem;" />
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={*delete_image}
-                                    onchange={{
-                                        let delete_image = delete_image.clone();
-                                        Callback::from(move |e: Event| {
-                                            let input: HtmlInputElement = e.target_unchecked_into();
-                                            delete_image.set(input.checked());
-                                        })
-                                    }}
-                                />
-                                {"Delete current image"}
-                            </label>
-                        </div>
                     }
-
-                    <DatumEditor drafts={drafts.clone()} />
-
-                    <div class="form-actions">
-                        <button
-                            type="submit"
-                            class="btn btn-primary"
-                            disabled={*submitting}
-                            data-testid="collection-submit"
+                </DropArea>
+                <div class="g2">
+                    <SelectField
+                        id="collection-parent"
+                        label="Inside"
+                        value={(*parent_id).clone()}
+                        onchange={on_parent}
+                        test_id="collection-parent-select"
+                    >
+                        <option value="" selected={parent_id.is_empty()}>{"No parent collection"}</option>
+                        { unlisted_option(
+                            parent_id.as_str(),
+                            data.collections.iter().map(|c| c.id.as_str()),
+                            UNLISTED_ENTRY,
+                        ) }
+                        { for data.collections.iter().filter(|c| saved_id != Some(c.id.as_str())).map(|c| {
+                            html! {
+                                <option value={c.id.clone()} selected={*parent_id == c.id}>
+                                    { &c.title }
+                                </option>
+                            }
+                        }) }
+                    </SelectField>
+                    <SelectField
+                        id="collection-visibility"
+                        label="Visibility"
+                        value={visibility.get().to_string()}
+                        onchange={{
+                            let visibility = visibility.clone();
+                            Callback::from(move |chosen| visibility.edit(move |v| v.choose(chosen)))
+                        }}
+                        test_id="collection-visibility-select"
+                    >
+                        { visibility_options(visibility.get()) }
+                    </SelectField>
+                    <TextField
+                        id="collection-color"
+                        label="Color"
+                        optional=true
+                        placeholder="3366ff"
+                        help="Six digits from 0 to f, for example 3366ff. It is behind the first letter while there is no cover."
+                        value={(*color).clone()}
+                        oninput={Callback::from(move |text| color.set(text))}
+                        test_id="collection-color-input"
+                    />
+                    <SelectField
+                        id="collection-display-mode"
+                        label="Show items as"
+                        value={(*display_mode).clone()}
+                        onchange={{
+                            let display_mode = display_mode.clone();
+                            Callback::from(move |mode| display_mode.set(mode))
+                        }}
+                        test_id="collection-display-mode-select"
+                    >
+                        <option value="grid" selected={*display_mode == "grid"}>{"Grid"}</option>
+                        <option value="list" selected={*display_mode == "list"}>{"List"}</option>
+                    </SelectField>
+                    <IfFeature feature={Feature::Templates}>
+                        <SelectField
+                            id="collection-template"
+                            label="Template for new items"
+                            optional=true
+                            value={(*default_template_id).clone()}
+                            onchange={{
+                                let default_template_id = default_template_id.clone();
+                                Callback::from(move |id| default_template_id.set(id))
+                            }}
+                            test_id="collection-template-select"
                         >
-                            { if *submitting { "Saving..." } else { "Save Collection" } }
-                        </button>
-                        <Link<Route> to={Route::Collections} classes="btn btn-secondary">
-                            {"Cancel"}
-                        </Link<Route>>
-                    </div>
-                </form>
-            </div>
+                            <option value="" selected={default_template_id.is_empty()}>{"None"}</option>
+                            { unlisted_option(
+                                default_template_id.as_str(),
+                                data.templates.iter().map(|t| t.id.as_str()),
+                                UNLISTED_ENTRY,
+                            ) }
+                            { for data.templates.iter().map(|t| html! {
+                                <option value={t.id.clone()} selected={*default_template_id == t.id}>
+                                    { &t.name }
+                                </option>
+                            }) }
+                        </SelectField>
+                    </IfFeature>
+                </div>
+
+                <DatumEditor title="Fields of the collection" drafts={drafts.clone()} />
+
+                <SaveBar>
+                    <Button
+                        kind={ButtonKind::Main}
+                        submit=true
+                        busy={*submitting}
+                        test_id="collection-submit"
+                    >
+                        { if *submitting { "Saving..." } else { "Save collection" } }
+                    </Button>
+                    <LinkButton to={cancel_route}>{"Cancel"}</LinkButton>
+                </SaveBar>
+            </Form>
         </>
     }
 }

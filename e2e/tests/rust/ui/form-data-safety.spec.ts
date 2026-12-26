@@ -268,9 +268,9 @@ test.describe('@ui-form-safety Forms never lose data that they did not load or c
     });
 
     await page.goto(editPage(item));
-    await page.getByTestId('datum-load-template-select').selectOption({ label: 'Book' });
     const requested = page.waitForRequest(`**${template}/fields?*`);
     await page.getByTestId('datum-load-template-btn').click();
+    await page.getByRole('button', { name: 'Book', exact: true }).click();
     await requested;
     await page.getByTestId('datum-value-1').fill('Signed twice');
     answer();
@@ -359,6 +359,7 @@ test.describe('@ui-form-safety Forms never lose data that they did not load or c
     await page.getByTestId('item-image-input').setInputFiles(png);
     for (const [i, label] of ['Pages', 'Notes'].entries()) {
       await page.getByTestId('datum-add-btn').click();
+      await page.getByTestId('datum-add-text').click();
       await page.getByTestId(`datum-label-${i}`).fill(label);
       await page.getByTestId(`datum-value-${i}`).fill(`${label} value`);
     }

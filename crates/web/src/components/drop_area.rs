@@ -3,6 +3,11 @@ use yew::prelude::*;
 
 use super::icon::Icon;
 
+/// The images that the server accepts, for `accept`.
+pub const IMAGE_TYPES: &str = "image/png,image/jpeg,image/webp,image/avif";
+/// For `formats`.
+pub const IMAGE_FORMATS: &str = "JPEG, PNG, WebP or AVIF";
+
 #[derive(Properties, PartialEq)]
 pub struct DropAreaProps {
     pub id: AttrValue,

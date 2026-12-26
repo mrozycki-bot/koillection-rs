@@ -4,6 +4,7 @@ use js_sys::{Array, Uint8Array};
 use web_sys::{File, FilePropertyBag};
 use yew::prelude::*;
 
+use crate::components::button::Button;
 use crate::components::form_state::Edited;
 use crate::logic::upload_choice::{self, read_data_url};
 
@@ -36,17 +37,16 @@ pub fn view_scraped_image(choice: &UploadChoice, test_id: &str, on_discard: Call
         return Html::default();
     };
     html! {
-        <div data-testid={test_id.to_string()}>
-            <img src={AttrValue::from(preview.clone())} alt="Scraped" style="max-width: 160px; border-radius: 6px; display: block; margin: 0.5rem 0;" />
-            <small class="text-muted">{"This scraped image is uploaded when you save."}</small>
-            <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                data-testid={format!("{test_id}-discard")}
+        <div class="scraped" data-testid={test_id.to_string()}>
+            <img class="cv" src={AttrValue::from(preview.clone())} alt="Scraped" />
+            <small>{"This scraped image is uploaded when you save."}</small>
+            <Button
+                small=true
                 onclick={on_discard.reform(|_: MouseEvent| ())}
+                test_id={format!("{test_id}-discard")}
             >
-                {"Do Not Use"}
-            </button>
+                {"Do not use"}
+            </Button>
         </div>
     }
 }

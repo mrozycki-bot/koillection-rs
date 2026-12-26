@@ -3,7 +3,7 @@
 use web_sys::{HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
-use super::icon::Icon;
+use super::form::{use_field_errors, view_field_error};
 
 /// Ids of the help and the error of the field `id`, for `aria-describedby`.
 fn described_by(id: &str, help: bool, error: bool) -> Option<String> {
@@ -13,6 +13,13 @@ fn described_by(id: &str, help: bool, error: bool) -> Option<String> {
         (false, true) => Some(format!("{id}-help")),
         (false, false) => None,
     }
+}
+
+/// Whether the field shows an error, its own or one of the form around.
+#[hook]
+fn use_has_error(id: &str, own: Option<&AttrValue>) -> bool {
+    let errors = use_field_errors();
+    own.is_some() || errors.get(id).is_some()
 }
 
 #[derive(Properties, PartialEq)]
@@ -34,6 +41,8 @@ pub struct FieldProps {
 #[function_component(Field)]
 pub fn field(props: &FieldProps) -> Html {
     let id = &props.id;
+    let errors = use_field_errors();
+    let error = props.error.as_ref().or(errors.get(id));
     html! {
         <div class="f">
             <div class="lb">
@@ -43,9 +52,7 @@ pub fn field(props: &FieldProps) -> Html {
                 }
             </div>
             { props.children.clone() }
-            if let Some(ref error) = props.error {
-                <p class="err" id={format!("{id}-error")}>{ Icon::Warning }{ error }</p>
-            }
+            { view_field_error(id, error) }
             if let Some(ref help) = props.help {
                 <p class="help" id={format!("{id}-help")}>{ help }</p>
             }
@@ -66,6 +73,9 @@ pub struct TextFieldProps {
     pub required: bool,
     #[prop_or_default]
     pub optional: bool,
+    /// Smallest number, for the kind `number`.
+    #[prop_or_default]
+    pub min: Option<AttrValue>,
     #[prop_or_default]
     pub placeholder: Option<AttrValue>,
     #[prop_or_default]
@@ -80,8 +90,9 @@ pub struct TextFieldProps {
 
 #[function_component(TextField)]
 pub fn text_field(props: &TextFieldProps) -> Html {
-    let describedby = described_by(&props.id, props.help.is_some(), props.error.is_some());
-    let invalid = props.error.is_some().then_some("true");
+    let has_error = use_has_error(&props.id, props.error.as_ref());
+    let describedby = described_by(&props.id, props.help.is_some(), has_error);
+    let invalid = has_error.then_some("true");
     let control = if props.kind == "textarea" {
         html! {
             <textarea
@@ -102,6 +113,7 @@ pub fn text_field(props: &TextFieldProps) -> Html {
             <input
                 id={props.id.clone()}
                 type={props.kind.clone()}
+                min={props.min.clone()}
                 required={props.required}
                 placeholder={props.placeholder.clone()}
                 autocomplete={props.autocomplete.clone()}
@@ -138,6 +150,8 @@ pub struct SelectFieldProps {
     /// value that is set before its options exist.
     pub children: Html,
     #[prop_or_default]
+    pub required: bool,
+    #[prop_or_default]
     pub optional: bool,
     #[prop_or_default]
     pub help: Option<AttrValue>,
@@ -149,6 +163,7 @@ pub struct SelectFieldProps {
 
 #[function_component(SelectField)]
 pub fn select_field(props: &SelectFieldProps) -> Html {
+    let has_error = use_has_error(&props.id, props.error.as_ref());
     html! {
         <Field
             id={props.id.clone()}
@@ -159,8 +174,9 @@ pub fn select_field(props: &SelectFieldProps) -> Html {
         >
             <select
                 id={props.id.clone()}
-                aria-describedby={described_by(&props.id, props.help.is_some(), props.error.is_some())}
-                aria-invalid={props.error.is_some().then_some("true")}
+                required={props.required}
+                aria-describedby={described_by(&props.id, props.help.is_some(), has_error)}
+                aria-invalid={has_error.then_some("true")}
                 data-testid={props.test_id.clone()}
                 value={props.value.clone()}
                 onchange={props.onchange.reform(|e: Event| {

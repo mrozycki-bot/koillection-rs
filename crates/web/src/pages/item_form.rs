@@ -1,29 +1,36 @@
 use koillection_shared::{
-    extract_id_from_iri, CollectionDto, Feature, ItemAutocompleteItem, ItemDto, ScrapeResultDto,
-    TagAutocompleteItem, TagCreateRequest,
+    extract_id_from_iri, BreadcrumbItem, CollectionDto, Feature, ItemAutocompleteItem, ItemDto,
+    ScrapeResultDto, TagAutocompleteItem, TagCreateRequest,
 };
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement, KeyboardEvent};
+use web_sys::{HtmlInputElement, KeyboardEvent};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{Button, ButtonKind, LinkButton};
 use crate::components::datum_editor::{
     apply_scraped, save_drafts, DataOwner, DatumEditor, DraftList,
 };
+use crate::components::drop_area::{DropArea, IMAGE_FORMATS, IMAGE_TYPES};
 use crate::components::features::{use_feature, IfFeature};
+use crate::components::field::{
+    visibility_options, Checkbox, Field, SaveBar, SelectField, TextField,
+};
+use crate::components::form::{Form, SaveError};
 use crate::components::form_state::{
     image_error, list_or_warning, unlisted_option, use_edited, use_load, use_page_open,
     view_warnings, Edited, UNLISTED_ENTRY,
 };
 use crate::components::layout::AppLayout;
 use crate::components::marks::Chip;
+use crate::components::page_head::PageHead;
 use crate::components::scrape_panel::ScrapePanel;
 use crate::components::scraped_image::{view_scraped_image, UploadChoice};
-use crate::components::states::{Message, MessageKind};
 use crate::logic::datum_draft::NewField;
 use crate::logic::item_changes::{ItemInput, SavedItem};
 use crate::logic::new_visibility::NewVisibility;
+use crate::navigation::{entry_crumbs, Crumb};
 use crate::router::Route;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -58,6 +65,8 @@ struct ItemFormData {
     related: Vec<SelectedRelatedItem>,
     drafts: DraftList,
     collections: Vec<CollectionDto>,
+    /// The pages above the form.
+    trail: Vec<BreadcrumbItem>,
     warnings: Vec<String>,
 }
 
@@ -138,6 +147,10 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
                     (None, Some(id)) => prepare_item(&id).await?,
                     (None, None) => ItemFormData::default(),
                 };
+                // Without the names, there is still the link to all collections
+                if let Ok(trail) = api::fetch_collection_breadcrumbs(&data.collection_id).await {
+                    data.trail = trail;
+                }
                 data.collections = list_or_warning(
                     api::fetch_all_collections().await,
                     "collections",
@@ -148,13 +161,28 @@ pub fn item_form_page(props: &ItemFormProps) -> Html {
         })
     };
     let title = if props.item_id.is_some() {
-        "Edit Item"
+        "Edit item"
     } else {
-        "Add Item"
+        "Add item"
     };
 
+    let ready = loader.ready();
+    let mut crumbs = entry_crumbs(
+        Crumb::page("nav.collections", Route::Collections),
+        ready.map_or(&[][..], |data| &data.trail),
+        None,
+        |id| Route::CollectionDetail { id },
+    );
+    if let Some(saved) = ready.and_then(|data| data.saved.as_ref()) {
+        let id = saved.item.id.clone();
+        crumbs.push(Crumb::entry(
+            saved.item.name.clone(),
+            Route::ItemDetail { id },
+        ));
+    }
+
     html! {
-        <AppLayout {title}>
+        <AppLayout {title} {crumbs}>
             { loader.view(|data| html! { <ItemForm data={(*data).clone()} /> }) }
         </AppLayout>
     }
@@ -243,8 +271,7 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
         let submitting = submitting.clone();
         let error = error.clone();
 
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
+        Callback::from(move |()| {
             submitting.set(true);
             error.set(None);
 
@@ -319,13 +346,16 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
     };
 
     let heading = if saved.is_some() {
-        "Edit Item"
+        "Edit item"
     } else {
-        "Add Item"
+        "Add item"
     };
     let item_id = saved.as_ref().map(|saved| saved.item.id.clone());
     let existing_image = saved.as_ref().and_then(|saved| saved.item.image.as_ref());
-    let cancel_route = if !collection_id.is_empty() {
+    // Back to where the form was opened
+    let cancel_route = if let Some(ref id) = item_id {
+        Route::ItemDetail { id: id.clone() }
+    } else if !collection_id.is_empty() {
         Route::CollectionDetail {
             id: (*collection_id).clone(),
         }
@@ -379,8 +409,201 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
         })
     };
 
+    let on_collection = {
+        let collection_id = collection_id.clone();
+        let collections = data.collections.clone();
+        let visibility = visibility.clone();
+        let is_new = saved.is_none();
+        Callback::from(move |id: String| {
+            let parent = collections.iter().find(|c| c.id == id);
+            if let Some(parent) = parent.filter(|_| is_new) {
+                let parent = parent.visibility.clone();
+                visibility.edit(move |v| v.follow(&parent));
+            }
+            collection_id.set(id);
+        })
+    };
+
+    let on_tag_query = {
+        let tag_query = tag_query.clone();
+        let tag_suggestions = tag_suggestions.clone();
+        Callback::from(move |text: String| {
+            tag_query.set(text.clone());
+            let tag_suggestions = tag_suggestions.clone();
+            if text.trim().is_empty() {
+                tag_suggestions.set(Vec::new());
+            } else {
+                spawn_local(async move {
+                    if let Ok(found) = api::autocomplete_tags(text.trim()).await {
+                        tag_suggestions.set(found);
+                    }
+                });
+            }
+        })
+    };
+    let view_tags = || {
+        let on_enter = add_typed_tag.clone();
+        html! {
+            <Field id="item-tags-input" label="Tags" optional=true>
+                if !selected_tags.is_empty() {
+                    <div class="chips" data-testid="item-selected-tags">
+                        { for selected_tags.iter().map(|t| {
+                            let tag = t.clone();
+                            let selected_tags = selected_tags.clone();
+                            html! {
+                                <Chip
+                                    key={t.label.clone()}
+                                    name={t.label.clone()}
+                                    on_remove={Callback::from(move |()| {
+                                        let tag = tag.clone();
+                                        selected_tags.edit(move |tags| tags.retain(|t| *t != tag));
+                                    })}
+                                >
+                                    { &t.label }
+                                </Chip>
+                            }
+                        }) }
+                    </div>
+                }
+                <div class="with-button">
+                    <input
+                        id="item-tags-input"
+                        type="text"
+                        autocomplete="off"
+                        placeholder="Type to find or create a tag"
+                        data-testid="item-tags-input"
+                        value={(*tag_query).clone()}
+                        oninput={on_tag_query.reform(|e: InputEvent| {
+                            e.target_unchecked_into::<HtmlInputElement>().value()
+                        })}
+                        onkeydown={Callback::from(move |e: KeyboardEvent| {
+                            if e.key() == "Enter" {
+                                e.prevent_default();
+                                on_enter.emit(());
+                            }
+                        })}
+                    />
+                    <Button
+                        onclick={add_typed_tag.reform(|_: MouseEvent| ())}
+                        test_id="item-tags-add-btn"
+                    >
+                        {"Add"}
+                    </Button>
+                </div>
+                if !tag_suggestions.is_empty() {
+                    <div class="suggestions" data-testid="item-tag-suggestions">
+                        { for tag_suggestions.iter().map(|s| {
+                            let tag = SelectedTag {
+                                id: Some(s.id.clone()),
+                                label: s.label.clone(),
+                            };
+                            html! {
+                                <Button
+                                    key={s.id.clone()}
+                                    small=true
+                                    onclick={add_tag.reform(move |_: MouseEvent| tag.clone())}
+                                >
+                                    { &s.label }
+                                </Button>
+                            }
+                        }) }
+                    </div>
+                }
+            </Field>
+        }
+    };
+
+    let on_related_query = {
+        let related_query = related_query.clone();
+        let related_suggestions = related_suggestions.clone();
+        let self_id = item_id.clone();
+        Callback::from(move |e: InputEvent| {
+            let text = e.target_unchecked_into::<HtmlInputElement>().value();
+            related_query.set(text.clone());
+            let related_suggestions = related_suggestions.clone();
+            let self_id = self_id.clone();
+            if text.trim().is_empty() {
+                related_suggestions.set(Vec::new());
+            } else {
+                spawn_local(async move {
+                    if let Ok(mut found) = api::autocomplete_items(text.trim()).await {
+                        found.retain(|i| self_id.as_deref() != Some(i.id.as_str()));
+                        related_suggestions.set(found);
+                    }
+                });
+            }
+        })
+    };
+    let view_related = || {
+        html! {
+            <Field id="item-related-input" label="Related items" optional=true>
+                if !selected_related.is_empty() {
+                    <div class="chips" data-testid="item-selected-related">
+                        { for selected_related.iter().map(|r| {
+                            let id = r.id.clone();
+                            let selected_related = selected_related.clone();
+                            html! {
+                                <Chip
+                                    key={r.id.clone()}
+                                    name={r.name.clone()}
+                                    on_remove={Callback::from(move |()| {
+                                        let mut next = (*selected_related).clone();
+                                        next.retain(|r| r.id != id);
+                                        selected_related.set(next);
+                                    })}
+                                >
+                                    { &r.name }
+                                </Chip>
+                            }
+                        }) }
+                    </div>
+                }
+                <input
+                    id="item-related-input"
+                    type="text"
+                    autocomplete="off"
+                    placeholder="Type to find an item"
+                    data-testid="item-related-input"
+                    value={(*related_query).clone()}
+                    oninput={on_related_query}
+                />
+                if !related_suggestions.is_empty() {
+                    <div class="suggestions" data-testid="item-related-suggestions">
+                        { for related_suggestions.iter().map(|s| {
+                            let found = SelectedRelatedItem {
+                                id: s.id.clone(),
+                                name: s.name.clone(),
+                            };
+                            let selected_related = selected_related.clone();
+                            let related_query = related_query.clone();
+                            let related_suggestions = related_suggestions.clone();
+                            html! {
+                                <Button
+                                    key={s.id.clone()}
+                                    small=true
+                                    onclick={Callback::from(move |_: MouseEvent| {
+                                        let mut next = (*selected_related).clone();
+                                        if !next.iter().any(|r| r.id == found.id) {
+                                            next.push(found.clone());
+                                            selected_related.set(next);
+                                        }
+                                        related_query.set(String::new());
+                                        related_suggestions.set(Vec::new());
+                                    })}
+                                >
+                                    { &s.name }
+                                </Button>
+                            }
+                        }) }
+                    </div>
+                }
+            </Field>
+        }
+    };
+
     html! {
         <>
+            <PageHead title={heading} />
             <IfFeature feature={Feature::Scraping}>
                 <ScrapePanel
                     scraper_type="item"
@@ -390,365 +613,121 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
                 />
             </IfFeature>
             { view_warnings(&data.warnings) }
-            <div class="card">
-                <h1>{ heading }</h1>
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error} test_id="item-form-error">{ err }</Message>
-                }
-                <form onsubmit={on_submit} data-testid="item-form">
-                    <div class="form-group">
-                        <label for="item-name">{"Name"}</label>
-                        <input
-                            id="item-name"
-                            type="text"
-                            required=true
-                            data-testid="item-name-input"
-                            value={(*name).clone()}
-                            oninput={{
-                                let name = name.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    name.set(input.value());
-                                })
-                            }}
+            if let Some(ref err) = *error {
+                <SaveError text={err.clone()} test_id="item-form-error" />
+            }
+            <Form onsubmit={on_submit} test_id="item-form">
+                <TextField
+                    id="item-name"
+                    label="Name"
+                    required=true
+                    value={(*name).clone()}
+                    oninput={Callback::from(move |text| name.set(text))}
+                    test_id="item-name-input"
+                />
+                <DropArea
+                    id="item-image"
+                    label="Image"
+                    accept={IMAGE_TYPES}
+                    formats={IMAGE_FORMATS}
+                    current={existing_image.map(|image| format!("/{image}"))}
+                    onfile={{
+                        let image = image.clone();
+                        Callback::from(move |file| image.edit(move |image| image.choose(file)))
+                    }}
+                    test_id="item-image-input"
+                >
+                    { view_scraped_image(&image, "item-scraped-image", {
+                        let image = image.clone();
+                        Callback::from(move |()| image.edit(|image| image.set_scraped(None)))
+                    }) }
+                    if existing_image.is_some() {
+                        <Checkbox
+                            label="Delete current image"
+                            checked={*delete_image}
+                            onchange={Callback::from(move |on| delete_image.set(on))}
+                            test_id="item-delete-image"
                         />
-                    </div>
-
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="item-quantity">{"Quantity"}</label>
-                            <input
-                                id="item-quantity"
-                                type="number"
-                                min="1"
-                                required=true
-                                data-testid="item-quantity-input"
-                                value={(*quantity).clone()}
-                                oninput={{
-                                    let quantity = quantity.clone();
-                                    Callback::from(move |e: InputEvent| {
-                                        let input: HtmlInputElement = e.target_unchecked_into();
-                                        quantity.set(input.value());
-                                    })
-                                }}
-                            />
-                        </div>
-
-                        <div class="form-group">
-                            <label for="item-collection">{"Collection"}</label>
-                            <select
-                                id="item-collection"
-                                required=true
-                                data-testid="item-collection-select"
-                                value={(*collection_id).clone()}
-                                onchange={{
-                                    let collection_id = collection_id.clone();
-                                    let collections = data.collections.clone();
-                                    let visibility = visibility.clone();
-                                    let is_new = saved.is_none();
-                                    Callback::from(move |e: Event| {
-                                        let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        let id = sel.value();
-                                        let parent = collections.iter().find(|c| c.id == id);
-                                        if let Some(parent) = parent.filter(|_| is_new) {
-                                            let parent = parent.visibility.clone();
-                                            visibility.edit(move |v| v.follow(&parent));
-                                        }
-                                        collection_id.set(id);
-                                    })
-                                }}
-                            >
-                                <option value="" disabled=true selected={collection_id.is_empty()}>{"Select a collection"}</option>
-                                { unlisted_option(
-                                    collection_id.as_str(),
-                                    data.collections.iter().map(|c| c.id.as_str()),
-                                    UNLISTED_ENTRY,
-                                ) }
-                                { for data.collections.iter().map(|c| {
-                                    let cid = c.id.clone();
-                                    let selected = *collection_id == cid;
-                                    html! {
-                                        <option value={cid} selected={selected}>{ &c.title }</option>
-                                    }
-                                }) }
-                            </select>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="item-visibility">{"Visibility"}</label>
-                            <select
-                                id="item-visibility"
-                                data-testid="item-visibility-select"
-                                value={visibility.get().to_string()}
-                                onchange={{
-                                    let visibility = visibility.clone();
-                                    Callback::from(move |e: Event| {
-                                        let sel: HtmlSelectElement = e.target_unchecked_into();
-                                        let chosen = sel.value();
-                                        visibility.edit(move |v| v.choose(chosen));
-                                    })
-                                }}
-                            >
-                                <option value="public" selected={visibility.get() == "public"}>{"Public"}</option>
-                                <option value="internal" selected={visibility.get() == "internal"}>{"Internal"}</option>
-                                <option value="private" selected={visibility.get() == "private"}>{"Private"}</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="item-description">{"Description"}</label>
-                        <textarea
-                            id="item-description"
-                            rows="4"
-                            data-testid="item-description-input"
-                            value={(*description).clone()}
-                            oninput={{
-                                let description = description.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let ta: HtmlTextAreaElement = e.target_unchecked_into();
-                                    description.set(ta.value());
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div class="form-group">
-                        <label for="item-image">{"Image"}</label>
-                        <input
-                            id="item-image"
-                            type="file"
-                            accept="image/*"
-                            data-testid="item-image-input"
-                            onchange={{
-                                let image = image.clone();
-                                Callback::from(move |e: Event| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    let file = input.files().and_then(|fl| fl.get(0));
-                                    image.edit(move |image| image.choose(file));
-                                })
-                            }}
-                        />
-                        { view_scraped_image(&image, "item-scraped-image", {
-                            let image = image.clone();
-                            Callback::from(move |()| image.edit(|image| image.set_scraped(None)))
-                        }) }
-                    </div>
-
-                    if let Some(img) = existing_image {
-                        <div class="form-group">
-                            <img src={format!("/{img}")} alt="Current item" style="max-width: 160px; border-radius: 6px; display: block; margin-bottom: 0.5rem;" />
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={*delete_image}
-                                    onchange={{
-                                        let delete_image = delete_image.clone();
-                                        Callback::from(move |e: Event| {
-                                            let input: HtmlInputElement = e.target_unchecked_into();
-                                            delete_image.set(input.checked());
-                                        })
-                                    }}
-                                />
-                                {"Delete current image"}
-                            </label>
-                        </div>
                     }
-
-                    if tags_enabled {
-                        <div class="form-group">
-                            <label for="item-tags-input">{"Tags"}</label>
-                            <div style="display:flex;gap:0.5rem;">
-                                <input
-                                    id="item-tags-input"
-                                    type="text"
-                                    placeholder="Type tag name to search or create..."
-                                    data-testid="item-tags-input"
-                                    value={(*tag_query).clone()}
-                                    oninput={{
-                                        let tag_query = tag_query.clone();
-                                        let tag_suggestions = tag_suggestions.clone();
-                                        Callback::from(move |e: InputEvent| {
-                                            let input: HtmlInputElement = e.target_unchecked_into();
-                                            let val = input.value();
-                                            tag_query.set(val.clone());
-                                            let tag_suggestions = tag_suggestions.clone();
-                                            if val.trim().is_empty() {
-                                                tag_suggestions.set(Vec::new());
-                                            } else {
-                                                spawn_local(async move {
-                                                    if let Ok(found) = api::autocomplete_tags(val.trim()).await {
-                                                        tag_suggestions.set(found);
-                                                    }
-                                                });
-                                            }
-                                        })
-                                    }}
-                                    onkeydown={{
-                                        let add_typed_tag = add_typed_tag.clone();
-                                        Callback::from(move |e: KeyboardEvent| {
-                                            if e.key() == "Enter" {
-                                                e.prevent_default();
-                                                add_typed_tag.emit(());
-                                            }
-                                        })
-                                    }}
-                                />
-                                <button
-                                    type="button"
-                                    class="btn btn-secondary"
-                                    data-testid="item-tags-add-btn"
-                                    onclick={add_typed_tag.reform(|_: MouseEvent| ())}
-                                >
-                                    {"Add"}
-                                </button>
-                            </div>
-                            if !tag_suggestions.is_empty() {
-                                <div style="display:flex;flex-wrap:wrap;gap:0.25rem;margin-top:0.35rem;" data-testid="item-tag-suggestions">
-                                    { for tag_suggestions.iter().map(|s| {
-                                        let tag = SelectedTag {
-                                            id: Some(s.id.clone()),
-                                            label: s.label.clone(),
-                                        };
-                                        html! {
-                                            <button
-                                                type="button"
-                                                class="btn btn-secondary btn-sm"
-                                                onclick={add_tag.reform(move |_: MouseEvent| tag.clone())}
-                                            >
-                                                { &s.label }
-                                            </button>
-                                        }
-                                    }) }
-                                </div>
-                            }
-                            if !selected_tags.is_empty() {
-                                <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.5rem;" data-testid="item-selected-tags">
-                                    { for selected_tags.iter().map(|t| {
-                                        let tag = t.clone();
-                                        let selected_tags = selected_tags.clone();
-                                        html! {
-                                            <Chip
-                                                name={t.label.clone()}
-                                                on_remove={Callback::from(move |()| {
-                                                    let tag = tag.clone();
-                                                    selected_tags.edit(move |tags| tags.retain(|t| *t != tag));
-                                                })}
-                                            >
-                                                { &t.label }
-                                            </Chip>
-                                        }
-                                    }) }
-                                </div>
-                            }
-                        </div>
-                    }
-
-                    <div class="form-group">
-                        <label for="item-related-input">{"Related Items"}</label>
-                        <input
-                            id="item-related-input"
-                            type="text"
-                            placeholder="Search items to link..."
-                            data-testid="item-related-input"
-                            value={(*related_query).clone()}
-                            oninput={{
-                                let related_query = related_query.clone();
-                                let related_suggestions = related_suggestions.clone();
-                                let self_id = item_id.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    let val = input.value();
-                                    related_query.set(val.clone());
-                                    let related_suggestions = related_suggestions.clone();
-                                    let self_id = self_id.clone();
-                                    if val.trim().is_empty() {
-                                        related_suggestions.set(Vec::new());
-                                    } else {
-                                        spawn_local(async move {
-                                            if let Ok(found) = api::autocomplete_items(val.trim()).await {
-                                                let filtered: Vec<_> = found
-                                                    .into_iter()
-                                                    .filter(|i| self_id.as_deref() != Some(i.id.as_str()))
-                                                    .collect();
-                                                related_suggestions.set(filtered);
-                                            }
-                                        });
-                                    }
-                                })
-                            }}
-                        />
-                        if !related_suggestions.is_empty() {
-                            <div style="display:flex;flex-wrap:wrap;gap:0.25rem;margin-top:0.35rem;" data-testid="item-related-suggestions">
-                                { for related_suggestions.iter().map(|s| {
-                                    let sid = s.id.clone();
-                                    let sname = s.name.clone();
-                                    let selected_related = selected_related.clone();
-                                    let related_query = related_query.clone();
-                                    let related_suggestions = related_suggestions.clone();
-                                    html! {
-                                        <button
-                                            type="button"
-                                            class="btn btn-secondary btn-sm"
-                                            onclick={Callback::from(move |_| {
-                                                let mut next = (*selected_related).clone();
-                                                if !next.iter().any(|r| r.id == sid) {
-                                                    next.push(SelectedRelatedItem { id: sid.clone(), name: sname.clone() });
-                                                    selected_related.set(next);
-                                                }
-                                                related_query.set(String::new());
-                                                related_suggestions.set(Vec::new());
-                                            })}
-                                        >
-                                            { &s.name }
-                                        </button>
-                                    }
-                                }) }
-                            </div>
-                        }
-                        if !selected_related.is_empty() {
-                            <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.5rem;" data-testid="item-selected-related">
-                                { for selected_related.iter().enumerate().map(|(idx, r)| {
-                                    let selected_related = selected_related.clone();
-                                    html! {
-                                        <Chip
-                                            name={r.name.clone()}
-                                            on_remove={Callback::from(move |()| {
-                                                let mut next = (*selected_related).clone();
-                                                if idx < next.len() {
-                                                    next.remove(idx);
-                                                    selected_related.set(next);
-                                                }
-                                            })}
-                                        >
-                                            { &r.name }
-                                        </Chip>
-                                    }
-                                }) }
-                            </div>
-                        }
-                    </div>
-
-                    <DatumEditor
-                        drafts={drafts.clone()}
-                        collection_id_for_suggestions={Some((*collection_id).clone())}
+                </DropArea>
+                <div class="g3">
+                    <TextField
+                        id="item-quantity"
+                        label="Quantity"
+                        kind="number"
+                        min="1"
+                        required=true
+                        value={(*quantity).clone()}
+                        oninput={Callback::from(move |text| quantity.set(text))}
+                        test_id="item-quantity-input"
                     />
+                    <SelectField
+                        id="item-visibility"
+                        label="Visibility"
+                        value={visibility.get().to_string()}
+                        onchange={{
+                            let visibility = visibility.clone();
+                            Callback::from(move |chosen| visibility.edit(move |v| v.choose(chosen)))
+                        }}
+                        test_id="item-visibility-select"
+                    >
+                        { visibility_options(visibility.get()) }
+                    </SelectField>
+                    <SelectField
+                        id="item-collection"
+                        label="Collection"
+                        required=true
+                        value={(*collection_id).clone()}
+                        onchange={on_collection}
+                        test_id="item-collection-select"
+                    >
+                        <option value="" disabled=true selected={collection_id.is_empty()}>
+                            {"Select a collection"}
+                        </option>
+                        { unlisted_option(
+                            collection_id.as_str(),
+                            data.collections.iter().map(|c| c.id.as_str()),
+                            UNLISTED_ENTRY,
+                        ) }
+                        { for data.collections.iter().map(|c| html! {
+                            <option value={c.id.clone()} selected={*collection_id == c.id}>
+                                { &c.title }
+                            </option>
+                        }) }
+                    </SelectField>
+                </div>
+                <TextField
+                    id="item-description"
+                    label="Description"
+                    kind="textarea"
+                    optional=true
+                    value={(*description).clone()}
+                    oninput={Callback::from(move |text| description.set(text))}
+                    test_id="item-description-input"
+                />
+                if tags_enabled {
+                    { view_tags() }
+                }
+                { view_related() }
 
-                    <div class="form-actions">
-                        <button
-                            type="submit"
-                            class="btn btn-primary"
-                            disabled={*submitting}
-                            data-testid="item-submit"
-                        >
-                            { if *submitting { "Saving..." } else { "Save Item" } }
-                        </button>
-                        <Link<Route> to={cancel_route} classes="btn btn-secondary">
-                            {"Cancel"}
-                        </Link<Route>>
-                    </div>
-                </form>
-            </div>
+                <DatumEditor
+                    title="Fields"
+                    drafts={drafts.clone()}
+                    collection_id_for_suggestions={Some((*collection_id).clone())}
+                />
+
+                <SaveBar>
+                    <Button
+                        kind={ButtonKind::Main}
+                        submit=true
+                        busy={*submitting}
+                        test_id="item-submit"
+                    >
+                        { if *submitting { "Saving..." } else { "Save item" } }
+                    </Button>
+                    <LinkButton to={cancel_route}>{"Cancel"}</LinkButton>
+                </SaveBar>
+            </Form>
         </>
     }
 }
