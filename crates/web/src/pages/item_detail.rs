@@ -5,7 +5,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
-use crate::components::button::{ButtonKind, LinkButton};
+use crate::components::button::{Button, ButtonKind, LinkButton};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::entry_grid::{view_cover, view_item_grid};
 use crate::components::features::IfFeature;
@@ -14,6 +14,7 @@ use crate::components::form_state::{list_or_warning, view_warnings};
 use crate::components::icon::Icon;
 use crate::components::item_links::ItemLinks;
 use crate::components::layout::AppLayout;
+use crate::components::lend_dialog::{LendDialog, ToLend};
 use crate::components::markdown::Markdown;
 use crate::components::marks::view_visibility;
 use crate::components::menu::Menu;
@@ -215,6 +216,9 @@ fn item_view(props: &ItemViewProps) -> Html {
     } = props;
     let formats = use_formats();
     let shown = use_state(|| None::<usize>);
+    let to_lend = use_state(|| None::<ToLend>);
+    // How often it was lent since the page is open
+    let lent = use_state(|| 0u32);
     let on_show = {
         let shown = shown.clone();
         Callback::from(move |index| shown.set(index))
@@ -250,6 +254,22 @@ fn item_view(props: &ItemViewProps) -> Html {
         html! { <span data-testid="item-quantity">{ copies }</span> },
         view_visibility(&item.final_visibility),
     ];
+    let on_lend = {
+        let to_lend = to_lend.clone();
+        let item = ToLend {
+            id: item.id.clone(),
+            name: item.name.clone().into(),
+        };
+        Callback::from(move |_: MouseEvent| to_lend.set(Some(item.clone())))
+    };
+    let on_lend_close = {
+        let to_lend = to_lend.clone();
+        Callback::from(move |()| to_lend.set(None))
+    };
+    let on_lent = {
+        let lent = lent.clone();
+        Callback::from(move |_: String| lent.set(*lent + 1))
+    };
     let source = item.scraped_from_url.as_deref().and_then(safe_url);
     html! {
         <div class="entry-page">
@@ -265,13 +285,9 @@ fn item_view(props: &ItemViewProps) -> Html {
                         {"Edit"}
                     </LinkButton>
                     <IfFeature feature={Feature::Loans}>
-                        <LinkButton
-                            to={Route::ItemLoan { id: item.id.clone() }}
-                            icon={Icon::Swap}
-                            test_id="lend-item-btn"
-                        >
+                        <Button icon={Icon::Swap} onclick={on_lend} test_id="lend-item-btn">
                             {"Lend"}
-                        </LinkButton>
+                        </Button>
                     </IfFeature>
                     <Menu
                         label={html! { <>{ Icon::More }<span class="sr">{"More actions"}</span></> }}
@@ -288,7 +304,8 @@ fn item_view(props: &ItemViewProps) -> Html {
                     </Menu>
                 </PageHead>
                 <IfFeature feature={Feature::Loans}>
-                    <OpenLoans item_id={item.id.clone()} />
+                    <OpenLoans item_id={item.id.clone()} lent={*lent} />
+                    <LendDialog item={(*to_lend).clone()} on_close={on_lend_close} {on_lent} />
                 </IfFeature>
                 if let Some(ref description) = item.description {
                     <div class="about-text" data-testid="item-description">

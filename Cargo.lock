@@ -2163,6 +2163,7 @@ name = "koillection-web"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "futures-util",
  "gloo-events 0.2.0",
  "gloo-net 0.6.0",
  "gloo-storage 0.3.0",

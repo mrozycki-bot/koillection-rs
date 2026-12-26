@@ -319,6 +319,14 @@ pub fn fetch_collection_items(
     )
 }
 
+/// Like [`fetch_collection_items`], but without columns and loans.
+pub fn fetch_bare_collection_items(
+    id: &str,
+    page: usize,
+) -> impl Future<Output = Result<Page<ItemDto>, String>> {
+    get_page(format!("/api/collections/{id}/items"), page, PAGE_SIZE)
+}
+
 pub async fn fetch_all_counters() -> Result<CollectionCountersDto, String> {
     get_json("/api/collections/counters").await
 }

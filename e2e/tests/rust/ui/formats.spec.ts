@@ -117,7 +117,10 @@ test.describe("@ui-formats Values follow the user's settings", () => {
     await logIn(page);
 
     await page.goto('/history');
-    await expect(page.getByTestId('history-row').first()).toContainText('08/03/2026 20:04:05');
+    await expect(page.getByTestId('history-day').getByRole('heading')).toHaveText('08/03/2026');
+    const time = page.getByTestId('history-row').first().getByRole('time');
+    await expect(time).toHaveText('20:04');
+    await expect(time).toHaveAttribute('title', '08/03/2026 20:04:05');
     await page.goto('/inventories');
     await expect(page.getByTestId('inventory-row')).toContainText('08/03/2026');
     await page.goto('/loans');
@@ -318,7 +321,10 @@ test.describe("@ui-formats Values follow the user's settings", () => {
     await expect(valueOf(page, date)).toHaveText('last summer');
     await expect(valueOf(page, country)).toHaveText('France');
     await page.goto('/history');
-    await expect(page.getByTestId('history-row').first()).toContainText('2026-03-09 03:04:05');
+    await expect(page.getByTestId('history-row').first().getByRole('time')).toHaveAttribute(
+      'title',
+      '2026-03-09 03:04:05'
+    );
     await page.goto(`${pageOf(item)}/edit`);
     await expect(page.getByTestId('datum-value-3').locator('option')).toHaveCount(251);
   });

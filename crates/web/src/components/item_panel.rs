@@ -12,7 +12,6 @@ use super::page_task::spawn_page_task;
 use super::states::{Message, MessageKind};
 use super::tag_chips::TagChips;
 use crate::api;
-use crate::router::Route;
 
 /// Someone who walks through the rows with the keyboard does not need the details of each.
 const PAUSE_MS: u32 = 250;
@@ -22,6 +21,8 @@ type Details = (Vec<DatumDto>, Vec<TagDto>);
 #[derive(Properties, PartialEq)]
 pub struct ItemPanelProps {
     pub row: EntryRow,
+    /// Asks who gets an item.
+    pub on_lend: Callback<EntryRow>,
 }
 
 /// The selected item next to a list.
@@ -79,9 +80,15 @@ pub fn item_panel(props: &ItemPanelProps) -> Html {
                 </LinkButton>
                 <LinkButton to={row.edit_route.clone()} small=true>{"Edit"}</LinkButton>
                 if show_loans {
-                    <LinkButton to={Route::ItemLoan { id: row.id.clone() }} small=true>
+                    <Button
+                        small=true
+                        onclick={
+                            let row = row.clone();
+                            props.on_lend.reform(move |_: MouseEvent| row.clone())
+                        }
+                    >
                         {"Lend"}
-                    </LinkButton>
+                    </Button>
                 }
             </div>
             { view_details() }

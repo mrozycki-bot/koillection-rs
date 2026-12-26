@@ -15,6 +15,9 @@ pub struct MenuProps {
     /// Opens towards the right, for a button at the left edge.
     #[prop_or_default]
     pub from_left: bool,
+    /// Stays open when an entry is clicked, for several choices at once.
+    #[prop_or_default]
+    pub stays_open: bool,
     #[prop_or_default]
     pub test_id: Option<AttrValue>,
 }
@@ -130,7 +133,11 @@ pub fn menu(props: &MenuProps) -> Html {
                 { props.label.clone() }
             </button>
             if *open {
-                <div ref={list_ref} class="menu-list" onclick={close}>{ props.children.clone() }</div>
+                <div
+                    ref={list_ref}
+                    class="menu-list"
+                    onclick={(!props.stays_open).then_some(close)}
+                >{ props.children.clone() }</div>
             }
         </div>
     }

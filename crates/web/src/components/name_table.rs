@@ -11,6 +11,9 @@ pub struct NameTableProps {
     /// Label of the first column.
     #[prop_or("Name")]
     pub name: &'static str,
+    /// Whether the rows start with a cell `im`.
+    #[prop_or_default]
+    pub pictures: bool,
     /// Whether the last cell of each row is a [`view_row_menu`].
     #[prop_or(true)]
     pub actions: bool,
@@ -21,14 +24,17 @@ pub struct NameTableProps {
     pub test_id: Option<AttrValue>,
 }
 
-/// A table whose rows start with a name instead of a picture.
+/// A table for entries that have nothing in common with items and collections.
 #[function_component(NameTable)]
 pub fn name_table(props: &NameTableProps) -> Html {
     html! {
         <div class="scroll">
-            <table class="entries names" data-testid={props.test_id.clone()}>
+            <table class={classes!("entries", (!props.pictures).then_some("names"))} data-testid={props.test_id.clone()}>
                 <thead>
                     <tr>
+                        if props.pictures {
+                            <th class="im"><span class="sr">{"Picture"}</span></th>
+                        }
                         <th class="nm">{ props.name }</th>
                         { for props.columns.iter().map(|&(label, class)| html! {
                             <th class={classes!((!class.is_empty()).then_some(class))}>{ label }</th>

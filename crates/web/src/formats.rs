@@ -66,6 +66,13 @@ impl Formats {
         }
     }
 
+    /// The day of a timestamp as `YYYY-MM-DD` and its time as `HH:MM`, in the user's timezone.
+    pub fn day_and_time(&self, value: &str) -> Option<(String, String)> {
+        let (day, mut time) = self.local_time(value)?;
+        time.truncate("HH:MM".len());
+        Some((day, time))
+    }
+
     /// The day of a value that is either a timestamp or, at midnight, a day that was entered.
     pub fn day_or_timestamp(&self, value: &str) -> String {
         if is_midnight(value) {
@@ -77,8 +84,17 @@ impl Formats {
 
     /// Today in the user's timezone as `YYYY-MM-DD`, the value of a date input.
     pub fn today(&self) -> String {
-        let now = String::from(Date::new_0().to_iso_string());
-        self.local_time(&now)
+        self.day_of(Date::new_0())
+    }
+
+    pub fn yesterday(&self) -> String {
+        let date = Date::new_0();
+        date.set_utc_date(date.get_utc_date().wrapping_sub(1));
+        self.day_of(date)
+    }
+
+    fn day_of(&self, date: Date) -> String {
+        self.local_time(&String::from(date.to_iso_string()))
             .map_or_else(String::new, |(day, _)| day)
     }
 

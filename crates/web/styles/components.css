@@ -1883,6 +1883,158 @@ select:is(.vs, .condition) {
   font-size: 14.5px;
 }
 
+:is(.menu-list, .head-act) > .ck {
+  align-items: center;
+  padding-block: 0;
+}
+
+:is(.menu-list, .head-act) > .ck input {
+  margin: 0;
+}
+
+/* ---- Inventories ---- */
+
+.tree {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.tree legend {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree li > ul {
+  padding-left: 26px;
+}
+
+.tree-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 50px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tree-head:disabled {
+  cursor: default;
+}
+
+.tree-head b {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tree-head small {
+  color: var(--mute);
+  font-size: 14.5px;
+  white-space: nowrap;
+}
+
+.tree-head[aria-expanded="true"] .i {
+  rotate: 90deg;
+}
+
+.tree-below {
+  padding-left: 14px;
+}
+
+/* Rows outside of the window cost nothing, however many there are */
+.inventory-rows {
+  content-visibility: auto;
+  contain-intrinsic-height: auto calc(var(--rows) * 59px);
+}
+
+.inventory-rows .ck {
+  align-items: center;
+  min-height: 59px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.inventory-rows input {
+  margin: 0;
+}
+
+.inventory-rows .pic {
+  flex: none;
+}
+
+.inventory-rows .cv {
+  width: 44px;
+  height: 44px;
+  border-radius: 7px;
+}
+
+.inventory-bar {
+  margin: 20px 0;
+}
+
+/* ---- History ---- */
+
+.day {
+  margin: 0;
+  padding: 18px 0 4px;
+  color: var(--ink);
+  font: 600 16px/1.5 var(--font-text);
+}
+
+.logs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.log {
+  display: grid;
+  grid-template-columns: 58px 26px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 46px;
+  border-bottom: 1px solid var(--line);
+}
+
+.log :is(time, small) {
+  color: var(--mute);
+  font-size: 14.5px;
+}
+
+.log time {
+  font-variant-numeric: tabular-nums;
+}
+
+.log .new {
+  color: var(--accent);
+}
+
+.log .gone {
+  color: var(--danger);
+}
+
+.log .what {
+  overflow-wrap: anywhere;
+}
+
+.log a {
+  font-weight: 600;
+}
+
 .drop {
   position: relative;
   display: flex;
@@ -2108,6 +2260,19 @@ select:is(.vs, .condition) {
     column-gap: 14px;
     padding: 11px 0;
     border-bottom: 1px solid var(--line);
+  }
+
+  .log {
+    grid-template-columns: 48px 22px minmax(0, 1fr);
+  }
+
+  .log {
+    row-gap: 0;
+    padding-block: 7px;
+  }
+
+  .log > :last-child {
+    grid-column: 3;
   }
 
   /* These have no pictures */

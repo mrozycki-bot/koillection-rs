@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 base64 = "0.22"
 gloo-events = "0.2"
 gloo-net = "0.6"

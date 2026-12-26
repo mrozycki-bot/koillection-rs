@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gloo_events::{EventListener, EventListenerOptions};
@@ -14,6 +15,7 @@ use crate::components::entry_grid::{view_cover, view_lent_mark};
 use crate::components::features::use_feature;
 use crate::components::icon::Icon;
 use crate::components::item_panel::ItemPanel;
+use crate::components::lend_dialog::{LendDialog, ToLend};
 use crate::components::marks::{view_visibility, view_visibility_icon};
 use crate::components::menu::Menu;
 use crate::components::nav_link::NavLink;
@@ -194,11 +196,35 @@ pub fn entry_table(props: &EntryTableProps) -> Html {
     let has_panel = use_media_query(PANEL_QUERY) && props.panel;
     let selected = use_state(|| None::<String>);
     let table_ref = use_node_ref();
+    let to_lend = use_state(|| None::<ToLend>);
+    // Items that were lent here, after the rows were loaded
+    let lent = use_state(HashSet::<String>::new);
 
-    let rows = use_memo(props.rows.clone(), |rows| {
-        let share = |row: &EntryRow| SharedRow(Rc::new(row.clone()));
+    let rows = use_memo((props.rows.clone(), (*lent).clone()), |(rows, lent)| {
+        let share = |row: &EntryRow| {
+            let mut row = row.clone();
+            row.lent |= lent.contains(&row.id);
+            SharedRow(Rc::new(row))
+        };
         rows.iter().map(share).collect::<Vec<_>>()
     });
+    let on_lend = {
+        let to_lend = to_lend.clone();
+        use_callback((), move |row: EntryRow, ()| {
+            to_lend.set(Some(ToLend {
+                id: row.id,
+                name: row.name.into(),
+            }));
+        })
+    };
+    let on_lent = {
+        let lent = lent.clone();
+        Callback::from(move |id: String| {
+            let mut all = (*lent).clone();
+            all.insert(id);
+            lent.set(all);
+        })
+    };
     let is_public = props.on_delete.is_none();
     let columns = use_memo(
         (rows.clone(), props.options.clone(), is_public, can_lend),
@@ -284,6 +310,7 @@ pub fn entry_table(props: &EntryTableProps) -> Html {
                                     test_id={props.row_test_id}
                                     selected={position.map(|selected| selected == i)}
                                     on_select={on_select.clone()}
+                                    on_lend={on_lend.clone()}
                                     on_delete={on_delete.clone()}
                                 />
                             }) }
@@ -299,8 +326,13 @@ pub fn entry_table(props: &EntryTableProps) -> Html {
                 }
             </div>
             if let Some(row) = position.and_then(|position| rows.get(position)) {
-                <ItemPanel row={(*row.0).clone()} />
+                <ItemPanel row={(*row.0).clone()} {on_lend} />
             }
+            <LendDialog
+                item={(*to_lend).clone()}
+                on_close={Callback::from(move |()| to_lend.set(None))}
+                {on_lent}
+            />
         </div>
     }
 }
@@ -344,6 +376,7 @@ struct TableRowProps {
     test_id: &'static str,
     /// `None` if a click opens the entry
     selected: Option<bool>,
+    on_lend: Callback<EntryRow>,
     on_select: Callback<String>,
     on_delete: Option<Callback<EntryRow>>,
 }
@@ -430,16 +463,21 @@ fn table_row(props: &TableRowProps) -> Html {
                 <td class="hx">{ view_visibility(&row.visibility) }</td>
             }
             if let Some(on_delete) = &props.on_delete {
-                <td class="ac">{ view_actions(row, columns, on_delete) }</td>
+                <td class="ac">{ view_actions(row, columns, &props.on_lend, on_delete) }</td>
             }
         </tr>
     }
 }
 
-fn view_actions(row: &EntryRow, columns: &Columns, on_delete: &Callback<EntryRow>) -> Html {
-    let onclick = {
+fn view_actions(
+    row: &EntryRow,
+    columns: &Columns,
+    on_lend: &Callback<EntryRow>,
+    on_delete: &Callback<EntryRow>,
+) -> Html {
+    let with_row = |callback: &Callback<EntryRow>| {
         let row = row.clone();
-        on_delete.reform(move |_: MouseEvent| row.clone())
+        callback.reform(move |_: MouseEvent| row.clone())
     };
     let label = html! {
         <>{ Icon::More }<span class="sr">{ format!("Actions for {}", row.name) }</span></>
@@ -454,10 +492,12 @@ fn view_actions(row: &EntryRow, columns: &Columns, on_delete: &Callback<EntryRow
             <NavLink to={row.route.clone()}>{ open_icon }{"Open"}</NavLink>
             <NavLink to={row.edit_route.clone()}>{ Icon::Edit }{"Edit"}</NavLink>
             if columns.lend {
-                <NavLink to={Route::ItemLoan { id: row.id.clone() }}>{ Icon::Swap }{"Lend"}</NavLink>
+                <button type="button" onclick={with_row(on_lend)}>{ Icon::Swap }{"Lend"}</button>
             }
             <hr />
-            <button type="button" class="red" {onclick}>{ Icon::Delete }{"Delete"}</button>
+            <button type="button" class="red" onclick={with_row(on_delete)}>
+                { Icon::Delete }{"Delete"}
+            </button>
         </Menu>
     }
 }

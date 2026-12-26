@@ -202,10 +202,10 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
 
     for (const [path, api, empty] of [
       ['/tags', /\/api\/tags\/usage/, 'No tags yet'],
-      ['/history', /\/api\/logs/, 'No history entries found.'],
-      ['/loans', /\/api\/loans/, 'No active loans.'],
+      ['/history', /\/api\/logs/, 'Nothing has happened yet'],
+      ['/loans', /\/api\/loans/, 'Nothing is lent out'],
       ['/templates', /\/api\/templates/, 'No templates'],
-      ['/inventories', /\/api\/inventories/, 'No inventories yet.'],
+      ['/inventories', /\/api\/inventories/, 'No inventories yet'],
     ] as const) {
       await page.route(api, fail);
       await page.goto(path);
@@ -347,8 +347,8 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
     await page.goto('/loans');
     const active = page.getByTestId('active-loans-section');
     const returned = page.getByTestId('returned-loans-section');
-    await expect(active.getByRole('heading')).toHaveText('Active Loans (201)');
-    await expect(returned.getByRole('heading')).toHaveText('Returned Loans (201)');
+    await expect(page.getByTestId('loans-page')).toContainText('201 lent out');
+    await expect(returned.getByRole('heading')).toHaveText('Returned (201)');
 
     await page.getByTestId('returned-loans-load-more').click();
     await expect(page.getByTestId('loan-row-returned')).toHaveCount(201);
@@ -357,8 +357,8 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
     await expect(page.getByTestId('loan-row-active')).toHaveCount(201);
 
     await page.getByTestId('mark-loan-returned-btn').first().click();
-    await expect(active.getByRole('heading')).toHaveText('Active Loans (200)');
-    await expect(returned.getByRole('heading')).toHaveText('Returned Loans (202)');
+    await expect(page.getByTestId('loans-page')).toContainText('200 lent out');
+    await expect(returned.getByRole('heading')).toHaveText('Returned (202)');
   });
 
   test('tags are a table with numbered pages @ui-long-lists', async ({ page }) => {
@@ -459,8 +459,9 @@ test.describe('@ui-long-lists Every entry of a long list can be reached', () => 
     expect(seen.sort()).toEqual(numbers(0, 51));
 
     // The filter has a single page, so page 2 must not stay selected
+    await page.getByTestId('history-types').click();
     await page.getByTestId('history-type-delete').check();
-    await expect(page.getByText('No history entries found.')).toBeVisible();
+    await expect(page.getByTestId('name-filter-empty')).toBeVisible();
     await page.getByTestId('history-type-delete').uncheck();
     await page.getByTestId('history-type-create').check();
     await expect(rows).toHaveCount(50);

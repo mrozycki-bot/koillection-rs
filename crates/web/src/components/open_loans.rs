@@ -13,6 +13,8 @@ use crate::formats::use_formats;
 #[derive(Properties, PartialEq)]
 pub struct OpenLoansProps {
     pub item_id: String,
+    /// Changes when the item was lent on this page.
+    pub lent: u32,
 }
 
 /// Says who has an item right now, with a button for when it is back.
@@ -26,18 +28,23 @@ pub fn open_loans(props: &OpenLoansProps) -> Html {
     let changes = use_state(|| 0u32);
     {
         let (loans, error) = (loans.clone(), error.clone());
-        use_effect_with((props.item_id.clone(), *changes), move |(id, _)| {
-            let id = id.clone();
-            spawn_page_task(async move {
-                match api::fetch_item_loans(&id).await {
-                    Ok(mut found) => {
-                        found.retain(|loan| loan.returned_at.is_none());
-                        loans.set(found);
+        use_effect_with(
+            (props.item_id.clone(), props.lent, *changes),
+            move |(id, ..)| {
+                let id = id.clone();
+                spawn_page_task(async move {
+                    match api::fetch_item_loans(&id).await {
+                        Ok(mut found) => {
+                            found.retain(|loan| loan.returned_at.is_none());
+                            loans.set(found);
+                        }
+                        Err(err) => {
+                            error.set(Some(format!("The loans could not be loaded: {err}")))
+                        }
                     }
-                    Err(err) => error.set(Some(format!("The loans could not be loaded: {err}"))),
-                }
-            })
-        });
+                })
+            },
+        );
     }
 
     let on_return = {

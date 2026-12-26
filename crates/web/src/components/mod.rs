@@ -21,6 +21,7 @@ pub mod icon;
 pub mod item_links;
 pub mod item_panel;
 pub mod layout;
+pub mod lend_dialog;
 pub mod list_options;
 pub mod lists_tabs;
 pub mod markdown;

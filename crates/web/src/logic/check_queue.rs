@@ -30,6 +30,11 @@ impl CheckQueue {
         next
     }
 
+    /// Whether the server does not have everything yet.
+    pub fn is_sending(&self) -> bool {
+        self.is_sending
+    }
+
     /// Whether nothing comes after the check that is being sent.
     pub fn is_last(&self) -> bool {
         self.waiting.is_empty()
@@ -62,7 +67,9 @@ mod tests {
         assert!(!queue.is_last());
         assert_eq!(queue.next(), check("b", true));
         assert_eq!(queue.next(), check("c", true));
+        assert!(queue.is_sending());
         assert_eq!(queue.next(), None);
+        assert!(!queue.is_sending());
         assert!(queue.push("d".into(), true));
     }
 

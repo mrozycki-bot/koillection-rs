@@ -257,13 +257,25 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
     });
     const loan = { item: `/api/items/${itemId}`, lentAt: '2026-01-15T10:00:00+00:00' };
     const activeLoanId = await create('/api/loans', { ...loan, lentTo: 'Charlie' });
-    await expectConfirmation('/loans', 'delete-loan-btn', 'Charlie', `/api/loans/${activeLoanId}`);
+    await expectConfirmation(
+      '/loans',
+      'delete-loan-btn',
+      'Charlie',
+      `/api/loans/${activeLoanId}`,
+      'loan-menu'
+    );
     const returnedLoanId = await create('/api/loans', { ...loan, lentTo: 'Dora' });
     const returned = await client.patch(`/api/loans/${returnedLoanId}`, {
       returnedAt: '2026-02-01T12:00:00+00:00',
     });
     expect(returned.status()).toBe(200);
-    await expectConfirmation('/loans', 'delete-loan-btn', 'Dora', `/api/loans/${returnedLoanId}`);
+    await expectConfirmation(
+      '/loans',
+      'delete-loan-btn',
+      'Dora',
+      `/api/loans/${returnedLoanId}`,
+      'loan-menu'
+    );
 
     await expectConfirmation(
       `/items/${itemId}`,
@@ -369,14 +381,16 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
       '/inventories',
       'delete-inventory-btn',
       'Spring Audit',
-      `/api/inventories/${listedInventoryId}`
+      `/api/inventories/${listedInventoryId}`,
+      'inventory-menu'
     );
     const openInventoryId = await seedInventory(userId, 'Autumn Audit');
     await expectConfirmation(
       `/inventories/${openInventoryId}`,
       'delete-inventory-btn',
       'Autumn Audit',
-      `/api/inventories/${openInventoryId}`
+      `/api/inventories/${openInventoryId}`,
+      'inventory-menu'
     );
 
     const searchId = await create('/api/advanced-searches', { name: 'Sci-fi', blocks: [] });

@@ -1,17 +1,26 @@
 use gloo_timers::future::TimeoutFuture;
+use koillection_shared::LogDto;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
 use crate::auth::AuthContext;
+use crate::components::field::Checkbox;
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
+use crate::components::menu::Menu;
+use crate::components::name_filter::view_no_match;
+use crate::components::nav_link::NavLink;
+use crate::components::page_head::PageHead;
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_numbered_list_at;
 use crate::components::states::Empty;
-use crate::formats::use_formats;
+use crate::formats::{use_formats, Formats};
 use crate::logic::format::short_class_label;
-use crate::logic::history_filter::{toggle, HistoryFilter, HistoryQuery, CLASSES, TYPES};
+use crate::logic::history_filter::{
+    chosen_text, toggle, HistoryFilter, HistoryQuery, CLASSES, TYPES,
+};
 use crate::router::Route;
 
 const LOGS_PER_PAGE: usize = 50;
@@ -86,97 +95,177 @@ pub fn history_page() -> Html {
     };
 
     let checkbox = |label: &'static str, test_id: String, checked: bool, changed: HistoryFilter| {
-        let onchange = open.reform(move |_: Event| HistoryQuery::new(&changed, 1));
+        let onchange = open.reform(move |_: bool| HistoryQuery::new(&changed, 1));
+        html! { <Checkbox {label} {checked} {onchange} {test_id} /> }
+    };
+    let chosen_classes: Vec<_> = CLASSES
+        .iter()
+        .filter(|class| filter.classes.contains(&class.value))
+        .map(|class| class.many)
+        .collect();
+    let chosen_types: Vec<_> = TYPES
+        .iter()
+        .filter(|(value, _)| filter.types.contains(value))
+        .map(|(_, label)| *label)
+        .collect();
+    let empty = if filter == HistoryFilter::default() {
         html! {
-            <label>
-                <input type="checkbox" data-testid={test_id} {checked} {onchange} />
-                { label }
-            </label>
+            <Empty
+                title="Nothing has happened yet"
+                text="Everything you add or delete is listed here."
+                test_id="history-empty"
+            />
         }
+    } else {
+        view_no_match()
     };
 
     html! {
         <AppLayout title="History">
             <div data-testid="history-page">
-                <div class="page-header">
-                    <h1>{"History"}</h1>
-                </div>
-
-                <div class="form-group" style="max-width:360px;">
-                    <input
-                        type="search"
-                        placeholder="Filter by name"
-                        aria-label="Filter by name"
-                        data-testid="history-term"
-                        value={(*typed).clone()}
-                        oninput={on_term}
-                    />
-                </div>
-                <fieldset class="list-options">
-                    <legend>{"Types"}</legend>
-                    { for CLASSES.iter().filter_map(|(value, label, feature)| {
-                        let checked = filter.classes.contains(value);
-                        // A chosen type stays visible, because otherwise nobody could remove it
-                        let offered = feature.is_none_or(|feature| auth.has_feature(feature));
-                        if !offered && !checked {
-                            return None;
-                        }
-                        let mut changed = filter.clone();
-                        toggle(&mut changed.classes, value);
-                        Some(checkbox(label, format!("history-class-{value}"), checked, changed))
-                    }) }
-                </fieldset>
-                <fieldset class="list-options">
-                    <legend>{"Actions"}</legend>
-                    { for TYPES.iter().map(|(value, label)| {
-                        let mut changed = filter.clone();
-                        toggle(&mut changed.types, value);
-                        let checked = filter.types.contains(value);
-                        checkbox(label, format!("history-type-{value}"), checked, changed)
-                    }) }
-                </fieldset>
-
-                { logs.view(
-                    "history",
-                    html! {
-                        <Empty title="No history entries found." />
-                    },
-                    |entries| html! {
-                        <div class="card">
-                            <table class="data-table">
-                                <thead>
-                                    <tr>
-                                        <th>{"Date"}</th>
-                                        <th>{"Action"}</th>
-                                        <th>{"Type"}</th>
-                                        <th>{"Object"}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    { for entries.iter().map(|entry| {
-                                        let action = entry.log_type.as_deref().unwrap_or("event");
-                                        html! {
-                                            <tr data-testid="history-row">
-                                                <td>{ formats.timestamp(&entry.logged_at) }</td>
-                                                <td>
-                                                    <span class="badge">{ action }</span>
-                                                </td>
-                                                <td>{ short_class_label(&entry.object_class) }</td>
-                                                <td>
-                                                    { &entry.object_label }
-                                                    if entry.object_deleted {
-                                                        <span style="opacity:0.6;margin-left:0.4rem;">{"(deleted)"}</span>
-                                                    }
-                                                </td>
-                                            </tr>
-                                        }
-                                    }) }
-                                </tbody>
-                            </table>
-                        </div>
-                    },
-                ) }
+                <PageHead title="History">
+                    <Menu
+                        label={html! { <>{ chosen_text("Everything", &chosen_classes) }{ Icon::Down }</> }}
+                        from_left=true
+                        stays_open=true
+                        test_id="history-classes"
+                    >
+                        { for CLASSES.iter().filter_map(|class| {
+                            let checked = filter.classes.contains(&class.value);
+                            // A chosen kind stays visible, because otherwise nobody could remove it
+                            let offered = class.feature.is_none_or(|feature| auth.has_feature(feature));
+                            if !offered && !checked {
+                                return None;
+                            }
+                            let mut changed = filter.clone();
+                            toggle(&mut changed.classes, class.value);
+                            let test_id = format!("history-class-{}", class.value);
+                            Some(checkbox(class.many, test_id, checked, changed))
+                        }) }
+                    </Menu>
+                    <Menu
+                        label={html! { <>{ chosen_text("Added and deleted", &chosen_types) }{ Icon::Down }</> }}
+                        from_left=true
+                        stays_open=true
+                        test_id="history-types"
+                    >
+                        { for TYPES.iter().map(|(value, label)| {
+                            let mut changed = filter.clone();
+                            toggle(&mut changed.types, value);
+                            let checked = filter.types.contains(value);
+                            checkbox(label, format!("history-type-{value}"), checked, changed)
+                        }) }
+                    </Menu>
+                    <label class="find">
+                        { Icon::Search }
+                        <input
+                            type="search"
+                            placeholder="Filter by name"
+                            aria-label="Filter by name"
+                            data-testid="history-term"
+                            value={(*typed).clone()}
+                            oninput={on_term}
+                        />
+                    </label>
+                </PageHead>
+                <section>
+                    { logs.view("history", empty, |entries| view_days(entries, &formats, &auth)) }
+                </section>
             </div>
         </AppLayout>
     }
+}
+
+/// The entries below the day on which they happened, newest first like the entries.
+fn view_days(entries: &[LogDto], formats: &Formats, auth: &AuthContext) -> Html {
+    let (today, yesterday) = (formats.today(), formats.yesterday());
+    let dated: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            let (day, time) = formats.day_and_time(&entry.logged_at).unwrap_or_default();
+            (day, time, entry)
+        })
+        .collect();
+    dated
+        .chunk_by(|(day, ..), (other, ..)| day == other)
+        .map(|entries| {
+            let day = &entries[0].0;
+            let shown = formats.day(day);
+            let heading = if *day == today {
+                format!("Today, {shown}")
+            } else if *day == yesterday {
+                format!("Yesterday, {shown}")
+            } else {
+                shown
+            };
+            html! {
+                <div key={day.clone()} data-testid="history-day">
+                    <h2 class="day">{ heading }</h2>
+                    <ul class="logs">
+                        { for entries.iter().map(|(_, time, entry)| {
+                            view_entry(entry, time, formats, auth)
+                        }) }
+                    </ul>
+                </div>
+            }
+        })
+        .collect()
+}
+
+fn view_entry(entry: &LogDto, time: &str, formats: &Formats, auth: &AuthContext) -> Html {
+    let name = short_class_label(&entry.object_class);
+    let class = CLASSES.iter().find(|class| class.class == name);
+    let kind = class.map_or(name, |class| class.one);
+    let is_deletion = entry.log_type.as_deref() == Some("delete");
+    let action = if is_deletion { "deleted" } else { "added" };
+    let has_page = class.is_some_and(|class| {
+        !entry.object_deleted
+            && class
+                .feature
+                .is_none_or(|feature| auth.has_feature(feature))
+    });
+    let route = has_page
+        .then(|| route_of(name, entry.object_id.clone()))
+        .flatten();
+
+    html! {
+        <li key={entry.id.clone()} class="log" data-testid="history-row">
+            <time datetime={entry.logged_at.clone()} title={formats.timestamp(&entry.logged_at)}>
+                { time }
+            </time>
+            <span class={if is_deletion { "gone" } else { "new" }}>
+                { Html::from(if is_deletion { Icon::Delete } else { Icon::Plus }) }
+            </span>
+            <span class="what">
+                if let Some(to) = route {
+                    <NavLink {to}>{ &entry.object_label }</NavLink>
+                } else {
+                    { &entry.object_label }
+                }
+                { " " }
+                <small>
+                    { action }
+                    if entry.object_deleted && !is_deletion {
+                        { ", deleted since then" }
+                    }
+                </small>
+            </span>
+            <small>{ kind }</small>
+        </li>
+    }
+}
+
+/// The page of an object, `None` for kinds that have none. `class` is its name in Legacy PHP.
+fn route_of(class: &str, id: String) -> Option<Route> {
+    Some(match class {
+        "Collection" => Route::CollectionDetail { id },
+        "Item" => Route::ItemDetail { id },
+        "Tag" => Route::TagDetail { id },
+        "Wishlist" => Route::WishlistDetail { id },
+        "Album" => Route::AlbumDetail { id },
+        "Inventory" => Route::InventoryDetail { id },
+        "Template" => Route::TemplateEdit { id },
+        "ChoiceList" => Route::ChoiceListEdit { id },
+        _ => return None,
+    })
 }

@@ -153,7 +153,7 @@ test.describe('@ui-entry-table Items as a table with a side panel', () => {
     await expect(panel(page).getByRole('heading')).toHaveText('Fernsong');
     await expect(panel(page).getByTestId('datum-list')).toContainText('€9.00');
     await expect(panel(page).getByRole('link', { name: 'folk' })).toBeVisible();
-    await expect(panel(page).getByRole('link', { name: 'Lend' })).toBeVisible();
+    await expect(panel(page).getByRole('button', { name: 'Lend' })).toBeVisible();
     await panel(page).getByRole('link', { name: 'Edit' }).click();
     await expect(page).toHaveURL(`/items/${items[1]}/edit`);
     await page.goBack();
@@ -162,7 +162,7 @@ test.describe('@ui-entry-table Items as a table with a side panel', () => {
     await page.reload();
     await row(page, 1).getByText('Ada Vale').click();
     await expect(panel(page).getByTestId('datum-list')).toContainText('€9.00');
-    await expect(panel(page).getByRole('link', { name: 'Lend' })).toHaveCount(0);
+    await expect(panel(page).getByRole('button', { name: 'Lend' })).toHaveCount(0);
     await expect(panel(page).getByRole('link', { name: 'folk' })).toHaveCount(0);
 
     // The name is a link, as everywhere

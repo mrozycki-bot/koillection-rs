@@ -4,22 +4,83 @@ use koillection_shared::Feature;
 use serde::{Deserialize, Serialize};
 
 /// Values and labels of the actions.
-pub const TYPES: [(&str, &str); 2] = [("create", "Create"), ("delete", "Delete")];
+pub const TYPES: [(&str, &str); 2] = [("create", "Added"), ("delete", "Deleted")];
 
-/// Values and labels of the kinds of objects, and the feature that they belong to.
-pub const CLASSES: [(&str, &str, Option<Feature>); 11] = [
-    ("collection", "Collection", None),
-    ("item", "Item", None),
-    ("tag", "Tag", Some(Feature::Tags)),
-    ("tag_category", "Tag Category", Some(Feature::Tags)),
-    ("wishlist", "Wishlist", Some(Feature::Wishlists)),
-    ("wish", "Wish", Some(Feature::Wishlists)),
-    ("album", "Album", Some(Feature::Albums)),
-    ("photo", "Photo", Some(Feature::Albums)),
-    ("inventory", "Inventory", None),
-    ("template", "Template", None),
-    ("choice_list", "Choice List", None),
+/// A kind of object in the history.
+pub struct Class {
+    /// Value for the server and the address.
+    pub value: &'static str,
+    /// Name of the class in Legacy PHP, which the server returns.
+    pub class: &'static str,
+    pub one: &'static str,
+    pub many: &'static str,
+    /// The feature that it belongs to.
+    pub feature: Option<Feature>,
+}
+
+const fn class(
+    value: &'static str,
+    class: &'static str,
+    one: &'static str,
+    many: &'static str,
+    feature: Option<Feature>,
+) -> Class {
+    Class {
+        value,
+        class,
+        one,
+        many,
+        feature,
+    }
+}
+
+pub const CLASSES: [Class; 11] = [
+    class(
+        "collection",
+        "Collection",
+        "Collection",
+        "Collections",
+        None,
+    ),
+    class("item", "Item", "Item", "Items", None),
+    class("tag", "Tag", "Tag", "Tags", Some(Feature::Tags)),
+    class(
+        "tag_category",
+        "TagCategory",
+        "Tag category",
+        "Tag categories",
+        Some(Feature::Tags),
+    ),
+    class(
+        "wishlist",
+        "Wishlist",
+        "Wishlist",
+        "Wishlists",
+        Some(Feature::Wishlists),
+    ),
+    class("wish", "Wish", "Wish", "Wishes", Some(Feature::Wishlists)),
+    class("album", "Album", "Album", "Albums", Some(Feature::Albums)),
+    class("photo", "Photo", "Photo", "Photos", Some(Feature::Albums)),
+    class("inventory", "Inventory", "Inventory", "Inventories", None),
+    class("template", "Template", "Template", "Templates", None),
+    class(
+        "choice_list",
+        "ChoiceList",
+        "Choice list",
+        "Choice lists",
+        None,
+    ),
 ];
+
+/// What the button of a filter shows: `all` without a choice, otherwise what is chosen.
+pub fn chosen_text(all: &str, chosen: &[&str]) -> String {
+    match chosen {
+        [] => all.to_string(),
+        [first] => (*first).to_string(),
+        [first, second] => format!("{first}, {second}"),
+        [first, second, rest @ ..] => format!("{first}, {second} and {} more", rest.len()),
+    }
+}
 
 /// The query of the address. Lists are separated by commas. All fields are texts, so that one odd
 /// value does not make the others unreadable.
@@ -62,7 +123,7 @@ impl HistoryQuery {
         HistoryFilter {
             term: self.term.trim().to_string(),
             types: chosen(&self.types, TYPES.iter().map(|(value, _)| *value)),
-            classes: chosen(&self.classes, CLASSES.iter().map(|(value, ..)| *value)),
+            classes: chosen(&self.classes, CLASSES.iter().map(|class| class.value)),
         }
     }
 
@@ -131,5 +192,16 @@ mod tests {
         assert_eq!(filter.classes, ["item"]);
         assert_eq!(address.page(), 1);
         assert_eq!(query("", "", "", "0").page(), 1);
+    }
+
+    #[test]
+    fn the_button_names_what_is_chosen() {
+        assert_eq!(chosen_text("Everything", &[]), "Everything");
+        assert_eq!(chosen_text("Everything", &["Items"]), "Items");
+        assert_eq!(chosen_text("Everything", &["Items", "Tags"]), "Items, Tags");
+        assert_eq!(
+            chosen_text("Everything", &["Items", "Tags", "Albums", "Photos"]),
+            "Items, Tags and 2 more"
+        );
     }
 }

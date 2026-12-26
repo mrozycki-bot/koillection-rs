@@ -1,50 +1,188 @@
-use koillection_shared::{extract_id_from_iri, item_iri, ItemDto, LoanCreateRequest, LoanDto};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use futures_util::future::join_all;
+use koillection_shared::{extract_id_from_iri, ItemDto, LoanDto};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::HtmlInputElement;
 use yew::prelude::*;
-use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::Button;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::entry_grid::view_item_cover;
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
+use crate::components::name_filter::{use_name_filter, view_no_match};
+use crate::components::name_table::{view_delete_entry, view_row_menu, NameTable};
+use crate::components::nav_link::NavLink;
 use crate::components::page_head::{PageHead, SectionHead};
+use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::{title_with_count, use_paged_list};
 use crate::components::states::{Empty, Message, MessageKind};
 use crate::components::toast::use_toaster;
-use crate::formats::use_formats;
+use crate::formats::{use_formats, Formats};
+use crate::logic::format::format_count;
+use crate::logic::paging::{filtered_page, Entry, Page};
 use crate::router::Route;
+
+/// A loan with its item, which is unknown until it is loaded.
+#[derive(Clone, PartialEq)]
+struct LoanRow {
+    loan: LoanDto,
+    item: Option<ItemDto>,
+    /// The names of the item and of the person, for the filter. They contain no line breaks, so
+    /// that a match never spans both.
+    names: String,
+}
+
+impl LoanRow {
+    fn new(loan: LoanDto, item: Option<ItemDto>) -> Self {
+        let name = item.as_ref().map_or("", |item| &item.name);
+        Self {
+            names: format!("{name}\n{}", loan.lent_to),
+            loan,
+            item,
+        }
+    }
+}
+
+impl Entry for LoanRow {
+    fn id(&self) -> &str {
+        &self.loan.id
+    }
+}
+
+/// Items by their id. A loan only names the id, so every item needs a request of its own.
+#[derive(Clone, Default)]
+struct Items(Rc<RefCell<HashMap<String, ItemDto>>>);
+
+impl Items {
+    async fn fetch(&self, id: &str) -> Option<ItemDto> {
+        let known = self.0.borrow().get(id).cloned();
+        if known.is_some() {
+            return known;
+        }
+        let item = api::fetch_item(id).await.ok()?;
+        self.0.borrow_mut().insert(id.to_string(), item.clone());
+        Some(item)
+    }
+
+    /// Adds the items to the loans.
+    async fn join(&self, loans: Vec<LoanDto>) -> Vec<LoanRow> {
+        let rows = loans.into_iter().map(|loan| async move {
+            let item = match item_id(&loan) {
+                Some(id) => self.fetch(id).await,
+                None => None,
+            };
+            LoanRow::new(loan, item)
+        });
+        join_all(rows).await
+    }
+}
+
+impl PartialEq for Items {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+fn item_id(loan: &LoanDto) -> Option<&str> {
+    loan.item.as_deref().map(extract_id_from_iri)
+}
+
+/// The item names are needed only to filter by them. Otherwise the loans do not wait for them.
+async fn fetch_rows(
+    items: Items,
+    returned: bool,
+    filter: String,
+    page: usize,
+) -> Result<Page<LoanRow>, String> {
+    let needs_names = !filter.is_empty();
+    filtered_page(
+        filter,
+        page,
+        |row: &LoanRow| &row.names,
+        |page| {
+            let items = items.clone();
+            async move {
+                let loans = api::fetch_loans(returned, page).await?;
+                let entries = if needs_names {
+                    items.join(loans.entries).await
+                } else {
+                    let row = |loan| LoanRow::new(loan, None);
+                    loans.entries.into_iter().map(row).collect()
+                };
+                Ok(Page {
+                    entries,
+                    total: loans.total,
+                })
+            }
+        },
+    )
+    .await
+}
 
 #[function_component(LoansPage)]
 pub fn loans_page() -> Html {
     let formats = use_formats();
-    let active = use_paged_list::<LoanDto>();
-    let returned = use_paged_list::<LoanDto>();
+    let toaster = use_toaster();
+    let filter = use_name_filter();
+    let active = use_paged_list::<LoanRow>();
+    let returned = use_paged_list::<LoanRow>();
+    let items = use_memo((), |()| Items::default());
+    // Without the filter
+    let lent_out = use_state_eq(|| None::<usize>);
     let error = use_state(|| None::<String>);
     let confirm = use_state(|| None::<ConfirmRequest>);
 
-    // Not in an effect with a counter, so that two quick changes cannot count as one
+    // Not in an effect with a counter, so that two quick changes cannot count as one. The shown
+    // loans stay until the answer.
     let reload = {
         let active = active.clone();
         let returned = returned.clone();
-        Callback::from(move |()| {
-            let active = active.clone();
-            let returned = returned.clone();
-            spawn_local(async move { active.load(|page| api::fetch_loans(false, page)).await });
-            spawn_local(async move { returned.load(|page| api::fetch_loans(true, page)).await });
+        let items = items.clone();
+        Callback::from(move |filter: String| {
+            for (list, is_returned) in [(active.clone(), false), (returned.clone(), true)] {
+                let items = (*items).clone();
+                let filter = filter.clone();
+                spawn_local(async move {
+                    list.replace(move |page| {
+                        fetch_rows(items.clone(), is_returned, filter.clone(), page)
+                    })
+                    .await;
+                });
+            }
         })
     };
-
     {
         let reload = reload.clone();
-        use_effect_with((), move |()| reload.emit(()));
+        use_effect_with(filter.applied().to_string(), move |filter| {
+            reload.emit(filter.clone());
+        });
+    }
+    let on_changed = {
+        let applied = filter.applied().to_string();
+        reload.reform(move |()| applied.clone())
+    };
+    {
+        let total = active
+            .list()
+            .total()
+            .filter(|_| filter.applied().is_empty());
+        let lent_out = lent_out.clone();
+        use_effect_with(total, move |total| {
+            if total.is_some() {
+                lent_out.set(*total);
+            }
+        });
     }
 
-    let toaster = use_toaster();
     let on_return = {
-        let reload = reload.clone();
+        let on_changed = on_changed.clone();
         let error = error.clone();
         Callback::from(move |loan_id: String| {
-            let reload = reload.clone();
+            let on_changed = on_changed.clone();
             let error = error.clone();
             let toaster = toaster.clone();
             spawn_local(async move {
@@ -52,29 +190,29 @@ pub fn loans_page() -> Html {
                     Ok(_) => {
                         error.set(None);
                         toaster.show("The item is back.");
-                        reload.emit(());
+                        on_changed.emit(());
                     }
-                    Err(err) => error.set(Some(err)),
+                    Err(err) => error.set(Some(format!(
+                        "The item could not be marked as returned: {err}"
+                    ))),
                 }
             });
         })
     };
-
     let on_delete = {
-        let reload = reload.clone();
         let confirm = confirm.clone();
-        Callback::from(move |(id, name): (String, String)| {
-            let reload = reload.clone();
+        Callback::from(move |loan: LoanDto| {
+            let on_changed = on_changed.clone();
             confirm.set(Some(ConfirmRequest::delete(
                 "loan to",
-                &name,
+                &loan.lent_to,
                 "The loan disappears from the history of the item. The item is kept.",
                 move || {
-                    let id = id.clone();
-                    let reload = reload.clone();
+                    let id = loan.id.clone();
+                    let on_changed = on_changed.clone();
                     async move {
                         api::delete_loan(&id).await?;
-                        reload.emit(());
+                        on_changed.emit(());
                         Ok(())
                     }
                 },
@@ -82,134 +220,73 @@ pub fn loans_page() -> Html {
         })
     };
 
+    let view_rows = |rows: &[LoanRow], is_returned: bool| {
+        let columns = if is_returned {
+            vec![("Lent to", ""), ("Since", ""), ("Returned", "")]
+        } else {
+            vec![("Lent to", ""), ("Since", ""), ("", "bt")]
+        };
+        html! {
+            <NameTable name="Item" pictures=true {columns}>
+                { for rows.iter().map(|row| html! {
+                    <LoanTableRow
+                        key={row.loan.id.clone()}
+                        row={row.clone()}
+                        items={(*items).clone()}
+                        formats={formats.clone()}
+                        on_return={on_return.clone()}
+                        on_delete={on_delete.clone()}
+                    />
+                }) }
+            </NameTable>
+        }
+    };
+    let is_filtered = !filter.applied().is_empty();
+    let nothing_returned = returned.list().is_known_empty();
+    let facts = lent_out.map(|count| format!("{} lent out", format_count(count)).into());
+
     html! {
         <AppLayout title="Loans">
             <div data-testid="loans-page">
-                <PageHead title="Loans" />
+                <PageHead title="Loans" facts={facts.into_iter().collect::<Vec<_>>()}>
+                    { filter.view("Filter by item or person") }
+                </PageHead>
 
                 if let Some(ref err) = *error {
                     <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
-                <div class="card" style="margin-bottom: 1.25rem;" data-testid="active-loans-section">
-                    <SectionHead title={title_with_count("Active Loans", active.list().total())} />
+                <section data-testid="active-loans-section">
+                    <SectionHead title="Lent out" />
                     { active.view(
                         "active loans",
-                        html! {
-                            <Empty title="No active loans." />
+                        if is_filtered {
+                            view_no_match()
+                        } else {
+                            html! {
+                                <Empty
+                                    title="Nothing is lent out"
+                                    text="Open an item and choose Lend to remember who has it."
+                                    test_id="loans-empty"
+                                />
+                            }
                         },
-                        |loans| html! {
-                            <table class="data-table">
-                                <thead>
-                                    <tr>
-                                        <th>{"Lent To"}</th>
-                                        <th>{"Lent At"}</th>
-                                        <th>{"Item"}</th>
-                                        <th>{"Actions"}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    { for loans.iter().map(|loan| {
-                                        let id_for_return = loan.id.clone();
-                                        let to_delete = (loan.id.clone(), loan.lent_to.clone());
-                                        let on_return = on_return.clone();
-                                        let on_delete = on_delete.clone();
-                                        let item_id = loan
-                                            .item
-                                            .as_deref()
-                                            .map(|iri| extract_id_from_iri(iri).to_string());
-                                        html! {
-                                            <tr data-testid="loan-row-active">
-                                                <td>{ &loan.lent_to }</td>
-                                                <td>{ formats.day(&loan.lent_at) }</td>
-                                                <td>
-                                                    if let Some(iid) = item_id {
-                                                        <Link<Route> to={Route::ItemDetail { id: iid }}>
-                                                            {"View Item"}
-                                                        </Link<Route>>
-                                                    } else {
-                                                        {"—"}
-                                                    }
-                                                </td>
-                                                <td>
-                                                    <div style="display:flex;gap:0.5rem;">
-                                                        <button
-                                                            type="button"
-                                                            class="btn btn-primary btn-sm"
-                                                            data-testid="mark-loan-returned-btn"
-                                                            onclick={Callback::from(move |_| on_return.emit(id_for_return.clone()))}
-                                                        >
-                                                            {"Mark Returned"}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            class="btn btn-danger btn-sm"
-                                                            data-testid="delete-loan-btn"
-                                                            onclick={Callback::from(move |_| on_delete.emit(to_delete.clone()))}
-                                                        >
-                                                            {"Delete"}
-                                                        </button>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        }
-                                    }) }
-                                </tbody>
-                            </table>
-                        },
+                        |rows| view_rows(rows, false),
                     ) }
-                </div>
+                </section>
 
-                <div class="card" data-testid="returned-loans-section">
-                    <SectionHead title={title_with_count("Returned Loans", returned.list().total())} />
-                    { returned.view(
-                        "returned loans",
-                        html! {
-                            <Empty title="No returned loans." />
-                        },
-                        |loans| html! {
-                            <table class="data-table">
-                                <thead>
-                                    <tr>
-                                        <th>{"Lent To"}</th>
-                                        <th>{"Lent At"}</th>
-                                        <th>{"Returned At"}</th>
-                                        <th>{"Actions"}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    { for loans.iter().map(|loan| {
-                                        let to_delete = (loan.id.clone(), loan.lent_to.clone());
-                                        let on_delete = on_delete.clone();
-                                        html! {
-                                            <tr data-testid="loan-row-returned">
-                                                <td>{ &loan.lent_to }</td>
-                                                <td>{ formats.day(&loan.lent_at) }</td>
-                                                // The button stores the current time, but the API also takes a day
-                                                <td>
-                                                    { loan.returned_at.as_deref().map_or_else(
-                                                        || "—".to_string(),
-                                                        |date| formats.day_or_timestamp(date),
-                                                    ) }
-                                                </td>
-                                                <td>
-                                                    <button
-                                                        type="button"
-                                                        class="btn btn-danger btn-sm"
-                                                        data-testid="delete-loan-btn"
-                                                        onclick={Callback::from(move |_| on_delete.emit(to_delete.clone()))}
-                                                    >
-                                                        {"Delete"}
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        }
-                                    }) }
-                                </tbody>
-                            </table>
-                        },
-                    ) }
-                </div>
+                if is_filtered || !nothing_returned {
+                    <section data-testid="returned-loans-section">
+                        <SectionHead
+                            title={title_with_count("Returned", returned.list().total())}
+                        />
+                        { returned.view(
+                            "returned loans",
+                            view_no_match(),
+                            |rows| view_rows(rows, true),
+                        ) }
+                    </section>
+                }
                 <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
@@ -217,147 +294,95 @@ pub fn loans_page() -> Html {
 }
 
 #[derive(Properties, PartialEq)]
-pub struct LoanFormProps {
-    pub item_id: String,
+struct LoanTableRowProps {
+    row: LoanRow,
+    items: Items,
+    formats: Formats,
+    on_return: Callback<String>,
+    on_delete: Callback<LoanDto>,
 }
 
-#[function_component(LoanFormPage)]
-pub fn loan_form_page(props: &LoanFormProps) -> Html {
-    let navigator = use_navigator().expect("Navigator must be available");
-    let item = use_state(|| None::<ItemDto>);
-    let lent_to = use_state(String::new);
-    let formats = use_formats();
-    let lent_at = use_state(|| formats.today());
-    let error = use_state(|| None::<String>);
-    let submitting = use_state(|| false);
-
+/// A row that loads the name and the picture of its item.
+#[function_component(LoanTableRow)]
+fn loan_table_row(props: &LoanTableRowProps) -> Html {
+    let LoanTableRowProps {
+        row: LoanRow { loan, item, .. },
+        formats,
+        ..
+    } = props;
+    let loaded = use_state(|| None::<ItemDto>);
     {
-        let item_id = props.item_id.clone();
-        let item = item.clone();
-        use_effect_with(item_id, move |id| {
+        let loaded = loaded.clone();
+        let items = props.items.clone();
+        let id = item_id(loan).filter(|_| item.is_none()).map(str::to_string);
+        use_effect_with(id, move |id| {
             let id = id.clone();
-            spawn_local(async move {
-                if let Ok(found) = api::fetch_item(&id).await {
-                    item.set(Some(found));
+            spawn_page_task(async move {
+                if let Some(id) = id {
+                    loaded.set(items.fetch(&id).await);
                 }
-            });
-            || ()
+            })
         });
     }
-
-    let on_submit = {
-        let item_id = props.item_id.clone();
-        let lent_to = lent_to.clone();
-        let lent_at = lent_at.clone();
-        let error = error.clone();
-        let submitting = submitting.clone();
-        let navigator = navigator.clone();
-
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
-            let item_id = item_id.clone();
-            let lent_to_val = (*lent_to).trim().to_string();
-            let lent_at_val = (*lent_at).trim().to_string();
-            let error = error.clone();
-            let submitting = submitting.clone();
-            let navigator = navigator.clone();
-
-            if lent_to_val.is_empty() {
-                error.set(Some("Please enter who the item is lent to.".to_string()));
-                return;
-            }
-
-            submitting.set(true);
-            spawn_local(async move {
-                let req = LoanCreateRequest {
-                    item: item_iri(&item_id),
-                    lent_to: lent_to_val,
-                    lent_at: if lent_at_val.is_empty() {
-                        None
-                    } else {
-                        Some(lent_at_val)
-                    },
-                    returned_at: None,
-                };
-                match api::create_loan(&req).await {
-                    Ok(_) => navigator.push(&Route::Loans),
-                    Err(err) => {
-                        error.set(Some(err));
-                        submitting.set(false);
-                    }
-                }
-            });
-        })
+    let item = item.as_ref().or(loaded.as_ref());
+    let name = item.map_or("Item", |item| &item.name);
+    let on_return = {
+        let id = loan.id.clone();
+        props.on_return.reform(move |_: MouseEvent| id.clone())
+    };
+    let on_delete = {
+        let loan = loan.clone();
+        props.on_delete.reform(move |_: MouseEvent| loan.clone())
+    };
+    let is_returned = loan.returned_at.is_some();
+    let test_id = if is_returned {
+        "loan-row-returned"
+    } else {
+        "loan-row-active"
     };
 
-    let title = item
-        .as_ref()
-        .map(|i| format!("Lend {}", i.name))
-        .unwrap_or_else(|| "Lend Item".to_string());
-
     html! {
-        <AppLayout title={title.clone()}>
-            <div class="card" style="max-width: 560px;">
-                <h1>{ title }</h1>
-                <form onsubmit={on_submit} data-testid="loan-form">
-                    if let Some(ref err) = *error {
-                        <Message kind={MessageKind::Error}>{ err }</Message>
-                    }
-
-                    <div class="form-group">
-                        <label for="loan-lent-to">{"Lent To"}</label>
-                        <input
-                            id="loan-lent-to"
-                            type="text"
-                            required=true
-                            data-testid="loan-lent-to-input"
-                            value={(*lent_to).clone()}
-                            oninput={{
-                                let lent_to = lent_to.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    lent_to.set(input.value());
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div class="form-group">
-                        <label for="loan-lent-at">{"Lent At"}</label>
-                        <input
-                            id="loan-lent-at"
-                            type="date"
-                            required=true
-                            data-testid="loan-lent-at-input"
-                            value={(*lent_at).clone()}
-                            oninput={{
-                                let lent_at = lent_at.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    lent_at.set(input.value());
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div style="display:flex;gap:0.75rem;">
-                        <button
-                            type="submit"
-                            class="btn btn-primary"
-                            disabled={*submitting}
-                            data-testid="loan-submit"
-                        >
-                            { if *submitting { "Saving..." } else { "Lend Item" } }
+        <tr data-testid={test_id}>
+            <td class="im">
+                { match item {
+                    Some(item) => view_item_cover(item),
+                    None => html! { <span class="cv" /> },
+                } }
+            </td>
+            <td class="nm">
+                if let Some(id) = item_id(loan) {
+                    <NavLink to={Route::ItemDetail { id: id.to_string() }}>{ name }</NavLink>
+                } else {
+                    { "—" }
+                }
+            </td>
+            <td data-label="Lent to">{ &loan.lent_to }</td>
+            <td data-label="Since">{ formats.day(&loan.lent_at) }</td>
+            if let Some(ref returned_at) = loan.returned_at {
+                // The button stores the current time, but the API also takes a day
+                <td data-label="Returned">{ formats.day_or_timestamp(returned_at) }</td>
+            } else {
+                <td class="bt">
+                    <Button
+                        small=true
+                        onclick={on_return.clone()}
+                        test_id="mark-loan-returned-btn"
+                    >
+                        {"Returned"}
+                    </Button>
+                </td>
+            }
+            { view_row_menu(&format!("the loan to {}", loan.lent_to), "loan-menu", html! {
+                <>
+                    if !is_returned {
+                        <button type="button" onclick={on_return}>
+                            { Icon::Check }{"Mark as returned"}
                         </button>
-                        <Link<Route>
-                            to={Route::ItemDetail { id: props.item_id.clone() }}
-                            classes="btn btn-secondary"
-                        >
-                            {"Cancel"}
-                        </Link<Route>>
-                    </div>
-                </form>
-            </div>
-        </AppLayout>
+                        <hr />
+                    }
+                    { view_delete_entry(on_delete, "delete-loan-btn") }
+                </>
+            }) }
+        </tr>
     }
 }
