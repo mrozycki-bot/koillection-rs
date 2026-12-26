@@ -195,14 +195,6 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
     html! {
         <AppLayout title={page_title}>
             <div data-testid="tag-detail">
-                <nav class="breadcrumbs">
-                    <Link<Route> to={Route::Tags}>{"Tags"}</Link<Route>>
-                    if let Some(ref t) = *tag {
-                        <span>{"/"}</span>
-                        <span>{ &t.label }</span>
-                    }
-                </nav>
-
                 if let Some(ref err) = *error {
                     <Message kind={MessageKind::Error}>{ err }</Message>
                 }

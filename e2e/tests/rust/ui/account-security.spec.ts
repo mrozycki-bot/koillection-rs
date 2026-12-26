@@ -95,6 +95,7 @@ test.describe('@ui-account-security Sessions in the web app', () => {
     await app.expectLoggedIn();
 
     await page.route('**/api/auth/logout', (route) => route.abort());
+    await page.getByTestId('account-menu').click();
     await page.getByTestId('logout-button').click();
     await expect(page.getByTestId('logout-error')).toBeVisible();
     await app.expectLoggedIn();

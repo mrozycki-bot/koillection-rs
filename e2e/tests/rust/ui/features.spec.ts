@@ -72,29 +72,51 @@ test.describe('@ui-features Switched-off features', () => {
     }
   }
 
+  // Some pages share an entry of the menu. There, tabs or a button lead to them.
+  const SHARED_ENTRIES: [string, string[]][] = [
+    ['lists', ['templates', 'choice-lists', 'scrapers']],
+    ['tags', ['tags', 'tag-categories']],
+    ['tools', ['imports']],
+  ];
+
+  async function expectOwnMenu(page: Page, entries: string[], off: string[]) {
+    const inside = SHARED_ENTRIES.flatMap(([, names]) => names).filter((name) => name !== 'tags');
+    const direct = entries.filter((entry) => !inside.includes(entry));
+    await expectMenu(page, 'nav-', direct, off);
+    for (const [entry, names] of SHARED_ENTRIES) {
+      const isGone = entry !== 'tools' && names.every((name) => off.includes(name));
+      await expect(page.getByTestId(`nav-${entry}`), entry).toHaveCount(isGone ? 0 : 1);
+      if (!isGone) {
+        await page.getByTestId(`nav-${entry}`).click();
+        await expect(page.getByTestId(`nav-${entry}`)).toHaveAttribute('aria-current', 'page');
+        await expectMenu(page, 'nav-', names, off);
+      }
+    }
+  }
+
   test('the menu follows the settings @ui-features', async ({ page }) => {
     await login(page);
     const entries = MENU.flatMap(([, names]) => names);
-    await expectMenu(page, 'nav-', entries, []);
+    await expectOwnMenu(page, entries, []);
 
     for (const [feature, names] of MENU) {
       await setUserFeatures('alice', [feature], false);
       await page.goto('/collections');
-      await expectMenu(page, 'nav-', entries, names);
+      await expectOwnMenu(page, entries, names);
       await setUserFeatures('alice', [feature], true);
     }
 
     // Saving the settings changes the menu at once
     const app = createAdapter(page);
     await app.updateSettings({ wishlistsEnabled: false });
-    await expectMenu(page, 'nav-', entries, ['wishlists']);
+    await expectOwnMenu(page, entries, ['wishlists']);
     await app.updateSettings({ wishlistsEnabled: true });
-    await expectMenu(page, 'nav-', entries, []);
+    await expectOwnMenu(page, entries, []);
 
     await setConfiguration('enable-scraping', '0');
     await setConfiguration('enable-import', '0');
     await page.goto('/collections');
-    await expectMenu(page, 'nav-', entries, ['scrapers', 'imports']);
+    await expectOwnMenu(page, entries, ['scrapers', 'imports']);
   });
 
   test('the shared menu follows the settings of the owner @ui-features', async ({ page }) => {

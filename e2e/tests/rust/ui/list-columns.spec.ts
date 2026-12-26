@@ -370,8 +370,7 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     }
     await logIn(page, alice);
     await page.setViewportSize({ width: 375, height: 700 });
-    // The menu and the header already need more space than a phone has
-    const pageWidth = () => page.locator('.main-area').evaluate((main) => main.scrollWidth);
+    const pageWidth = () => page.locator('html').evaluate((html) => html.scrollWidth);
     for (const path of [`/collections/${root}`, `/user/alice/collections/${root}`]) {
       await client.patch(`/api/collections/${root}`, { itemsDisplayConfiguration: { columns } });
       await page.goto(path);

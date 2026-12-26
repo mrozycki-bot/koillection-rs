@@ -1,5 +1,5 @@
 use koillection_shared::{
-    extract_id_from_iri, DatumDto, Feature, ItemDto, ItemNeighboursDto, TagDto,
+    extract_id_from_iri, BreadcrumbItem, DatumDto, Feature, ItemDto, ItemNeighboursDto, TagDto,
 };
 use yew::prelude::*;
 use yew_router::prelude::*;
@@ -15,6 +15,7 @@ use crate::components::markdown::Markdown;
 use crate::components::marks::view_visibility;
 use crate::components::page_task::spawn_page_task;
 use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
+use crate::navigation::{entry_crumbs, Crumb};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -29,6 +30,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
     let data = use_state(Vec::<DatumDto>::new);
     let tags = use_state(Vec::<TagDto>::new);
     let related_items = use_state(Vec::<ItemDto>::new);
+    let breadcrumbs = use_state(Vec::<BreadcrumbItem>::new);
     let neighbours = use_state(ItemNeighboursDto::default);
     let warnings = use_state(Vec::<String>::new);
     let tag_warnings = use_state(Vec::<String>::new);
@@ -43,6 +45,7 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
         let data = data.clone();
         let tags = tags.clone();
         let related_items = related_items.clone();
+        let breadcrumbs = breadcrumbs.clone();
         let neighbours = neighbours.clone();
         let warnings = warnings.clone();
         let tag_warnings = tag_warnings.clone();
@@ -55,8 +58,13 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
             spawn_page_task(async move {
                 match api::fetch_item(&item_id).await {
                     Ok(found) => {
+                        let collection_id = extract_id_from_iri(&found.collection).to_string();
                         item.set(Some(found));
                         error.set(None);
+                        // Without the names, there is still the link to all collections
+                        if let Ok(trail) = api::fetch_collection_breadcrumbs(&collection_id).await {
+                            breadcrumbs.set(trail);
+                        }
                         let mut failed = Vec::new();
                         let fields = api::fetch_item_data(&item_id).await;
                         data.set(list_or_warning(fields, "custom fields", &mut failed));
@@ -111,9 +119,15 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
         .as_ref()
         .map(|i| i.name.clone())
         .unwrap_or_else(|| "Item".to_string());
+    let crumbs = entry_crumbs(
+        Crumb::page("nav.collections", Route::Collections),
+        &breadcrumbs,
+        None,
+        |id| Route::CollectionDetail { id },
+    );
 
     html! {
-        <AppLayout title={page_title}>
+        <AppLayout title={page_title} {crumbs}>
             <div data-testid="item-detail">
                 if let Some(ref err) = *error {
                     <Message kind={MessageKind::Error}>{ err }</Message>
@@ -162,21 +176,12 @@ fn render_item_content(
     lightbox_open: &UseStateHandle<bool>,
     on_delete: &Callback<MouseEvent>,
 ) -> Html {
-    let col_id = extract_id_from_iri(&it.collection).to_string();
     let item_id = it.id.clone();
     let display_img = it.image_large_thumbnail.as_deref().or(it.image.as_deref());
     let full_img = it.image.clone();
 
     html! {
         <>
-            <nav class="breadcrumbs">
-                <Link<Route> to={Route::Collections}>{"Collections"}</Link<Route>>
-                <span>{"/"}</span>
-                <Link<Route> to={Route::CollectionDetail { id: col_id }}>
-                    {"Back to Collection"}
-                </Link<Route>>
-            </nav>
-
             <div class="page-header">
                 <div>
                     <h1 data-testid="item-name">{ &it.name }</h1>

@@ -6,7 +6,8 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
-use crate::components::layout::{AppLayout, SharedLayout};
+use crate::components::layout::AppLayout;
+use crate::components::shared_layout::SharedLayout;
 use crate::components::states::{Message, MessageKind, Outline, Skeleton};
 use crate::formats::{use_formats, Formats};
 use crate::pages::shared::render_shared_not_found;

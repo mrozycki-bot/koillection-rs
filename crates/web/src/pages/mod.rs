@@ -18,6 +18,7 @@ pub mod item_detail;
 pub mod item_form;
 pub mod loans;
 pub mod login;
+pub mod more;
 pub mod photo_form;
 pub mod profile;
 pub mod scrapers;

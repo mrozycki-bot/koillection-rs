@@ -128,8 +128,6 @@ fn apply_branding_to_dom(cfg: &PublicConfigDto, user_theme: &str) {
         return;
     };
 
-    document.set_title(&cfg.app_name);
-
     let is_dark = match user_theme {
         "dark" => true,
         "light" => false,
@@ -192,4 +190,12 @@ fn inject_style_tag(document: &web_sys::Document, id: &str, css: Option<&str>) {
         style_el.set_text_content(Some(content));
         let _ = head.append_child(&style_el);
     }
+}
+
+/// Shows the name of the page and of the app in the tab of the browser.
+#[hook]
+pub fn use_document_title(title: &AttrValue) {
+    let branding = use_context::<BrandingContext>().expect("BrandingContext must be provided");
+    let text = format!("{title} · {}", branding.config.app_name);
+    use_effect_with(text, |text| gloo_utils::document().set_title(text));
 }

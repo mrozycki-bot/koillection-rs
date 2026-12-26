@@ -37,7 +37,11 @@ web-sys = { version = "0.3", features = [
     "KeyboardEvent",
     "Location",
     "MediaQueryList",
+    "MutationObserver",
+    "MutationObserverInit",
     "Node",
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
     "Url",
     "Window",
 ] }

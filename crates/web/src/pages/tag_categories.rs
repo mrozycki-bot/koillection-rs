@@ -32,7 +32,7 @@ pub fn tag_categories_page() -> Html {
     let confirm = use_state(|| None::<ConfirmRequest>);
 
     html! {
-        <AppLayout title="Tag Categories">
+        <AppLayout title="Tag categories">
             <div data-testid="tag-categories-page">
                 <PageHead title="Tag categories" lead="A category gives its tags a color.">
                     <LinkButton

@@ -25,6 +25,7 @@ use crate::formats::use_formats;
 use crate::logic::display_settings::{
     section_patch, sorted_section_patch, ListOptions, SortedSectionSettings,
 };
+use crate::navigation::{entry_crumbs, Crumb};
 use crate::pages::collection_form::NewCollectionQuery;
 use crate::pages::collections::{
     delete_collection_request, render_collections_grid, render_collections_list,
@@ -309,25 +310,16 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
         .unwrap_or_else(|| "Collection".to_string());
 
     let col_id = props.id.clone();
+    let crumbs = entry_crumbs(
+        Crumb::page("nav.collections", Route::Collections),
+        &breadcrumbs,
+        Some(&col_id),
+        |id| Route::CollectionDetail { id },
+    );
 
     html! {
-        <AppLayout title={page_title}>
+        <AppLayout title={page_title} {crumbs}>
             <div data-testid="collection-detail">
-                <nav class="breadcrumbs" data-testid="collection-breadcrumbs">
-                    <Link<Route> to={Route::Collections}>{"Collections"}</Link<Route>>
-                    { for breadcrumbs.iter().map(|b| {
-                        let bid = b.id.clone();
-                        html! {
-                            <>
-                                <span>{"/"}</span>
-                                <Link<Route> to={Route::CollectionDetail { id: bid }}>
-                                    { &b.title }
-                                </Link<Route>>
-                            </>
-                        }
-                    }) }
-                </nav>
-
                 if let Some(ref err) = *error {
                     <Message kind={MessageKind::Error}>{ err }</Message>
                 }

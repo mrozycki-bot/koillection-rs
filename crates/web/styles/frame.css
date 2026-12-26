@@ -1,0 +1,612 @@
+/* What is around the pages: menu, top bar, the bar of phones and the header of public pages. */
+
+:root {
+  --top-height: 64px;
+  /* Space that a bar at the lower edge takes from the page */
+  --bar-height: 0px;
+}
+
+/* A focused element must not end up below one of the bars */
+html {
+  scroll-padding: calc(var(--top-height) + 12px) 0 calc(var(--bar-height) + 12px);
+}
+
+.app-shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+.skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 60;
+  padding: 12px 18px;
+  background: var(--raised);
+  color: var(--ink);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.skip:not(:focus) {
+  transform: translateY(-200%);
+}
+
+/* ---- Side menu ---- */
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  z-index: 21;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 236px;
+  height: 100vh;
+  height: 100dvh;
+  background: var(--nav);
+  color: var(--on-nav);
+}
+
+:is(.sidebar, .phone-bar, .visitor-bar) :focus-visible {
+  outline-color: var(--on-nav);
+}
+
+.sidebar-brand a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 18px 12px;
+  color: inherit;
+  font: 700 27px/1.12 var(--font-title);
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.logo {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+}
+
+.sidebar-nav {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 16px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #fff6 transparent;
+}
+
+.sidebar-nav ul {
+  list-style: none;
+}
+
+.sidebar-nav ul + ul {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid #fff4;
+}
+
+.sidebar-nav a {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  min-height: 44px;
+  padding: 0 20px;
+  color: inherit;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.sidebar-nav a:focus-visible {
+  outline-offset: -3px;
+}
+
+.sidebar-nav a:hover {
+  background: #0002;
+}
+
+.sidebar-nav a[aria-current] {
+  background: var(--nav-on);
+}
+
+/* ---- Search in the menu ---- */
+
+.topbar-search {
+  position: relative;
+  margin: 0 12px 12px;
+}
+
+.topbar-search-form {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  background: var(--raised);
+  color: var(--ink);
+  border-radius: 22px;
+}
+
+.topbar-search-form:has(input:focus-visible) {
+  outline: 3px solid var(--on-nav);
+  outline-offset: 2px;
+}
+
+.topbar-search-form button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  background: none;
+  border: 0;
+  border-radius: 22px;
+  color: inherit;
+  cursor: pointer;
+}
+
+.topbar-search-form button:focus-visible {
+  outline-color: var(--accent);
+  outline-offset: -3px;
+}
+
+.topbar-search-form .topbar-search-input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 0 12px 0 0;
+  background: none;
+  border: 0;
+  outline: 0;
+}
+
+.autocomplete-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 360px;
+  max-height: calc(100vh - 160px);
+  padding: 6px;
+  overflow-y: auto;
+  background: var(--raised);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+.autocomplete-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.autocomplete-item:hover {
+  background: var(--soft);
+}
+
+.autocomplete-item:focus-visible {
+  outline-color: var(--accent);
+  outline-offset: -3px;
+}
+
+.autocomplete-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.autocomplete-footer {
+  padding: 8px 12px;
+  color: var(--mute);
+  font-size: 14px;
+}
+
+/* ---- Top bar ---- */
+
+.main-area {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--top-height);
+  padding: 0 32px;
+  background: var(--soft);
+}
+
+.crumbs {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--mute);
+  white-space: nowrap;
+}
+
+.crumbs a {
+  /* Keeps the outline of the focus visible */
+  padding: 4px;
+  margin: 0 -4px;
+  min-width: 2.5em;
+  overflow: hidden;
+  color: inherit;
+  line-height: 36px;
+  text-decoration: none;
+  text-overflow: ellipsis;
+}
+
+.crumbs a:focus-visible {
+  outline-offset: -3px;
+}
+
+.crumbs a:hover {
+  text-decoration: underline;
+}
+
+.crumbs b {
+  min-width: 2.5em;
+  overflow: hidden;
+  color: var(--accent);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.av {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: 50%;
+  font-weight: 700;
+}
+
+.av img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.topbar .menu-list {
+  color: var(--ink);
+}
+
+.topbar .menu-list > p {
+  display: block;
+  padding-block: 8px;
+}
+
+.menu-list [aria-current] {
+  background: var(--tint);
+}
+
+/* ---- Content ---- */
+
+.content {
+  --page-side: 32px;
+  --page-end: 60px;
+  flex: 1;
+  width: 100%;
+  max-width: 1240px;
+  padding: 32px var(--page-side) var(--page-end);
+  overflow-wrap: break-word;
+}
+
+.content:focus,
+.content h1:focus {
+  outline: 0;
+}
+
+/* ---- Rows that lead to other pages ---- */
+
+.rows {
+  display: grid;
+  gap: 4px;
+}
+
+.rows > :is(a, button) {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 50px;
+  padding: 0 8px;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.rows > :is(a, button):hover {
+  background: var(--soft);
+}
+
+.rows > :is(a, button) > .i:first-child {
+  color: var(--accent);
+}
+
+.rows.lines {
+  gap: 0;
+  margin-top: 14px;
+}
+
+.rows.lines > :is(a, button) {
+  min-height: 52px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  font-weight: 500;
+}
+
+.rows.lines .i + .i,
+.rows.lines .i:last-child:not(:first-child) {
+  margin-left: auto;
+  color: var(--mute);
+}
+
+/* ---- Bar of phones ---- */
+
+.phone-bar {
+  display: none;
+}
+
+/* ---- Public pages ---- */
+
+.visitor-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--nav);
+  color: var(--on-nav);
+}
+
+.visitor-bar > div {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 1180px;
+  min-height: 68px;
+  margin: auto;
+  padding: 0 28px;
+}
+
+.visitor-bar a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.visitor-brand {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font: 700 24px/1.12 var(--font-title);
+  white-space: nowrap;
+}
+
+.visitor-brand span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.visitor-bar nav {
+  display: flex;
+  gap: 2px;
+  margin-right: auto;
+}
+
+.visitor-bar nav a {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 44px;
+  padding: 0 11px;
+  border-radius: 22px;
+  font-weight: 600;
+}
+
+.visitor-bar nav a:hover {
+  background: #0002;
+}
+
+.visitor-bar nav a[aria-current] {
+  background: var(--nav-on);
+}
+
+.visitor-bar nav a:focus-visible {
+  outline-offset: -3px;
+}
+
+.visitor-bar .btn {
+  flex: none;
+  background: none;
+  border-color: currentcolor;
+}
+
+.shared-shell .content {
+  --page-side: 28px;
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+@media (max-width: 860px) {
+  :root {
+    --top-height: calc(56px + env(safe-area-inset-top, 0px));
+    --bar-height: calc(58px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  .topbar {
+    padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) 0
+      max(16px, env(safe-area-inset-left, 0px));
+    background: var(--nav);
+    color: var(--on-nav);
+  }
+
+  .topbar > * > :focus-visible {
+    outline-color: var(--on-nav);
+  }
+
+  .crumbs,
+  .crumbs b {
+    color: inherit;
+  }
+
+  .crumbs:has(.up) > :not(.up) {
+    display: none;
+  }
+
+  .crumbs .up {
+    font-weight: 600;
+  }
+
+  .crumbs .up::before {
+    content: "‹";
+    content: "‹" / "";
+    margin-right: 9px;
+    font-size: 26px;
+    line-height: 1;
+    vertical-align: -2px;
+  }
+
+  .topbar .av {
+    width: 36px;
+    height: 36px;
+    background: #fff;
+    color: #00594f;
+  }
+
+  .content,
+  .shared-shell .content {
+    --page-side: max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+    --page-end: 40px;
+    padding-top: 20px;
+  }
+
+  .app-shell .content {
+    margin-bottom: var(--bar-height);
+  }
+
+  .phone-bar {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 25;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    height: var(--bar-height);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--nav);
+    color: var(--on-nav);
+  }
+
+  .phone-bar > * {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 2px;
+    padding: 0;
+    background: none;
+    border: 0;
+    color: inherit;
+    font: 500 12px/1.3 var(--font-text);
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .phone-bar > :focus-visible {
+    outline-offset: -4px;
+  }
+
+  .phone-bar [aria-current] {
+    background: var(--nav-on);
+  }
+
+  .phone-bar .add .i {
+    width: 30px;
+    height: 30px;
+    padding: 5px;
+    margin: -4px 0;
+    background: #fff;
+    color: #00594f;
+    border-radius: 50%;
+  }
+
+  .visitor-bar > div {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
+  }
+
+  .visitor-brand {
+    flex: 1;
+    font-size: 21px;
+    white-space: normal;
+  }
+
+  .visitor-brand span {
+    overflow-wrap: anywhere;
+  }
+
+  .visitor-brand .logo {
+    width: 34px;
+    height: 34px;
+  }
+
+  .visitor-bar nav {
+    order: 3;
+    width: calc(100% + 12px);
+    margin: 0 -6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+
+@media print {
+  .skip,
+  .sidebar,
+  .topbar,
+  .phone-bar,
+  .visitor-bar {
+    display: none;
+  }
+
+  .content {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+}

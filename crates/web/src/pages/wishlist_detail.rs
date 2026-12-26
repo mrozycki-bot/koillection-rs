@@ -17,6 +17,7 @@ use crate::components::paged_list::use_paged_list;
 use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::formats::use_formats;
 use crate::logic::delete_texts::wishlist_impact_text;
+use crate::navigation::{entry_crumbs, Crumb};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -180,25 +181,16 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
         .map(|w| w.name.clone())
         .unwrap_or_else(|| "Wishlist".to_string());
 
-    html! {
-        <AppLayout title={page_title.clone()}>
-            <div data-testid="wishlist-detail">
-                if !breadcrumbs.is_empty() {
-                    <nav class="breadcrumbs" data-testid="wishlist-breadcrumbs">
-                        <Link<Route> to={Route::Wishlists}>{"Wishlists"}</Link<Route>>
-                        { for breadcrumbs.iter().map(|bc| {
-                            html! {
-                                <>
-                                    <span>{" / "}</span>
-                                    <Link<Route> to={Route::WishlistDetail { id: bc.id.clone() }}>
-                                        { &bc.title }
-                                    </Link<Route>>
-                                </>
-                            }
-                        }) }
-                    </nav>
-                }
+    let crumbs = entry_crumbs(
+        Crumb::page("nav.wishlists", Route::Wishlists),
+        &breadcrumbs,
+        Some(&props.id),
+        |id| Route::WishlistDetail { id },
+    );
 
+    html! {
+        <AppLayout title={page_title.clone()} {crumbs}>
+            <div data-testid="wishlist-detail">
                 if let Some(ref err) = *error {
                     <Message kind={MessageKind::Error} test_id="wishlist-detail-error">{ err }</Message>
                 }

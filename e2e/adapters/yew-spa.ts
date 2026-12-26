@@ -28,6 +28,7 @@ export class YewSpaAdapter implements AppAdapter {
   }
 
   async logout(): Promise<void> {
+    await this.page.getByTestId('account-menu').click();
     await this.page.getByTestId('logout-button').click();
     await expect(this.page).toHaveURL(/\/login/);
   }

@@ -4,6 +4,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::auth::{AuthAction, AuthContext};
+use crate::branding::use_document_title;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::field::{Checkbox, TextField};
 use crate::components::states::{Message, MessageKind};
@@ -68,6 +69,8 @@ pub fn login_page() -> Html {
             });
         })
     };
+
+    use_document_title(&AttrValue::Static("Sign in"));
 
     html! {
         <div class="auth-page">

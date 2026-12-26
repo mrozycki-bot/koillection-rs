@@ -28,6 +28,7 @@ use crate::pages::item_detail::ItemDetailPage;
 use crate::pages::item_form::ItemFormPage;
 use crate::pages::loans::{LoanFormPage, LoansPage};
 use crate::pages::login::LoginPage;
+use crate::pages::more::MorePage;
 use crate::pages::photo_form::PhotoFormPage;
 use crate::pages::profile::ProfilePage;
 use crate::pages::scrapers::{ScraperFormPage, ScrapersPage};
@@ -152,6 +153,7 @@ fn view_page(route: Route) -> Html {
         Route::AdvancedSearch => html! { <AdvancedSearchPage /> },
         Route::AdvancedSearchDetail { id } => html! { <AdvancedSearchPage search_id={Some(id)} /> },
         Route::Statistics => html! { <StatisticsPage /> },
+        Route::More => html! { <MorePage /> },
         Route::Tools => html! { <ToolsPage /> },
         Route::PrintableList => html! { <PrintableListPage /> },
         Route::GitHubPagesExport => html! { <GitHubPagesExportPage /> },

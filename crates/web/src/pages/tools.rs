@@ -6,6 +6,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::features::IfFeature;
 use crate::components::layout::AppLayout;
+use crate::components::nav_link::NavLink;
 use crate::components::states::{Message, MessageKind, Outline, Skeleton};
 use crate::router::Route;
 
@@ -37,15 +38,15 @@ pub fn tools_page() -> Html {
     }
 
     html! {
-        <AppLayout title="Tools">
+        <AppLayout title="Import and export">
             <div data-testid="tools-page">
                 <div class="page-header">
-                    <h1>{"Tools"}</h1>
+                    <h1>{"Import and export"}</h1>
                     <div class="page-actions">
                         <IfFeature feature={Feature::Import}>
-                            <Link<Route> to={Route::Imports} classes="btn btn-secondary">
-                                <span data-testid="tools-imports-link">{"Import History & Status"}</span>
-                            </Link<Route>>
+                            <NavLink to={Route::Imports} class="btn" test_id="nav-imports">
+                                <span data-testid="tools-imports-link">{"Earlier imports"}</span>
+                            </NavLink>
                         </IfFeature>
                     </div>
                 </div>

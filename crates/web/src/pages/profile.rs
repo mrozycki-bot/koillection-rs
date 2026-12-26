@@ -234,7 +234,7 @@ fn profile_form(props: &ProfileFormProps) -> Html {
                     } else {
                         <div class="badge">{"No avatar"}</div>
                     }
-                    <div>
+                    <div style="min-width: 0;">
                         <input
                             type="file"
                             accept="image/png,image/jpeg,image/webp"

@@ -13,6 +13,7 @@ use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::form_state::{use_load, use_page_open};
 use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
+use crate::components::lists_tabs::ListsTabs;
 use crate::components::page_head::PageHead;
 use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::components::tabs::{Choice, Switch};
@@ -131,6 +132,7 @@ pub fn scrapers_page() -> Html {
 
     html! {
         <AppLayout title="Scrapers">
+            <ListsTabs current={Route::Scrapers} />
             <div class="page-content" data-testid="scrapers-page">
                 <PageHead
                     title="Scrapers"

@@ -147,94 +147,6 @@ textarea {
   font-size: 1rem;
 }
 
-/* Authenticated App Shell */
-.app-shell {
-  display: flex;
-  min-height: 100vh;
-}
-
-.sidebar {
-  width: 240px;
-  background: var(--nav);
-  color: var(--on-nav);
-  display: flex;
-  flex-direction: column;
-  padding: 1.25rem 1rem;
-  flex-shrink: 0;
-}
-
-.sidebar-brand {
-  font: 700 27px/1.12 var(--font-title);
-  color: var(--on-nav);
-  padding: 0.25rem 0.5rem 1.25rem;
-  margin-bottom: 1rem;
-  overflow-wrap: anywhere;
-}
-
-.sidebar-nav {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.sidebar-nav a {
-  display: block;
-  padding: 0.6rem 0.75rem;
-  border-radius: 6px;
-  color: var(--on-nav);
-  text-decoration: none;
-  font-size: 0.95rem;
-}
-
-.sidebar-nav a:hover {
-  background: #0002;
-}
-
-.sidebar-nav a.active {
-  background: var(--nav-on);
-}
-
-.sidebar :focus-visible {
-  outline-color: var(--on-nav);
-}
-
-.main-area {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.topbar {
-  height: 60px;
-  background: var(--raised);
-  border-bottom: 1px solid var(--line);
-  padding: 0 1.5rem;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.topbar-title {
-  font-size: 1.1rem;
-  font-weight: 600;
-}
-
-.topbar-user {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  font-size: 0.92rem;
-}
-
-.content {
-  --page-side: 1.5rem;
-  --page-end: 1.5rem;
-  padding: 1.5rem var(--page-side) var(--page-end);
-  flex: 1;
-}
-
 .card {
   background: var(--raised);
   border: 1px solid var(--line);
@@ -244,7 +156,7 @@ textarea {
   margin-bottom: 1.5rem;
 }
 
-/* Page header & breadcrumbs */
+/* Page header & links to the pages above, on public pages */
 .page-header {
   display: flex;
   align-items: center;
@@ -278,6 +190,12 @@ textarea {
 
 .breadcrumbs a:hover {
   text-decoration: underline;
+}
+
+/* Names as buttons, which may be as long as a sentence */
+.name-list .btn {
+  padding-block: 8px;
+  white-space: normal;
 }
 
 /* Section heading */
@@ -442,10 +360,20 @@ textarea {
 }
 
 /* Wide tables scroll on their own, not the page */
+.card:has(> .data-table) {
+  overflow-x: auto;
+}
+
 @media (max-width: 860px) {
-  .data-table {
+  .data-table,
+  :not(.table-scroll) > .entity-table {
     display: block;
     overflow-x: auto;
+  }
+
+  /* File fields are as wide as the name of their file otherwise */
+  input[type="file"] {
+    max-width: 100%;
   }
 }
 
@@ -541,6 +469,7 @@ textarea {
 
 .form-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.75rem;
   margin-top: 1.25rem;
 }
@@ -685,11 +614,13 @@ textarea {
 
 .datum-toolbar-group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
 }
 
 .datum-toolbar-group select {
+  max-width: 100%;
   padding: 0.35rem 0.6rem;
   border: 1px solid var(--field);
   border-radius: 6px;
@@ -866,68 +797,6 @@ textarea {
 }
 
 /* Stage 8: Quick Search, Advanced Search & Statistics */
-.topbar-search {
-  position: relative;
-  flex: 1;
-  max-width: 420px;
-  margin: 0 1rem;
-}
-
-.topbar-search-form {
-  display: flex;
-  gap: 0.4rem;
-}
-
-.topbar-search-input {
-  flex: 1;
-  padding: 0.35rem 0.65rem;
-  border: 1px solid var(--field);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--ink);
-  font-size: 0.9rem;
-}
-
-.autocomplete-dropdown {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  margin-top: 0.25rem;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  box-shadow: var(--shadow);
-  z-index: 50;
-  overflow: hidden;
-}
-
-.autocomplete-item {
-  width: 100%;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.5rem 0.75rem;
-  border: none;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink);
-  cursor: pointer;
-  text-align: left;
-  font-size: 0.9rem;
-}
-
-.autocomplete-item:hover {
-  background: var(--soft);
-}
-
-.autocomplete-footer {
-  padding: 0.35rem 0.75rem;
-  font-size: 0.8rem;
-  color: var(--mute);
-  background: var(--soft);
-}
-
 .search-form {
   margin-bottom: 1.25rem;
 }
@@ -951,7 +820,7 @@ textarea {
 
 @media (max-width: 900px) {
   .advanced-search-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1056,7 +925,7 @@ textarea {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
   gap: 1rem;
   margin-bottom: 1.25rem;
 }
@@ -1168,4 +1037,21 @@ textarea {
   font-size: 0.8rem;
   color: var(--mute);
   margin-top: 0.35rem;
+}
+
+/* ---- What the older pages need on a phone ---- */
+
+@media (max-width: 860px) {
+  .datum-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.15rem;
+  }
+
+  .wish-card {
+    flex-wrap: wrap;
+  }
+
+  .wish-info {
+    flex-basis: 60%;
+  }
 }

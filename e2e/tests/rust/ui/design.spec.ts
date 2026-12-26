@@ -49,6 +49,8 @@ test.describe('@ui-design Fonts and colours', () => {
       ['dark', 'rgb(4, 5, 6)'],
     ] as const) {
       await app.updateSettings({ theme });
+      // The button has another colour while the mouse is over it
+      await page.mouse.move(0, 0);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await expect
         .poll(() => colour(page, 'settings-submit', 'backgroundColor'), theme)

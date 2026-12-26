@@ -8,6 +8,7 @@ use crate::components::button::{ButtonKind, LinkButton};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
+use crate::components::lists_tabs::ListsTabs;
 use crate::components::page_head::PageHead;
 use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::router::Route;
@@ -41,7 +42,8 @@ pub fn choice_lists_page() -> Html {
     }
 
     html! {
-        <AppLayout title="Choice Lists">
+        <AppLayout title="Choice lists">
+            <ListsTabs current={Route::ChoiceLists} />
             <div data-testid="choice-lists-page">
                 <PageHead
                     title="Choice lists"

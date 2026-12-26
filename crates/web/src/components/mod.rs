@@ -1,3 +1,4 @@
+pub mod add_dialog;
 pub mod button;
 pub mod collection_totals;
 pub mod confirm_dialog;
@@ -15,17 +16,21 @@ pub mod icon;
 pub mod item_links;
 pub mod layout;
 pub mod list_options;
+pub mod lists_tabs;
 pub mod markdown;
 pub mod marks;
-// The top bar and the rows of lists get their menus with the new frame of the pages.
-#[expect(dead_code)]
 pub mod menu;
 pub mod name_filter;
+pub mod nav_link;
+pub mod page_change;
 pub mod page_head;
 pub mod page_task;
 pub mod paged_list;
+pub mod quick_search;
 pub mod scrape_panel;
 pub mod scraped_image;
+pub mod shared_layout;
+pub mod sign_out;
 pub mod states;
 pub mod tabs;
 pub mod toast;

@@ -4,6 +4,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::auth::{AuthAction, AuthContext};
+use crate::branding::use_document_title;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::field::TextField;
 use crate::components::states::{Message, MessageKind};
@@ -78,6 +79,8 @@ pub fn first_connection_page() -> Html {
             });
         })
     };
+
+    use_document_title(&AttrValue::Static("First setup"));
 
     html! {
         <div class="auth-page">

@@ -11,8 +11,9 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
-use crate::components::layout::{AppLayout, SharedLayout};
+use crate::components::layout::AppLayout;
 use crate::components::paged_list::{title_with_count, use_paged_list, UsePagedList};
+use crate::components::shared_layout::SharedLayout;
 use crate::components::states::{Empty, Message, MessageKind};
 use crate::logic::paging::{Entry, Page};
 use crate::router::Route;

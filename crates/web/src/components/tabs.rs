@@ -1,7 +1,7 @@
 use yew::prelude::*;
-use yew_router::prelude::*;
 
 use super::icon::Icon;
+use super::nav_link::{use_current_in_view, NavLink};
 use crate::router::Route;
 
 #[derive(Clone, PartialEq)]
@@ -22,20 +22,19 @@ pub struct TabsProps {
 /// Links between pages that belong together.
 #[function_component(Tabs)]
 pub fn tabs(props: &TabsProps) -> Html {
+    let nav_ref = use_node_ref();
+    use_current_in_view(&nav_ref, props.current.clone());
     html! {
-        <nav class="tabs" aria-label={props.label.clone()}>
+        <nav ref={nav_ref} class="tabs" aria-label={props.label.clone()}>
             { for props.tabs.iter().map(|tab| html! {
-                <Link<Route>
+                <NavLink
                     to={tab.to.clone()}
-                    classes={classes!((tab.to == props.current).then_some("on"))}
+                    class={classes!((tab.to == props.current).then_some("on"))}
+                    current={tab.to == props.current}
+                    test_id={tab.test_id}
                 >
-                    <span
-                        data-testid={tab.test_id}
-                        aria-current={(tab.to == props.current).then_some("page")}
-                    >
-                        { tab.label }
-                    </span>
-                </Link<Route>>
+                    { tab.label }
+                </NavLink>
             }) }
         </nav>
     }

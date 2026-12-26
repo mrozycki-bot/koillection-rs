@@ -1,7 +1,7 @@
 use yew::prelude::*;
-use yew_router::prelude::*;
 
 use super::icon::Icon;
+use super::nav_link::NavLink;
 use crate::router::Route;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -98,8 +98,6 @@ pub struct LinkButtonProps {
     pub kind: ButtonKind,
     #[prop_or_default]
     pub icon: Option<Icon>,
-    /// Is on the label, because a router link takes no other attributes. A click on it still opens
-    /// the link.
     #[prop_or_default]
     pub test_id: Option<AttrValue>,
 }
@@ -108,10 +106,14 @@ pub struct LinkButtonProps {
 #[function_component(LinkButton)]
 pub fn link_button(props: &LinkButtonProps) -> Html {
     html! {
-        <Link<Route> to={props.to.clone()} classes={button_classes(props.kind, false, false)}>
+        <NavLink
+            to={props.to.clone()}
+            class={button_classes(props.kind, false, false)}
+            test_id={props.test_id.clone()}
+        >
             { for props.icon }
-            <span data-testid={props.test_id.clone()}>{ props.children.clone() }</span>
-        </Link<Route>>
+            { props.children.clone() }
+        </NavLink>
     }
 }
 

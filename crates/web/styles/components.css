@@ -802,7 +802,7 @@ select.form-control,
 
 .save {
   position: sticky;
-  bottom: 0;
+  bottom: var(--bar-height);
   z-index: 12;
   display: flex;
   flex-wrap: wrap;

@@ -6,6 +6,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::components::nav_link::NavLink;
 use crate::components::paged_list::{title_with_count, use_numbered_list};
 use crate::components::states::Empty;
 use crate::logic::delete_texts::unused_tags_text;
@@ -78,9 +79,9 @@ pub fn tags_page() -> Html {
                 <div class="page-header">
                     <h1>{ title_with_count("Tags", tags.total()) }</h1>
                     <div class="page-actions">
-                        <Link<Route> to={Route::TagCategories} classes="btn btn-secondary">
-                            {"Manage Categories"}
-                        </Link<Route>>
+                        <NavLink to={Route::TagCategories} class="btn" test_id="nav-tag-categories">
+                            {"Tag categories"}
+                        </NavLink>
                         <button
                             type="button"
                             class="btn btn-secondary"

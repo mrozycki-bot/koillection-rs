@@ -12,9 +12,9 @@ use crate::components::collection_totals::{view_card_counter, view_counters, Pri
 use crate::components::datum_display::DatumDisplayList;
 use crate::components::features::view_not_found;
 use crate::components::item_links::ItemLinks;
-use crate::components::layout::SharedLayout;
 use crate::components::markdown::Markdown;
 use crate::components::name_filter::{use_name_filter, view_no_match};
+use crate::components::shared_layout::SharedLayout;
 use crate::components::states::{Empty, Outline, Skeleton};
 use crate::formats::use_formats;
 use crate::logic::name_filter::filter_by_name;
@@ -464,7 +464,7 @@ fn render_shared_item_body(
                         if !d.tags.is_empty() {
                             <div style="margin-top:1rem;">
                                 <strong>{"Tags:"}</strong>
-                                <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.4rem;">
+                                <div class="name-list" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.4rem;">
                                     { for d.tags.iter().map(|t| {
                                         let uname = username.to_string();
                                         let tid = t.id.clone();
@@ -489,7 +489,7 @@ fn render_shared_item_body(
             if !d.related_items.is_empty() {
                 <div class="card" style="margin-top:1rem;">
                     <h2 style="margin-bottom:0.75rem;">{"Related Items"}</h2>
-                    <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+                    <div class="name-list" style="display:flex;flex-wrap:wrap;gap:0.5rem;">
                         { for d.related_items.iter().map(|rel| {
                             let uname = username.to_string();
                             let rid = rel.id.clone();
@@ -614,7 +614,7 @@ pub fn shared_tags_page(props: &SharedUsernameProps) -> Html {
                     if tags.is_empty() {
                         <Empty title="No visible tags." />
                     } else {
-                        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+                        <div class="name-list" style="display:flex;flex-wrap:wrap;gap:0.5rem;">
                             { for tags.iter().map(|t| {
                                 let uname = props.username.clone();
                                 let tid = t.id.clone();

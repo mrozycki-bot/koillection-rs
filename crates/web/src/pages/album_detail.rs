@@ -11,6 +11,7 @@ use crate::components::paged_list::use_paged_list;
 use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::formats::use_formats;
 use crate::logic::delete_texts::album_impact_text;
+use crate::navigation::{entry_crumbs, Crumb};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -119,25 +120,16 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
         .map(|a| a.title.clone())
         .unwrap_or_else(|| "Album".to_string());
 
-    html! {
-        <AppLayout title={page_title.clone()}>
-            <div data-testid="album-detail">
-                if !breadcrumbs.is_empty() {
-                    <nav class="breadcrumbs" data-testid="album-breadcrumbs">
-                        <Link<Route> to={Route::Albums}>{"Albums"}</Link<Route>>
-                        { for breadcrumbs.iter().map(|bc| {
-                            html! {
-                                <>
-                                    <span>{" / "}</span>
-                                    <Link<Route> to={Route::AlbumDetail { id: bc.id.clone() }}>
-                                        { &bc.title }
-                                    </Link<Route>>
-                                </>
-                            }
-                        }) }
-                    </nav>
-                }
+    let crumbs = entry_crumbs(
+        Crumb::page("nav.albums", Route::Albums),
+        &breadcrumbs,
+        Some(&props.id),
+        |id| Route::AlbumDetail { id },
+    );
 
+    html! {
+        <AppLayout title={page_title.clone()} {crumbs}>
+            <div data-testid="album-detail">
                 if let Some(ref err) = *error {
                     <Message kind={MessageKind::Error} test_id="album-detail-error">{ err }</Message>
                 }

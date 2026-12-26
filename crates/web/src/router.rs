@@ -103,6 +103,8 @@ pub enum Route {
     AdvancedSearchDetail { id: String },
     #[at("/statistics")]
     Statistics,
+    #[at("/more")]
+    More,
     #[at("/tools")]
     Tools,
     #[at("/tools/printable-list")]
@@ -298,6 +300,7 @@ mod tests {
                     "/search",
                     "/settings",
                     "/tools",
+                    "/more",
                     // The server knows the settings of the owner
                     "/user/alice/tags",
                     "/user/alice/statistics",

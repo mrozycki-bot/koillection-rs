@@ -6,6 +6,7 @@ mod components;
 mod formats;
 mod i18n;
 mod logic;
+mod navigation;
 mod pages;
 mod router;
 
