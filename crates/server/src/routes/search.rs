@@ -22,7 +22,7 @@ use crate::models::wishlist::WishlistRow;
 use crate::routes::albums::ALBUM_SELECT_COLUMNS;
 use crate::routes::collections::{hydrate_collection_dtos, COLLECTION_SELECT_COLUMNS};
 use crate::routes::items::{ITEM_SELECT_COLUMNS, ITEM_SELECT_COLUMNS_ALIASED};
-use crate::routes::shared::{allowed_visibilities, resolve_shared_user};
+use crate::routes::shared::{allowed_visibilities, hide_private_results, resolve_shared_user};
 use crate::routes::tags::TAG_SELECT_COLUMNS;
 use crate::routes::wishlists::WISHLIST_SELECT_COLUMNS;
 use crate::services::lent_items::{add_lent_marks, LoansQuery};
@@ -121,7 +121,7 @@ pub async fn shared_quick_search(
         .search_in_data
         .unwrap_or(owner.search_in_data_by_default_enabled);
 
-    let results = run_quick_search(
+    let mut results = run_quick_search(
         &state.pool,
         &owner,
         &query.term,
@@ -132,6 +132,7 @@ pub async fn shared_quick_search(
     )
     .await?;
 
+    hide_private_results(&mut results);
     Ok(Json(results))
 }
 

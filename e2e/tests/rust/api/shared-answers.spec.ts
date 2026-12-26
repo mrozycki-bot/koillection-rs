@@ -10,8 +10,9 @@ const VISIBILITIES = ['public', 'internal', 'private'];
 
 /**
  * The whole answers of the shared API are compared with files that were recorded before the public
- * pages were redesigned (KOI-129). A difference means that visitors get other information than
- * before. Record them again (`--update-snapshots`) only after you have checked every changed line.
+ * pages were redesigned (KOI-129), except that the search has hidden private values since KOI-133.
+ * A difference means that visitors get other information than before. Record them again
+ * (`--update-snapshots`) only after you have checked every changed line.
  */
 test.describe('@api-shared-answers Everything that the shared API tells', () => {
   /** The names of all entries that were made, by id. */
@@ -202,8 +203,7 @@ test.describe('@api-shared-answers Everything that the shared API tells', () => 
         text = text
           .replace(/"updatedAt": "[^"]+"/g, '"updatedAt": "<time>"')
           .replace(/"color": "[0-9A-Fa-f]{6}"/g, '"color": "<color>"');
-        // KOI-133: the search still sends such addresses
-        if (!path.startsWith('/search?')) expect(text).not.toContain('SECRET-');
+        expect(text).not.toContain('SECRET-');
         lines.push(`${res.status()} ${name}`, res.status() === 200 ? text : text.replace(/\s+/g, ' '));
       }
       expect(lines.join('\n') + '\n').toMatchSnapshot(file);

@@ -6,7 +6,7 @@ use axum::extract::{Path, State};
 use axum::Json;
 use koillection_shared::{
     AlbumDto, BreadcrumbItem, CollectionCountersDto, CollectionDto, DisplayConfigurationDto,
-    Feature, ItemDto, ItemNeighboursDto, ReservedLabel, SharedAlbumDetailDto,
+    Feature, ItemDto, ItemNeighboursDto, ReservedLabel, SearchResultsDto, SharedAlbumDetailDto,
     SharedCollectionDetailDto, SharedFeaturesDto, SharedHeadingsDto, SharedItemDetailDto,
     SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortingDirection,
     TagDto, WishDto, WishlistDto,
@@ -207,6 +207,16 @@ fn hide_private_settings(collection: &mut CollectionDto) {
     collection.scraped_from_url = None;
     hide_field_names(&mut collection.children_display_configuration);
     hide_field_names(&mut collection.items_display_configuration);
+}
+
+/// The search uses the same code for the owner, who may see everything about an entry.
+pub(crate) fn hide_private_results(results: &mut SearchResultsDto) {
+    for collection in &mut results.collections {
+        hide_private_settings(collection);
+    }
+    for item in &mut results.items {
+        item.scraped_from_url = None;
+    }
 }
 
 /// Removes the names of fields, which can be private.
