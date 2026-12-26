@@ -570,7 +570,13 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                                 />
                             }
                         } else {
-                            view_item_grid(items, &options, preferences.names_in_grid, &formats)
+                            view_item_grid(
+                                items,
+                                &options,
+                                preferences.names_in_grid,
+                                |id| Route::ItemDetail { id },
+                                &formats,
+                            )
                         }
                     },
                 ) }

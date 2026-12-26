@@ -89,13 +89,13 @@ impl EntryRow {
         }
     }
 
-    pub fn wishlist(wishlist: &WishlistDto) -> Self {
+    pub fn wishlist(wishlist: &WishlistDto, route: Route) -> Self {
         let id = || wishlist.id.clone();
         Self {
             id: id(),
             name: wishlist.name.clone(),
             image: wishlist.image.clone(),
-            route: Route::WishlistDetail { id: id() },
+            route,
             edit_route: Route::WishlistEdit { id: id() },
             quantity: None,
             lent: false,
@@ -106,13 +106,13 @@ impl EntryRow {
         }
     }
 
-    pub fn album(album: &AlbumDto) -> Self {
+    pub fn album(album: &AlbumDto, route: Route) -> Self {
         let id = || album.id.clone();
         Self {
             id: id(),
             name: album.title.clone(),
             image: album.image.clone(),
-            route: Route::AlbumDetail { id: id() },
+            route,
             edit_route: Route::AlbumEdit { id: id() },
             quantity: None,
             lent: false,

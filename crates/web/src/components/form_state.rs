@@ -45,9 +45,19 @@ impl<T> Loader<T> {
     /// Shows `form` only with complete data, and until then the progress or a retry button. A form
     /// with missing data could overwrite the real values.
     pub fn view(&self, form: impl FnOnce(Rc<T>) -> Html) -> Html {
+        self.view_with(view_loading(), view_load_error, form)
+    }
+
+    /// The same with other content for the time until the data is there, and for an error.
+    pub fn view_with(
+        &self,
+        loading: Html,
+        view_error: impl FnOnce(&str, Callback<()>) -> Html,
+        page: impl FnOnce(Rc<T>) -> Html,
+    ) -> Html {
         match &*self.state {
-            LoadState::Loading => view_loading(),
-            LoadState::Ready(data) => form(data.clone()),
+            LoadState::Loading => loading,
+            LoadState::Ready(data) => page(data.clone()),
             LoadState::Failed(err) => {
                 let state = self.state.clone();
                 let attempt = self.attempt.clone();
@@ -55,7 +65,7 @@ impl<T> Loader<T> {
                     state.set(LoadState::Loading);
                     attempt.set(*attempt + 1);
                 });
-                view_load_error(err, on_retry)
+                view_error(err, on_retry)
             }
         }
     }

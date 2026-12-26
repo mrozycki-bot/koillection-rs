@@ -1,5 +1,4 @@
 use koillection_shared::{AlbumDto, BreadcrumbItem, PhotoDto};
-use web_sys::HtmlImageElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
@@ -10,16 +9,16 @@ use crate::components::entry_grid::{view_cover, view_round_grid};
 use crate::components::entry_table::EntryRow;
 use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
-use crate::components::marks::{view_visibility, view_visibility_icon};
+use crate::components::marks::view_visibility;
 use crate::components::menu::Menu;
 use crate::components::name_filter::{use_name_filter, view_no_match};
 use crate::components::nav_link::NavLink;
 use crate::components::page_head::{PageHead, SectionHead};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
-use crate::components::picture_viewer::{Picture, PictureViewer};
+use crate::components::photo_grid::{period, PhotoGrid};
 use crate::components::states::{Empty, LoadError, Outline, Skeleton};
-use crate::formats::{use_formats, Formats};
+use crate::formats::use_formats;
 use crate::i18n::Counted;
 use crate::logic::delete_texts::album_impact_text;
 use crate::logic::paging::filtered_page;
@@ -50,7 +49,6 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
     let error = use_state(|| None::<String>);
     let reload_trigger = use_state(|| 0u32);
     let confirm = use_state(|| None::<ConfirmRequest>);
-    let enlarged = use_state(|| None::<usize>);
 
     {
         let album = album.clone();
@@ -242,37 +240,8 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
         }
     };
 
-    let on_show = {
-        let enlarged = enlarged.clone();
-        Callback::from(move |index| enlarged.set(index))
-    };
-    let pictures: Vec<Picture> = photos
-        .list()
-        .entries()
-        .iter()
-        .filter_map(|photo| photo_picture(photo, &formats))
-        .collect();
     let view_photos = |photos: &[PhotoDto]| {
-        let mut with_picture = 0;
-        html! {
-            <ul class="photos" data-testid="photos-grid">
-                { for photos.iter().map(|photo| {
-                    let on_open = photo.image.is_some().then(|| {
-                        let index = with_picture;
-                        with_picture += 1;
-                        on_show.reform(move |()| Some(index))
-                    });
-                    html! {
-                        <PhotoTile
-                            key={photo.id.clone()}
-                            photo={photo.clone()}
-                            {on_open}
-                            on_delete={on_delete_photo.clone()}
-                        />
-                    }
-                }) }
-            </ul>
-        }
+        html! { <PhotoGrid photos={photos.to_vec()} on_delete={on_delete_photo.clone()} /> }
     };
     let empty = if shown_filter.is_empty() {
         html! {
@@ -300,8 +269,9 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                         <section>
                             <SectionHead title="Albums inside" />
                             { children.view("sub-albums", Html::default(), |children| {
-                                let rows: Vec<_> = children.iter().map(EntryRow::album).collect();
-                                view_round_grid(&rows, true, "album-children-grid", "album-card")
+                                let rows: Vec<_> = children.iter().map(album_row).collect();
+                                let grid = "album-children-grid";
+                                view_round_grid(&rows, true, grid, "album-card", &formats)
                             }) }
                         </section>
                     }
@@ -312,143 +282,16 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                 } else {
                     <Skeleton outline={Outline::Grid} label="Loading album..." />
                 }
-                <PictureViewer
-                    {pictures}
-                    shown={*enlarged}
-                    {on_show}
-                    test_id="photo-lightbox"
-                />
                 <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }
 }
 
-#[derive(Properties, PartialEq)]
-struct PhotoTileProps {
-    photo: PhotoDto,
-    /// `None` if the photo has no image.
-    on_open: Option<Callback<()>>,
-    on_delete: Callback<PhotoDto>,
-}
-
-/// A photo in a row of the same height. Its width follows the shape of the image, which is known
-/// only after the browser has loaded it.
-#[function_component(PhotoTile)]
-fn photo_tile(props: &PhotoTileProps) -> Html {
-    let formats = use_formats();
-    let photo = &props.photo;
-    let shape = use_state_eq(|| None::<f64>);
-    let onload = {
-        let shape = shape.clone();
-        Callback::from(move |e: Event| {
-            let image: HtmlImageElement = e.target_unchecked_into();
-            let (width, height) = (image.natural_width(), image.natural_height());
-            if width > 0 && height > 0 {
-                shape.set(Some(f64::from(width) / f64::from(height)));
-            }
-        })
-    };
-    let onclick = props
-        .on_open
-        .clone()
-        .map(|on_open| on_open.reform(|_: MouseEvent| ()));
-    let on_delete = {
-        let photo = photo.clone();
-        props.on_delete.reform(move |_: MouseEvent| photo.clone())
-    };
-    let image = photo
-        .image_small_thumbnail
-        .as_ref()
-        .or(photo.image.as_ref());
-    let text = html! {
-        <span class="name">
-            <b data-testid="photo-title">{ &photo.title }</b>
-            { view_visibility_icon(&photo.final_visibility) }
-            { for place_and_day(photo, &formats).map(|text| html! { <small>{ text }</small> }) }
-        </span>
-    };
-    html! {
-        <li style={shape.map(|shape| format!("--shape: {shape:.3}"))} data-testid="photo-card">
-            if let Some(image) = image {
-                <button type="button" class="open" {onclick}>
-                    <img loading="lazy" src={format!("/{image}")} alt="" {onload} />
-                    { text }
-                </button>
-            } else {
-                <NavLink to={Route::PhotoEdit { id: photo.id.clone() }} class="open">
-                    { view_cover(None, &photo.title, None) }
-                    { text }
-                </NavLink>
-            }
-            <Menu
-                label={html! {
-                    <>
-                        { Icon::More }
-                        <span class="sr">{ format!("Actions for {}", photo.title) }</span>
-                    </>
-                }}
-                plain=true
-                test_id="photo-menu"
-            >
-                <NavLink to={Route::PhotoEdit { id: photo.id.clone() }} test_id="edit-photo-btn">
-                    { Icon::Edit }{"Edit"}
-                </NavLink>
-                <hr />
-                <button
-                    type="button"
-                    class="red"
-                    onclick={on_delete}
-                    data-testid="delete-photo-btn"
-                >
-                    { Icon::Delete }{"Delete"}
-                </button>
-            </Menu>
-        </li>
-    }
-}
-
-fn place_and_day(photo: &PhotoDto, formats: &Formats) -> Option<String> {
-    let place = photo.place.clone().filter(|place| !place.trim().is_empty());
-    let day = photo.taken_at.as_ref().map(|taken| formats.day(taken));
-    let parts: Vec<String> = place.into_iter().chain(day).collect();
-    (!parts.is_empty()).then(|| parts.join(" · "))
-}
-
-fn photo_picture(photo: &PhotoDto, formats: &Formats) -> Option<Picture> {
-    let comment = photo
-        .comment
-        .as_ref()
-        .filter(|text| !text.trim().is_empty());
-    let place_and_day = place_and_day(photo, formats);
-    let about = if comment.is_none() && place_and_day.is_none() {
-        Html::default()
-    } else {
-        html! {
-            <>
-                { for place_and_day.map(|text| html! { <p>{ text }</p> }) }
-                { for comment.map(|text| html! { <p>{ text }</p> }) }
-            </>
-        }
-    };
-    Some(Picture {
-        field: None,
-        title: photo.title.clone().into(),
-        path: photo.image.clone()?,
-        about,
-    })
-}
-
-/// The first and the last day on which the photos were taken.
-fn period(photos: &[PhotoDto], formats: &Formats) -> Option<String> {
-    let taken = || photos.iter().filter_map(|photo| photo.taken_at.as_deref());
-    let (first, last) = (taken().min()?, taken().max()?);
-    let (first, last) = (formats.day(first), formats.day(last));
-    Some(if first == last {
-        first
-    } else {
-        format!("{first} – {last}")
-    })
+/// An album on the pages of its owner.
+pub fn album_row(album: &AlbumDto) -> EntryRow {
+    let id = album.id.clone();
+    EntryRow::album(album, Route::AlbumDetail { id })
 }
 
 pub fn delete_album_request(id: &str, title: &str, on_deleted: Callback<()>) -> ConfirmRequest {

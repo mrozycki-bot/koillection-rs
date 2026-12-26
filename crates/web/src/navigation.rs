@@ -3,6 +3,7 @@
 use koillection_shared::{BreadcrumbItem, Feature, FeaturesDto};
 
 use crate::components::icon::Icon;
+use crate::i18n::t;
 use crate::router::Route;
 
 /// An entry of the menu, with all pages that belong to it.
@@ -218,6 +219,15 @@ pub enum CrumbLabel {
     Page(&'static str),
     /// Name of an entry.
     Name(String),
+}
+
+impl CrumbLabel {
+    pub fn text(&self, locale: &str) -> &str {
+        match self {
+            Self::Page(key) => t(locale, key),
+            Self::Name(name) => name,
+        }
+    }
 }
 
 /// A page above the current one.

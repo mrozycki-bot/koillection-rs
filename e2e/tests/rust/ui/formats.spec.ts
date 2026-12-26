@@ -205,7 +205,7 @@ test.describe("@ui-formats Values follow the user's settings", () => {
     await create('/api/wishes', { ...wish, name: 'Giant Steps', price: '19,99', currency: 'EUR' });
 
     await page.goto(publicPageOf(wishlist));
-    const rows = page.getByTestId('shared-wishlist-detail').locator('tbody tr');
+    const rows = page.getByTestId('shared-wishlist-detail').getByTestId('wish-card');
     await expect(rows.filter({ hasText: 'Blue Train' })).toContainText('$1,234.50');
     await expect(rows.filter({ hasText: 'Giant Steps' })).toContainText('19,99 EUR');
 

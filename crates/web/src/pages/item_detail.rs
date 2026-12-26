@@ -168,7 +168,13 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
                     if !related_items.is_empty() {
                         <section data-testid="item-related-items">
                             <SectionHead title="Related items" />
-                            { view_item_grid(&related_items, &related_options, true, &formats) }
+                            { view_item_grid(
+                                &related_items,
+                                &related_options,
+                                true,
+                                |id| Route::ItemDetail { id },
+                                &formats,
+                            ) }
                         </section>
                     }
                     <ItemLinks
@@ -208,17 +214,121 @@ struct ItemViewProps {
     on_delete: Callback<MouseEvent>,
 }
 
-/// The picture of an item next to everything that is known about it.
 #[function_component(ItemView)]
 fn item_view(props: &ItemViewProps) -> Html {
     let ItemViewProps {
         item, data, tags, ..
     } = props;
     let formats = use_formats();
-    let shown = use_state(|| None::<usize>);
     let to_lend = use_state(|| None::<ToLend>);
     // How often it was lent since the page is open
     let lent = use_state(|| 0u32);
+    let on_lend = {
+        let to_lend = to_lend.clone();
+        let item = ToLend {
+            id: item.id.clone(),
+            name: item.name.clone().into(),
+        };
+        Callback::from(move |_: MouseEvent| to_lend.set(Some(item.clone())))
+    };
+    let on_lend_close = {
+        let to_lend = to_lend.clone();
+        Callback::from(move |()| to_lend.set(None))
+    };
+    let on_lent = {
+        let lent = lent.clone();
+        Callback::from(move |_: String| lent.set(*lent + 1))
+    };
+    let actions = html! {
+        <>
+            <LinkButton
+                to={Route::ItemEdit { id: item.id.clone() }}
+                kind={ButtonKind::Main}
+                icon={Icon::Edit}
+                test_id="edit-item-btn"
+            >
+                {"Edit"}
+            </LinkButton>
+            <IfFeature feature={Feature::Loans}>
+                <Button icon={Icon::Swap} onclick={on_lend} test_id="lend-item-btn">
+                    {"Lend"}
+                </Button>
+            </IfFeature>
+            <Menu
+                label={html! { <>{ Icon::More }<span class="sr">{"More actions"}</span></> }}
+                test_id="item-menu"
+            >
+                <button
+                    type="button"
+                    class="red"
+                    onclick={props.on_delete.clone()}
+                    data-testid="delete-item-btn"
+                >
+                    { Icon::Delete }{"Delete"}
+                </button>
+            </Menu>
+        </>
+    };
+    let loans = html! {
+        <IfFeature feature={Feature::Loans}>
+            <OpenLoans item_id={item.id.clone()} lent={*lent} />
+            <LendDialog item={(*to_lend).clone()} on_close={on_lend_close} {on_lent} />
+        </IfFeature>
+    };
+    let source = item.scraped_from_url.as_deref().and_then(safe_url);
+    let origin = html! {
+        <p class="origin" data-testid="item-origin">
+            { format!("Added on {}.", formats.timestamp_day(&item.created_at)) }
+            if let Some(url) = source {
+                { " Read from " }
+                <a class="a" href={url.to_string()} target="_blank" rel="noopener noreferrer">
+                    { url.split_once("://").map_or(url, |(_, rest)| rest) }
+                </a>
+                { "." }
+            }
+        </p>
+    };
+    html! {
+        <ItemBody
+            item={item.clone()}
+            data={data.clone()}
+            mark={view_visibility(&item.final_visibility)}
+            {actions}
+            {loans}
+            tags={html! {
+                <IfFeature feature={Feature::Tags}>
+                    <TagChips tags={tags.clone()} test_id="item-tags" />
+                </IfFeature>
+            }}
+            {origin}
+            viewer_test_id="item-lightbox"
+        />
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct ItemBodyProps {
+    pub item: ItemDto,
+    pub data: Vec<DatumDto>,
+    pub tags: Html,
+    pub viewer_test_id: &'static str,
+    /// These are missing on pages for visitors.
+    #[prop_or_default]
+    pub mark: Option<Html>,
+    #[prop_or_default]
+    pub actions: Html,
+    #[prop_or_default]
+    pub loans: Html,
+    #[prop_or_default]
+    pub origin: Html,
+}
+
+/// The picture of an item next to everything that is known about it.
+#[function_component(ItemBody)]
+pub fn item_body(props: &ItemBodyProps) -> Html {
+    let ItemBodyProps { item, data, .. } = props;
+    let formats = use_formats();
+    let shown = use_state(|| None::<usize>);
     let on_show = {
         let shown = shown.clone();
         Callback::from(move |index| shown.set(index))
@@ -250,87 +360,34 @@ fn item_view(props: &ItemViewProps) -> Html {
     };
 
     let copies = formats.count(Counted::Copies, item.quantity.into());
-    let facts = vec![
-        html! { <span data-testid="item-quantity">{ copies }</span> },
-        view_visibility(&item.final_visibility),
-    ];
-    let on_lend = {
-        let to_lend = to_lend.clone();
-        let item = ToLend {
-            id: item.id.clone(),
-            name: item.name.clone().into(),
-        };
-        Callback::from(move |_: MouseEvent| to_lend.set(Some(item.clone())))
-    };
-    let on_lend_close = {
-        let to_lend = to_lend.clone();
-        Callback::from(move |()| to_lend.set(None))
-    };
-    let on_lent = {
-        let lent = lent.clone();
-        Callback::from(move |_: String| lent.set(*lent + 1))
-    };
-    let source = item.scraped_from_url.as_deref().and_then(safe_url);
+    let mut facts = vec![html! { <span data-testid="item-quantity">{ copies }</span> }];
+    facts.extend(props.mark.clone());
     html! {
         <div class="entry-page">
             { view_picture() }
             <div>
                 <PageHead title={item.name.clone()} title_test_id="item-name" {facts}>
-                    <LinkButton
-                        to={Route::ItemEdit { id: item.id.clone() }}
-                        kind={ButtonKind::Main}
-                        icon={Icon::Edit}
-                        test_id="edit-item-btn"
-                    >
-                        {"Edit"}
-                    </LinkButton>
-                    <IfFeature feature={Feature::Loans}>
-                        <Button icon={Icon::Swap} onclick={on_lend} test_id="lend-item-btn">
-                            {"Lend"}
-                        </Button>
-                    </IfFeature>
-                    <Menu
-                        label={html! { <>{ Icon::More }<span class="sr">{"More actions"}</span></> }}
-                        test_id="item-menu"
-                    >
-                        <button
-                            type="button"
-                            class="red"
-                            onclick={props.on_delete.clone()}
-                            data-testid="delete-item-btn"
-                        >
-                            { Icon::Delete }{"Delete"}
-                        </button>
-                    </Menu>
+                    { props.actions.clone() }
                 </PageHead>
-                <IfFeature feature={Feature::Loans}>
-                    <OpenLoans item_id={item.id.clone()} lent={*lent} />
-                    <LendDialog item={(*to_lend).clone()} on_close={on_lend_close} {on_lent} />
-                </IfFeature>
+                { props.loans.clone() }
                 if let Some(ref description) = item.description {
                     <div class="about-text" data-testid="item-description">
                         <Markdown text={description.clone()} />
                     </div>
                 }
-                <IfFeature feature={Feature::Tags}>
-                    <TagChips tags={tags.clone()} test_id="item-tags" />
-                </IfFeature>
+                { props.tags.clone() }
                 <FieldList
                     data={data.clone()}
                     on_picture={show_field_picture(&pictures, &on_show)}
                 />
-                <p class="origin" data-testid="item-origin">
-                    { format!("Added on {}.", formats.timestamp_day(&item.created_at)) }
-                    if let Some(url) = source {
-                        { " Read from " }
-                        <a class="a" href={url.to_string()} target="_blank" rel="noopener noreferrer">
-                            { url.split_once("://").map_or(url, |(_, rest)| rest) }
-                        </a>
-                        { "." }
-                    }
-                </p>
+                { props.origin.clone() }
             </div>
-            <PictureViewer {pictures} shown={*shown} {on_show} test_id="item-lightbox" />
+            <PictureViewer
+                {pictures}
+                shown={*shown}
+                {on_show}
+                test_id={props.viewer_test_id}
+            />
         </div>
     }
 }

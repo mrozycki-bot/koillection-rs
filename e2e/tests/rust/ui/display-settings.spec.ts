@@ -223,7 +223,7 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     const start = page.locator('h1');
     const sections = page.locator('h2');
     await page.goto('/user/alice');
-    await expect(start).toHaveText("alice's Collections");
+    await expect(start).toHaveText('Collections of alice');
     await page.goto(`/user/alice/tags/${tag}`);
     await expect(sections).toHaveText(['Items']);
 

@@ -35,6 +35,7 @@ pub mod page_change;
 pub mod page_head;
 pub mod page_task;
 pub mod paged_list;
+pub mod photo_grid;
 pub mod picture_viewer;
 pub mod quick_search;
 pub mod scrape_panel;

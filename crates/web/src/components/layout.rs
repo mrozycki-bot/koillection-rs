@@ -15,7 +15,7 @@ use super::sign_out::{use_sign_out, SignOut};
 use crate::auth::AuthContext;
 use crate::branding::use_document_title;
 use crate::i18n::t;
-use crate::navigation::{default_crumbs, Crumb, CrumbLabel, Section, MENU};
+use crate::navigation::{default_crumbs, Crumb, Section, MENU};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -148,10 +148,7 @@ fn view_crumbs(crumbs: &[Crumb], title: &AttrValue, locale: &str, route: &Route)
                 html! {
                     <>
                         <NavLink to={crumb.route.clone()} class={classes!(is_last.then_some("up"))}>
-                            { match &crumb.label {
-                                CrumbLabel::Page(key) => t(locale, key),
-                                CrumbLabel::Name(name) => name,
-                            } }
+                            { crumb.label.text(locale) }
                         </NavLink>
                         <span aria-hidden="true">{"/"}</span>
                     </>

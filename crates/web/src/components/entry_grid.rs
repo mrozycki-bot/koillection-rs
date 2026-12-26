@@ -77,12 +77,13 @@ pub fn view_collection_grid(
         }
 }
 
-/// Wishlists or albums as round covers.
+/// Entries as round covers, with the number of items if `rows` have it.
 pub fn view_round_grid(
     rows: &[EntryRow],
     show_visibility: bool,
     test_id: &'static str,
     card_test_id: &'static str,
+    formats: &Formats,
 ) -> Html {
     html! {
         <div class="rounds" data-testid={test_id}>
@@ -90,8 +91,15 @@ pub fn view_round_grid(
                 <NavLink key={row.id.clone()} to={row.route.clone()} test_id={card_test_id}>
                     { view_cover(row.image.as_deref(), &row.name, row.color.as_deref()) }
                     <b title={row.name.clone()}>{ &row.name }</b>
-                    if show_visibility {
-                        <small>{ view_visibility_icon(&row.visibility) }</small>
+                    if show_visibility || row.counters.is_some() {
+                        <small>
+                            if let Some(counters) = row.counters {
+                                <span>{ formats.count(Counted::Items, counters.items) }</span>
+                            }
+                            if show_visibility {
+                                { view_visibility_icon(&row.visibility) }
+                            }
+                        </small>
                     }
                 </NavLink>
             }) }
@@ -107,6 +115,7 @@ pub fn view_item_grid(
     items: &[ItemDto],
     options: &ListOptions,
     show_names: bool,
+    route: impl Fn(String) -> Route,
     formats: &Formats,
 ) -> Html {
     html! {
@@ -117,7 +126,7 @@ pub fn view_item_grid(
                     html! {
                         <NavLink
                             key={item.id.clone()}
-                            to={Route::ItemDetail { id: item.id.clone() }}
+                            to={route(item.id.clone())}
                             test_id={format!("item-card-{}", item.id)}
                         >
                             { view_item_cover(item) }

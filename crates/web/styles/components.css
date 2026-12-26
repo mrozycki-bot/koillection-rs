@@ -1081,6 +1081,12 @@ button.thumb {
   overflow-wrap: anywhere;
 }
 
+.chips.large > .chip {
+  min-height: 44px;
+  border-radius: 22px;
+  font-size: 17px;
+}
+
 a.chip {
   color: inherit;
   text-decoration: none;

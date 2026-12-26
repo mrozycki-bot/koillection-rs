@@ -258,7 +258,8 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
                 />
             }
         } else {
-            view_item_grid(items, &ListOptions::default(), true, &formats)
+            let route = |id| Route::ItemDetail { id };
+            view_item_grid(items, &ListOptions::default(), true, route, &formats)
         }
     };
 

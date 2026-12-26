@@ -1,19 +1,24 @@
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use super::features::use_shared_features;
-use super::icon::view_logo;
+use super::icon::{view_logo, Icon};
 use super::layout::view_skip_link;
 use super::nav_link::{use_current_in_view, NavLink};
 use super::page_change::use_page_change;
 use crate::auth::AuthContext;
 use crate::branding::use_document_title;
-use crate::router::Route;
+use crate::navigation::Crumb;
+use crate::router::{Route, SearchQuery};
 
 #[derive(Properties, PartialEq)]
 pub struct SharedLayoutProps {
     pub username: AttrValue,
     pub title: AttrValue,
+    /// The pages above an entry
+    #[prop_or_default]
+    pub crumbs: Option<Vec<Crumb>>,
     pub children: Children,
 }
 
@@ -25,7 +30,6 @@ enum SharedSection {
     Wishlists,
     Albums,
     Signatures,
-    Search,
     Statistics,
 }
 
@@ -43,7 +47,6 @@ impl SharedSection {
             Route::SharedWishlists { .. } | Route::SharedWishlistDetail { .. } => Self::Wishlists,
             Route::SharedAlbums { .. } | Route::SharedAlbumDetail { .. } => Self::Albums,
             Route::SharedSignatures { .. } => Self::Signatures,
-            Route::SharedSearch { .. } => Self::Search,
             Route::SharedStatistics { .. } => Self::Statistics,
             _ => return None,
         })
@@ -97,8 +100,8 @@ pub fn shared_layout(props: &SharedLayoutProps) -> Html {
                         if features.statistics {
                             { view_link(SharedSection::Statistics, Route::SharedStatistics { username: username.clone() }, "Statistics", "shared-nav-statistics") }
                         }
-                        { view_link(SharedSection::Search, Route::SharedSearch { username }, "Search", "shared-nav-search") }
                     </nav>
+                    <SharedSearchField {username} />
                     if auth.user.is_some() {
                         <NavLink to={Route::Collections} class="btn sm">{"My collections"}</NavLink>
                     } else {
@@ -107,8 +110,88 @@ pub fn shared_layout(props: &SharedLayoutProps) -> Html {
                 </div>
             </header>
             <main id="main" class="content" tabindex="-1" ref={main_ref}>
+                if let Some(crumbs) = &props.crumbs {
+                    { view_crumbs(crumbs, &props.title) }
+                }
                 { for props.children.iter() }
             </main>
         </div>
+    }
+}
+
+fn view_crumbs(crumbs: &[Crumb], title: &AttrValue) -> Html {
+    html! {
+        <nav class="visitor-crumbs" aria-label="Breadcrumb">
+            { for crumbs.iter().map(|crumb| html! {
+                <>
+                    <NavLink to={crumb.route.clone()}>{ crumb.label.text("en") }</NavLink>
+                    <span aria-hidden="true">{"/"}</span>
+                </>
+            }) }
+            <span aria-current="page">{ title }</span>
+        </nav>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct SharedSearchFieldProps {
+    username: String,
+}
+
+/// The search field of the header. On the page with the results, it has their term.
+#[function_component(SharedSearchField)]
+fn shared_search_field(props: &SharedSearchFieldProps) -> Html {
+    let navigator = use_navigator().expect("Navigator must be available");
+    let query = use_location()
+        .and_then(|location| location.query::<SearchQuery>().ok())
+        .unwrap_or_default();
+    let term = use_state(|| query.term.clone());
+    {
+        let term = term.clone();
+        use_effect_with(query.term.clone(), move |shown| term.set(shown.clone()));
+    }
+    let oninput = {
+        let term = term.clone();
+        Callback::from(move |e: InputEvent| {
+            term.set(e.target_unchecked_into::<HtmlInputElement>().value());
+        })
+    };
+    let onsubmit = {
+        let term = term.clone();
+        let username = props.username.clone();
+        Callback::from(move |e: SubmitEvent| {
+            e.prevent_default();
+            let route = Route::SharedSearch {
+                username: username.clone(),
+            };
+            let query = SearchQuery {
+                term: term.trim().to_string(),
+                ..query
+            };
+            let _ = navigator.push_with_query(&route, &query);
+        })
+    };
+    html! {
+        <form
+            role="search"
+            class="topbar-search-form"
+            data-testid="shared-nav-search"
+            {onsubmit}
+        >
+            <button type="submit" data-testid="search-submit">
+                { Icon::Search }
+                <span class="sr">{"Search"}</span>
+            </button>
+            <input
+                type="search"
+                class="topbar-search-input"
+                data-testid="search-term-input"
+                placeholder="Search"
+                aria-label={format!("Search what {} shares", props.username)}
+                autocomplete="off"
+                value={(*term).clone()}
+                {oninput}
+            />
+        </form>
     }
 }

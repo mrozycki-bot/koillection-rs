@@ -184,14 +184,16 @@ fn view_page(route: Route) -> Html {
             html! { <SharedCollectionDetailPage key={id} {username} id={id.clone()} /> }
         }
         Route::SharedCollectionItems { username, id } => {
-            html! { <SharedCollectionItemsPage {username} {id} /> }
+            html! { <SharedCollectionItemsPage key={id} {username} id={id.clone()} /> }
         }
         Route::SharedItemDetail { username, id } => {
             html! { <SharedItemDetailPage key={id} {username} id={id.clone()} /> }
         }
-        Route::SharedTags { username } => html! { <SharedTagsPage {username} /> },
+        Route::SharedTags { username } => {
+            html! { <SharedTagsPage key={username} username={username.clone()} /> }
+        }
         Route::SharedTagDetail { username, id } => {
-            html! { <SharedTagDetailPage {username} {id} /> }
+            html! { <SharedTagDetailPage key={id} {username} id={id.clone()} /> }
         }
         Route::SharedTagItemDetail {
             username,
@@ -200,17 +202,25 @@ fn view_page(route: Route) -> Html {
         } => {
             html! { <SharedTagItemDetailPage key={item_id} {username} {tag_id} item_id={item_id.clone()} /> }
         }
-        Route::SharedWishlists { username } => html! { <SharedWishlistsPage {username} /> },
+        Route::SharedWishlists { username } => {
+            html! { <SharedWishlistsPage key={username} username={username.clone()} /> }
+        }
         Route::SharedWishlistDetail { username, id } => {
-            html! { <SharedWishlistDetailPage {username} {id} /> }
+            html! { <SharedWishlistDetailPage key={id} {username} id={id.clone()} /> }
         }
-        Route::SharedAlbums { username } => html! { <SharedAlbumsPage {username} /> },
+        Route::SharedAlbums { username } => {
+            html! { <SharedAlbumsPage key={username} username={username.clone()} /> }
+        }
         Route::SharedAlbumDetail { username, id } => {
-            html! { <SharedAlbumDetailPage {username} {id} /> }
+            html! { <SharedAlbumDetailPage key={id} {username} id={id.clone()} /> }
         }
-        Route::SharedSignatures { username } => html! { <SharedSignaturesPage {username} /> },
+        Route::SharedSignatures { username } => {
+            html! { <SharedSignaturesPage key={username} username={username.clone()} /> }
+        }
         Route::SharedSearch { username } => html! { <SharedSearchPage {username} /> },
-        Route::SharedStatistics { username } => html! { <SharedStatisticsPage {username} /> },
+        Route::SharedStatistics { username } => {
+            html! { <SharedStatisticsPage key={username} username={username.clone()} /> }
+        }
         Route::NotFound => html! { <HomeRedirect /> },
     }
 }

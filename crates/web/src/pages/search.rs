@@ -4,7 +4,6 @@ use std::rc::Rc;
 use koillection_shared::{
     AlbumDto, CollectionDto, ItemDto, SearchResultsDto, SearchSection, TagDto, WishlistDto,
 };
-use serde::Deserialize;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -14,7 +13,8 @@ use crate::api;
 use crate::auth::use_preferences;
 use crate::components::button::{Button, ButtonKind, LinkButton};
 use crate::components::display_dialog::ModeSwitch;
-use crate::components::entry_grid::{view_collection_grid, view_item_grid};
+use crate::components::entry_grid::{view_collection_grid, view_item_grid, view_round_grid};
+use crate::components::entry_table::EntryRow;
 use crate::components::field::Checkbox;
 use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
@@ -22,26 +22,19 @@ use crate::components::nav_link::NavLink;
 use crate::components::page_head::{PageHead, SectionHead};
 use crate::components::paged_list::{title_with_count, use_paged_list, UsePagedList};
 use crate::components::shared_layout::SharedLayout;
-use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
+use crate::components::states::{Empty, LoadError, Message, MessageKind, Outline, Skeleton};
 use crate::formats::{use_formats, Formats};
 use crate::logic::display_settings::ListOptions;
 use crate::logic::format::format_count;
 use crate::logic::paging::{Entry, Page};
 use crate::pages::collection_detail::render_items_list;
-use crate::router::Route;
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-struct SearchUrlQuery {
-    #[serde(default)]
-    term: String,
-    #[serde(default, rename = "searchInData")]
-    search_in_data: Option<bool>,
-}
+use crate::pages::shared::view_shared_not_found;
+use crate::router::{Route, SearchQuery};
 
 #[function_component(SearchPage)]
 pub fn search_page() -> Html {
     let query = use_location()
-        .and_then(|location| location.query::<SearchUrlQuery>().ok())
+        .and_then(|location| location.query::<SearchQuery>().ok())
         .unwrap_or_default();
     let preferences = use_preferences();
     let formats = use_formats();
@@ -127,69 +120,79 @@ pub struct SharedSearchProps {
 
 #[function_component(SharedSearchPage)]
 pub fn shared_search_page(props: &SharedSearchProps) -> Html {
-    let term = use_state(String::new);
-    let search_in_data = use_state(|| false);
+    let formats = use_formats();
+    let navigator = use_navigator().expect("Navigator must be available");
+    // The field for the term is in the header, and leads to the address with the query
+    let query = use_location()
+        .and_then(|location| location.query::<SearchQuery>().ok())
+        .unwrap_or_default();
+    let term = query.term.trim().to_string();
+    let search_in_data = query.search_in_data.unwrap_or(false);
     let search = use_search(Some(props.username.clone()));
-
-    let on_term_input = {
-        let term = term.clone();
-        Callback::from(move |e: InputEvent| {
-            term.set(e.target_unchecked_into::<HtmlInputElement>().value());
-        })
-    };
+    {
+        let search = search.clone();
+        use_effect_with((term.clone(), search_in_data), move |(term, in_data)| {
+            if !term.is_empty() {
+                search.start(term, Some(*in_data));
+            }
+        });
+    }
 
     let on_toggle_data = {
-        let search_in_data = search_in_data.clone();
-        Callback::from(move |e: Event| {
-            search_in_data.set(e.target_unchecked_into::<HtmlInputElement>().checked());
+        let username = props.username.clone();
+        Callback::from(move |on: bool| {
+            let route = Route::SharedSearch {
+                username: username.clone(),
+            };
+            let query = SearchQuery {
+                term: query.term.clone(),
+                search_in_data: on.then_some(true),
+            };
+            let _ = navigator.replace_with_query(&route, &query);
         })
     };
-
-    let on_submit = {
-        let term = term.clone();
-        let search_in_data = search_in_data.clone();
-        let search = search.clone();
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
-            search.start(&term, Some(*search_in_data));
-        })
+    let title = if term.is_empty() {
+        "Search".to_string()
+    } else {
+        format!("Results for \u{201c}{term}\u{201d}")
     };
 
     html! {
-        <SharedLayout username={props.username.clone()} title="Search">
-            <div class="search-page" data-testid="shared-search-page">
-                <div class="page-header">
-                    <h1>{"Search"}</h1>
-                </div>
-                <form class="card search-form" onsubmit={on_submit}>
-                    <div class="search-form-row">
-                        <input
-                            type="text"
-                            class="form-input"
-                            data-testid="search-term-input"
-                            placeholder="Search..."
-                            value={(*term).clone()}
-                            oninput={on_term_input}
-                        />
-                        <button type="submit" class="btn btn-primary" data-testid="search-submit">
-                            {"Search"}
-                        </button>
-                    </div>
-                    <label class="checkbox-label">
-                        <input
-                            type="checkbox"
-                            checked={*search_in_data}
-                            onchange={on_toggle_data}
-                        />
-                        {" Also search inside custom metadata values"}
-                    </label>
-                </form>
-
-                if let Some(err) = search.error() {
-                    <Message kind={MessageKind::Error} test_id="shared-not-found">{ err }</Message>
+        <SharedLayout username={props.username.clone()} title={title.clone()}>
+            <div data-testid="shared-search-page">
+                if search.error() == Some("Not Found") {
+                    { view_shared_not_found(&props.username) }
+                } else {
+                    <PageHead {title} />
+                    if term.is_empty() {
+                        <section>
+                            <Empty
+                                title="What are you looking for?"
+                                text="Type it into the search field at the top."
+                            />
+                        </section>
+                    } else {
+                        <div class="search-line">
+                            <Checkbox
+                                label="Search in custom fields too"
+                                checked={search_in_data}
+                                onchange={on_toggle_data}
+                                test_id="search-in-data-checkbox"
+                            />
+                        </div>
+                        if let Some(err) = search.error() {
+                            <LoadError
+                                text={format!("The search failed: {err}")}
+                                on_retry={{
+                                    let search = search.clone();
+                                    let term = term.clone();
+                                    Callback::from(move |()| search.start(&term, Some(search_in_data)))
+                                }}
+                            />
+                        }
+                        { search.view_shared(&formats) }
+                    }
                 }
-
-                { search.view() }
             </div>
         </SharedLayout>
     }
@@ -329,37 +332,18 @@ impl UseSearch {
                 }}
             />
         };
-        let sections = [
-            view_own_section("Items", &self.items, mode_switch, |items| {
+        let sections = self.view_sections(
+            mode_switch,
+            |items| {
+                let route = |id| Route::ItemDetail { id };
                 if mode == "list" {
-                    render_items_list(items, options.clone(), |id| Route::ItemDetail { id }, None)
+                    render_items_list(items, options.clone(), route, None)
                 } else {
-                    view_item_grid(items, &options, names_in_grid, formats)
+                    view_item_grid(items, &options, names_in_grid, route, formats)
                 }
-            }),
-            view_own_section("Collections", &self.collections, Html::default(), |found| {
-                view_collection_grid(found, &options, formats)
-            }),
-            view_own_section("Tags", &self.tags, Html::default(), |tags| {
-                view_rows(tags, |tag| {
-                    let id = tag.id.clone();
-                    (Route::TagDetail { id }, tag.label.as_str())
-                })
-            }),
-            view_own_section("Wishlists", &self.wishlists, Html::default(), |wishlists| {
-                view_rows(wishlists, |wishlist| {
-                    let id = wishlist.id.clone();
-                    (Route::WishlistDetail { id }, wishlist.name.as_str())
-                })
-            }),
-            view_own_section("Albums", &self.albums, Html::default(), |albums| {
-                view_rows(albums, |album| {
-                    let id = album.id.clone();
-                    (Route::AlbumDetail { id }, album.title.as_str())
-                })
-            }),
-        ];
-        let sections: Vec<OwnSection> = sections.into_iter().flatten().collect();
+            },
+            |found| view_collection_grid(found, &options, formats),
+        );
         let view_kind = |kind: Option<&'static str>, text: String| {
             let onclick = {
                 let shown = shown.clone();
@@ -406,82 +390,124 @@ impl UseSearch {
         }
     }
 
-    /// The results on a shared page.
-    fn view(&self) -> Html {
+    /// The results on a page for visitors.
+    fn view_shared(&self, formats: &Formats) -> Html {
         let term = match &*self.state {
             SearchState::Idle | SearchState::Failed(_) => return Html::default(),
             SearchState::Loading => {
-                return html! { <div class="loading-inline">{"Searching..."}</div> }
+                return html! { <Skeleton outline={Outline::Grid} label="Searching..." /> }
             }
             SearchState::Done(term) => term,
         };
-        let shared = || self.username.clone();
-        let sections = [
-            view_section("Items", &self.items, |item| {
-                let id = item.id.clone();
-                let route = match shared() {
-                    Some(username) => Route::SharedItemDetail { username, id },
-                    None => Route::ItemDetail { id },
+        let options = ListOptions {
+            show_item_quantities: true,
+            ..ListOptions::default()
+        };
+        let sections = self.view_sections(
+            Html::default(),
+            |items| {
+                let route = |id| self.route(SearchSection::Items, id);
+                view_item_grid(items, &options, true, route, formats)
+            },
+            |collections| {
+                let row = |collection: &CollectionDto| {
+                    let id = collection.id.clone();
+                    let route = self.route(SearchSection::Collections, id);
+                    EntryRow {
+                        counters: None,
+                        ..EntryRow::collection(collection, route)
+                    }
                 };
-                (route, &item.name, Some(format!("Qty: {}", item.quantity)))
-            }),
-            view_section("Collections", &self.collections, |collection| {
-                let id = collection.id.clone();
-                let route = match shared() {
-                    Some(username) => Route::SharedCollectionDetail { username, id },
-                    None => Route::CollectionDetail { id },
-                };
-                (route, &collection.title, None)
-            }),
-            view_section("Tags", &self.tags, |tag| {
-                let id = tag.id.clone();
-                let route = match shared() {
-                    Some(username) => Route::SharedTagDetail { username, id },
-                    None => Route::TagDetail { id },
-                };
-                (route, &tag.label, None)
-            }),
-            view_section("Albums", &self.albums, |album| {
-                let id = album.id.clone();
-                let route = match shared() {
-                    Some(username) => Route::SharedAlbumDetail { username, id },
-                    None => Route::AlbumDetail { id },
-                };
-                (route, &album.title, None)
-            }),
-            view_section("Wishlists", &self.wishlists, |wishlist| {
-                let id = wishlist.id.clone();
-                let route = match shared() {
-                    Some(username) => Route::SharedWishlistDetail { username, id },
-                    None => Route::WishlistDetail { id },
-                };
-                (route, &wishlist.name, None)
-            }),
-        ];
+                let rows: Vec<EntryRow> = collections.iter().map(row).collect();
+                view_round_grid(&rows, false, "collections-grid", "collection-card", formats)
+            },
+        );
         html! {
-            <div class="search-results" data-testid="search-results">
-                if sections.iter().all(Option::is_none) {
-                    <Empty title={format!("No results found for \"{term}\".")} />
+            <div data-testid="search-results">
+                if sections.is_empty() {
+                    <section>
+                        <Empty
+                            title={format!("Nothing found for \u{201c}{term}\u{201d}")}
+                            text="Only what the owner shares is searched."
+                        />
+                    </section>
                 }
-                { for sections.into_iter().flatten() }
+                { for sections.into_iter().map(|section| section.view) }
             </div>
         }
     }
+
+    /// The page of an entry, for its owner or for visitors.
+    fn route(&self, section: SearchSection, id: String) -> Route {
+        let Some(username) = self.username.clone() else {
+            return match section {
+                SearchSection::Items => Route::ItemDetail { id },
+                SearchSection::Collections => Route::CollectionDetail { id },
+                SearchSection::Tags => Route::TagDetail { id },
+                SearchSection::Albums => Route::AlbumDetail { id },
+                SearchSection::Wishlists => Route::WishlistDetail { id },
+            };
+        };
+        match section {
+            SearchSection::Items => Route::SharedItemDetail { username, id },
+            SearchSection::Collections => Route::SharedCollectionDetail { username, id },
+            SearchSection::Tags => Route::SharedTagDetail { username, id },
+            SearchSection::Albums => Route::SharedAlbumDetail { username, id },
+            SearchSection::Wishlists => Route::SharedWishlistDetail { username, id },
+        }
+    }
+
+    /// A section for each kind of entries that was found.
+    fn view_sections(
+        &self,
+        item_controls: Html,
+        view_items: impl FnOnce(&[ItemDto]) -> Html,
+        view_collections: impl FnOnce(&[CollectionDto]) -> Html,
+    ) -> Vec<ResultSection> {
+        let sections = [
+            view_section("Items", &self.items, item_controls, view_items),
+            view_section(
+                "Collections",
+                &self.collections,
+                Html::default(),
+                view_collections,
+            ),
+            view_section("Tags", &self.tags, Html::default(), |tags| {
+                view_rows(tags, |tag| {
+                    let route = self.route(SearchSection::Tags, tag.id.clone());
+                    (route, tag.label.as_str())
+                })
+            }),
+            view_section("Wishlists", &self.wishlists, Html::default(), |wishlists| {
+                view_rows(wishlists, |wishlist| {
+                    let route = self.route(SearchSection::Wishlists, wishlist.id.clone());
+                    (route, wishlist.name.as_str())
+                })
+            }),
+            view_section("Albums", &self.albums, Html::default(), |albums| {
+                view_rows(albums, |album| {
+                    let route = self.route(SearchSection::Albums, album.id.clone());
+                    (route, album.title.as_str())
+                })
+            }),
+        ];
+        sections.into_iter().flatten().collect()
+    }
 }
 
-struct OwnSection {
+struct ResultSection {
     kind: &'static str,
     total: usize,
     view: Html,
 }
 
 /// `None` if nothing was found.
-fn view_own_section<T: Entry>(
+fn view_section<T: Entry>(
     kind: &'static str,
     list: &UsePagedList<T>,
     controls: Html,
     entries: impl FnOnce(&[T]) -> Html,
-) -> Option<OwnSection> {
+) -> Option<ResultSection> {
     if list.list().is_known_empty() {
         return None;
     }
@@ -493,7 +519,7 @@ fn view_own_section<T: Entry>(
             { list.view(&name, Html::default(), entries) }
         </section>
     };
-    Some(OwnSection {
+    Some(ResultSection {
         kind,
         total: total.unwrap_or_default(),
         view,
@@ -513,37 +539,4 @@ fn view_rows<T: Entry>(entries: &[T], row: impl Fn(&T) -> (Route, &str)) -> Html
             }) }
         </div>
     }
-}
-
-/// `None` if nothing was found. `card` returns the target, the title and a detail of an entry.
-fn view_section<T: Entry>(
-    title: &str,
-    list: &UsePagedList<T>,
-    card: impl Fn(&T) -> (Route, &str, Option<String>),
-) -> Option<Html> {
-    if list.list().is_known_empty() {
-        return None;
-    }
-    let total = list.list().total();
-    let name = title.to_lowercase();
-    Some(html! {
-        <section class="search-section" data-testid={format!("search-{name}")}>
-            <h2>{ title_with_count(title, total) }</h2>
-            { list.view(&name, Html::default(), |entries| html! {
-                <div class="card-grid">
-                    { for entries.iter().map(|entry| {
-                        let (route, title, detail) = card(entry);
-                        html! {
-                            <Link<Route> key={entry.id().to_string()} to={route} classes="entity-card">
-                                <div class="entity-card-title">{ title }</div>
-                                if let Some(detail) = detail {
-                                    <div class="entity-card-meta">{ detail }</div>
-                                }
-                            </Link<Route>>
-                        }
-                    }) }
-                </div>
-            }) }
-        </section>
-    })
 }

@@ -298,12 +298,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                             data-testid="wish-card"
                             data-id={wish.id.clone()}
                         >
-                            { view_cover(
-                                wish.image_small_thumbnail.as_deref().or(wish.image.as_deref()),
-                                &wish.name,
-                                None,
-                            ) }
-                            { view_wish_text(wish, &formats) }
+                            { view_wish(wish, true, &formats) }
                             <Menu {label} plain=true test_id="wish-menu">
                                 <button
                                     type="button"
@@ -374,8 +369,9 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                         <section>
                             <SectionHead title="Wishlists inside" />
                             { children.view("sub-wishlists", Html::default(), |children| {
-                                let rows: Vec<_> = children.iter().map(EntryRow::wishlist).collect();
-                                view_round_grid(&rows, true, "wishlist-children-grid", "wishlist-card")
+                                let rows: Vec<_> = children.iter().map(wishlist_row).collect();
+                                let grid = "wishlist-children-grid";
+                                view_round_grid(&rows, true, grid, "wishlist-card", &formats)
                             }) }
                         </section>
                     }
@@ -431,17 +427,24 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
     }
 }
 
-fn view_wish_text(wish: &WishDto, formats: &Formats) -> Html {
+/// The picture of a wish and what is known about it.
+pub fn view_wish(wish: &WishDto, show_visibility: bool, formats: &Formats) -> Html {
     let price = wish
         .price
         .as_ref()
         .map(|price| formats.price(price, wish.currency.as_deref()));
     let comment = wish.comment.clone().filter(|text| !text.trim().is_empty());
     let details: Vec<String> = price.into_iter().chain(comment).collect();
+    let image = wish.image_small_thumbnail.as_deref();
+    let image = image.or(wish.image.as_deref());
     html! {
+        <>
+        { view_cover(image, &wish.name, None) }
         <div>
             <b data-testid="wish-name">{ &wish.name }</b>
-            { view_visibility_icon(&wish.final_visibility) }
+            if show_visibility {
+                { view_visibility_icon(&wish.final_visibility) }
+            }
             if !details.is_empty() {
                 <p>{ details.join(" · ") }</p>
             }
@@ -457,6 +460,7 @@ fn view_wish_text(wish: &WishDto, formats: &Formats) -> Html {
                 </p>
             }
         </div>
+        </>
     }
 }
 
@@ -571,6 +575,12 @@ fn transfer_form(props: &TransferFormProps) -> Html {
             </div>
         </form>
     }
+}
+
+/// A wishlist on the pages of its owner.
+pub fn wishlist_row(wishlist: &WishlistDto) -> EntryRow {
+    let id = wishlist.id.clone();
+    EntryRow::wishlist(wishlist, Route::WishlistDetail { id })
 }
 
 pub fn delete_wishlist_request(id: &str, name: &str, on_deleted: Callback<()>) -> ConfirmRequest {

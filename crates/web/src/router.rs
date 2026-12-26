@@ -19,6 +19,20 @@ pub fn use_parent_query() -> Option<String> {
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
 }
 
+/// The query of the pages with search results.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchQuery {
+    #[serde(default)]
+    pub term: String,
+    /// `None` if the settings of the user decide.
+    #[serde(
+        default,
+        rename = "searchInData",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub search_in_data: Option<bool>,
+}
+
 #[derive(Clone, Routable, PartialEq, Eq, Debug)]
 pub enum Route {
     #[at("/")]

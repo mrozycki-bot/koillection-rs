@@ -184,7 +184,7 @@ test.describe('@ui-item-page The page of an item', () => {
     await page.goto(`/user/alice/items/${item}`);
     await page.getByRole('button', { name: 'Enlarge Back cover' }).click();
     await expect(page.getByTestId('datum-lightbox').getByRole('heading')).toHaveText('Back cover');
-    await expect(page.getByTestId('datum-lightbox').getByRole('button', { name: 'Next' })).toHaveCount(0);
+    await expect(page.getByTestId('datum-lightbox')).toContainText('2 of 2');
   });
 
   test('facts, tags, origin and related items are shown @ui-item-page', async ({ page }) => {

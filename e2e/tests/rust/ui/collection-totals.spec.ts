@@ -90,17 +90,17 @@ test.describe('@ui-collection-totals Counters, price totals and the name filter'
   test('visitors see only what they may count @ui-collection-totals', async ({ page }) => {
     const { main } = await addMain();
     await page.goto('/user/alice');
-    await expect(counters(page)).toHaveText(['3 items', '3 collections']);
+    await expect(counters(page)).toHaveText(['3 collections', '3 items']);
     await expect(page.getByTestId('shared-collection-card')).toContainText('3 items');
     await page.goto(`/user/alice/collections/${main}`);
-    await expect(counters(page)).toHaveText(['3 items', '2 collections']);
-    await expect(page.locator('.entity-card', { hasText: 'Shelf' })).toContainText('1 item');
+    await expect(counters(page)).toHaveText(['3 items', '2 subcollections']);
+    await expect(page.getByTestId('shared-collection-card').filter({ hasText: 'Shelf' })).toContainText('1 item');
     await expect(page.getByRole('heading', { name: 'Items', exact: true })).toBeVisible();
-    await expect(page.getByTestId('price-totals').locator('.datum-row')).toHaveText([/^Paid\s*€0\.30 \+ \$1,234\.50$/]);
+    await expect(page.getByTestId('price-totals').locator('.total')).toHaveText([/^Paid\s*€0\.30 \+ \$1,234\.50$/]);
 
     await client.patch(`/api/collections/${main}`, { childrenDisplayConfiguration: { showNumberOfItems: false } });
     await page.reload();
-    await expect(page.locator('.entity-card', { hasText: 'Shelf' })).toHaveText('Shelf');
+    await expect(page.getByTestId('shared-collection-card').filter({ hasText: 'Shelf' })).toHaveText('Shelf');
   });
 
   test('tables have the numbers, and they are fresh after a change @ui-collection-totals', async ({ page }) => {

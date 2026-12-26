@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use koillection_shared::StatisticsDto;
 use yew::prelude::*;
 
@@ -8,10 +10,10 @@ use crate::components::layout::AppLayout;
 use crate::components::page_head::{PageHead, SectionHead};
 use crate::components::page_task::spawn_page_task;
 use crate::components::shared_layout::SharedLayout;
-use crate::components::states::{Empty, Outline, Skeleton};
+use crate::components::states::{Empty, Outline};
 use crate::logic::charts::{week_from, DEFAULT_FIRST_WEEKDAY, MONTHS};
 use crate::logic::format::format_count;
-use crate::pages::shared::view_shared_error;
+use crate::pages::shared::view_loaded;
 use crate::pages::statistics_charts::{
     named, BarChart, Calendar, CollectionBars, Evolution, NumberTables,
 };
@@ -57,30 +59,26 @@ pub struct SharedStatisticsProps {
 
 #[function_component(SharedStatisticsPage)]
 pub fn shared_statistics_page(props: &SharedStatisticsProps) -> Html {
-    let stats = use_state(|| None::<Result<StatisticsDto, String>>);
-    {
-        let stats = stats.clone();
-        use_effect_with(props.username.clone(), move |username| {
+    let username = &props.username;
+    let loader = {
+        let username = username.clone();
+        use_load(move || {
             let username = username.clone();
-            spawn_page_task(async move {
-                stats.set(Some(api::fetch_shared_statistics(&username).await));
-            })
-        });
-    }
-
-    html! {
-        <SharedLayout username={props.username.clone()} title="Statistics">
-            <div data-testid="shared-statistics-page">
+            async move { api::fetch_shared_statistics(&username).await }
+        })
+    };
+    let view = |stats: Rc<StatisticsDto>| {
+        html! {
+            <>
                 <PageHead title="Statistics" />
-                { match *stats {
-                    Some(Ok(ref stats)) => html! {
-                        <Dashboard stats={stats.clone()} username={props.username.clone()} />
-                    },
-                    Some(Err(ref err)) => view_shared_error(err),
-                    None => html! {
-                        <Skeleton outline={Outline::Grid} label="Loading statistics..." />
-                    },
-                } }
+                <Dashboard stats={(*stats).clone()} username={username.clone()} />
+            </>
+        }
+    };
+    html! {
+        <SharedLayout username={username.clone()} title="Statistics">
+            <div data-testid="shared-statistics-page">
+                { view_loaded(&loader, username, Outline::Form, "Loading statistics...", view) }
             </div>
         </SharedLayout>
     }

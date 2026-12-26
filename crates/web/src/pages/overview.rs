@@ -19,10 +19,11 @@ use crate::components::page_head::{PageHead, SectionHead};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
 use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
+use crate::formats::use_formats;
 use crate::logic::display_settings::{changed_mode_patch, ListOptions};
 use crate::logic::paging::{filtered_page, Page};
-use crate::pages::album_detail::delete_album_request;
-use crate::pages::wishlist_detail::delete_wishlist_request;
+use crate::pages::album_detail::{album_row, delete_album_request};
+use crate::pages::wishlist_detail::{delete_wishlist_request, wishlist_row};
 use crate::router::Route;
 
 /// What an [`OverviewPage`] lists.
@@ -129,16 +130,13 @@ impl Overview {
                 let name: fn(&WishlistDto) -> &str = |wishlist| &wishlist.name;
                 rows(
                     filtered_page(filter, page, name, fetch).await?,
-                    EntryRow::wishlist,
+                    wishlist_row,
                 )
             }
             Self::Albums => {
                 let fetch = |page| api::fetch_root_albums(sort, direction, page);
                 let name: fn(&AlbumDto) -> &str = |album| &album.title;
-                rows(
-                    filtered_page(filter, page, name, fetch).await?,
-                    EntryRow::album,
-                )
+                rows(filtered_page(filter, page, name, fetch).await?, album_row)
             }
         })
     }
@@ -168,6 +166,7 @@ pub struct OverviewPageProps {
 pub fn overview_page(props: &OverviewPageProps) -> Html {
     let of = props.of;
     let names = of.names();
+    let formats = use_formats();
     let entries = use_paged_list::<EntryRow>();
     let display_config = use_state(|| None::<DisplayConfigurationSpaDto>);
     let filter = use_name_filter();
@@ -408,6 +407,7 @@ pub fn overview_page(props: &OverviewPageProps) -> Html {
                                     options.show_visibility,
                                     names.grid,
                                     names.card,
+                                    &formats,
                                 )
                             }
                         }) }

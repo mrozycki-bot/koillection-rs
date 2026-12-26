@@ -536,7 +536,13 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                         Some(on_delete_item),
                     ) }
                 } else {
-                    { view_item_grid(items, &options, preferences.names_in_grid, &formats) }
+                    { view_item_grid(
+                        items,
+                        &options,
+                        preferences.names_in_grid,
+                        |id| Route::ItemDetail { id },
+                        &formats,
+                    ) }
                 }
             </section>
         }

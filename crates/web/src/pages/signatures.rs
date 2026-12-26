@@ -39,7 +39,7 @@ pub fn signatures_page() -> Html {
                         } else if shown.is_empty() {
                             view_no_match()
                         } else {
-                            view_signatures(&shown)
+                            view_signatures(&shown, |id| Route::ItemDetail { id })
                         }
                     }) }
                 </section>
@@ -48,7 +48,8 @@ pub fn signatures_page() -> Html {
     }
 }
 
-fn view_signatures(signatures: &[SignatureDto]) -> Html {
+/// `route` leads to the item with this id.
+pub fn view_signatures(signatures: &[SignatureDto], route: impl Fn(String) -> Route) -> Html {
     html! {
         <div class="items signs" data-testid="signatures-grid">
             { for signatures.iter().map(|signature| {
@@ -56,7 +57,7 @@ fn view_signatures(signatures: &[SignatureDto]) -> Html {
                 html! {
                     <NavLink
                         key={signature.id.clone()}
-                        to={Route::ItemDetail { id: signature.item_id.clone() }}
+                        to={route(signature.item_id.clone())}
                         test_id={format!("signature-card-{}", signature.id)}
                     >
                         { view_cover(
