@@ -1,51 +1,50 @@
-use koillection_shared::{
-    CalendarYearDto, ChartBucketDto, CollectionTreeNodeDto, ItemEvolutionPointDto, StatisticsDto,
-};
-use wasm_bindgen_futures::spawn_local;
+use koillection_shared::StatisticsDto;
 use yew::prelude::*;
-use yew_router::prelude::*;
 
 use crate::api;
+use crate::auth::AuthContext;
+use crate::components::form_state::use_load;
 use crate::components::layout::AppLayout;
+use crate::components::page_head::{PageHead, SectionHead};
+use crate::components::page_task::spawn_page_task;
 use crate::components::shared_layout::SharedLayout;
-use crate::components::states::{Message, MessageKind, Outline, Skeleton};
-use crate::formats::{use_formats, Formats};
+use crate::components::states::{Empty, Outline, Skeleton};
+use crate::logic::charts::{week_from, DEFAULT_FIRST_WEEKDAY, MONTHS};
+use crate::logic::format::format_count;
 use crate::pages::shared::render_shared_not_found;
-use crate::router::Route;
+use crate::pages::statistics_charts::{
+    named, BarChart, Calendar, CollectionBars, Evolution, NumberTables,
+};
+
+/// The weekday on which the calendar of the signed-in user starts. 0 is Sunday.
+#[hook]
+fn use_first_weekday() -> usize {
+    let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
+    let first = use_state(|| DEFAULT_FIRST_WEEKDAY);
+    {
+        let first = first.clone();
+        use_effect_with(auth.user.is_some(), move |signed_in| {
+            let signed_in = *signed_in;
+            spawn_page_task(async move {
+                if signed_in {
+                    if let Ok(me) = api::fetch_me().await {
+                        first.set(usize::try_from(me.first_day_of_week).unwrap_or(0) % 7);
+                    }
+                }
+            })
+        });
+    }
+    *first
+}
 
 #[function_component(StatisticsPage)]
 pub fn statistics_page() -> Html {
-    let formats = use_formats();
-    let stats = use_state(|| Option::<StatisticsDto>::None);
-    let error = use_state(|| Option::<String>::None);
-
-    {
-        let stats = stats.clone();
-        let error = error.clone();
-        use_effect_with((), move |()| {
-            spawn_local(async move {
-                match api::fetch_statistics().await {
-                    Ok(data) => stats.set(Some(data)),
-                    Err(err) => error.set(Some(err)),
-                }
-            });
-            || ()
-        });
-    }
-
+    let loader = use_load(api::fetch_statistics);
     html! {
         <AppLayout title="Statistics">
-            <div class="statistics-page" data-testid="statistics-page">
-                <div class="page-header">
-                    <h1>{"Statistics"}</h1>
-                </div>
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error}>{ err }</Message>
-                } else if let Some(ref data) = *stats {
-                    { render_statistics_dashboard(data, &formats, None) }
-                } else {
-                    <Skeleton outline={Outline::Grid} label="Loading statistics..." />
-                }
+            <div data-testid="statistics-page">
+                <PageHead title="Statistics" />
+                { loader.view(|stats| html! { <Dashboard stats={(*stats).clone()} /> }) }
             </div>
         </AppLayout>
     }
@@ -58,247 +57,158 @@ pub struct SharedStatisticsProps {
 
 #[function_component(SharedStatisticsPage)]
 pub fn shared_statistics_page(props: &SharedStatisticsProps) -> Html {
-    let formats = use_formats();
-    let stats = use_state(|| Option::<StatisticsDto>::None);
-    let error = use_state(|| Option::<String>::None);
-    let username = props.username.clone();
-
+    let stats = use_state(|| None::<Result<StatisticsDto, String>>);
     {
         let stats = stats.clone();
-        let error = error.clone();
-        let username = username.clone();
-        use_effect_with(username, move |uname| {
-            let uname = uname.clone();
-            spawn_local(async move {
-                match api::fetch_shared_statistics(&uname).await {
-                    Ok(data) => stats.set(Some(data)),
-                    Err(err) => error.set(Some(err)),
-                }
-            });
-            || ()
+        use_effect_with(props.username.clone(), move |username| {
+            let username = username.clone();
+            spawn_page_task(async move {
+                stats.set(Some(api::fetch_shared_statistics(&username).await));
+            })
         });
     }
 
     html! {
         <SharedLayout username={props.username.clone()} title="Statistics">
-            <div class="statistics-page" data-testid="shared-statistics-page">
-                <div class="page-header">
-                    <h1>{"Statistics"}</h1>
-                </div>
-                if let Some(ref err) = *error {
-                    { render_shared_not_found(err) }
-                } else if let Some(ref data) = *stats {
-                    { render_statistics_dashboard(data, &formats, Some(&props.username)) }
-                } else {
-                    <Skeleton outline={Outline::Grid} label="Loading statistics..." />
-                }
+            <div data-testid="shared-statistics-page">
+                <PageHead title="Statistics" />
+                { match *stats {
+                    Some(Ok(ref stats)) => html! {
+                        <Dashboard stats={stats.clone()} username={props.username.clone()} />
+                    },
+                    Some(Err(ref err)) => render_shared_not_found(err),
+                    None => html! {
+                        <Skeleton outline={Outline::Grid} label="Loading statistics..." />
+                    },
+                } }
             </div>
         </SharedLayout>
     }
 }
 
-fn render_statistics_dashboard(
-    stats: &StatisticsDto,
-    formats: &Formats,
-    shared_username: Option<&str>,
-) -> Html {
+#[derive(Properties, PartialEq)]
+struct DashboardProps {
+    stats: StatisticsDto,
+    /// The owner on a page for visitors.
+    #[prop_or_default]
+    username: Option<AttrValue>,
+}
+
+#[function_component(Dashboard)]
+fn dashboard(props: &DashboardProps) -> Html {
+    let first_weekday = use_first_weekday();
+    let stats = &props.stats;
     let c = &stats.counters;
     let counters = [
-        ("collections", "Collections", Some(c.collections)),
-        ("items", "Items", Some(c.items)),
-        ("tags", "Tags", c.tags),
-        ("signs", "Signatures", c.signs),
-        ("wishlists", "Wishlists", c.wishlists),
-        ("wishes", "Wishes", c.wishes),
-        ("albums", "Albums", c.albums),
-        ("photos", "Photos", c.photos),
+        ("items", "item", "items", Some(c.items)),
+        (
+            "collections",
+            "collection",
+            "collections",
+            Some(c.collections),
+        ),
+        ("wishlists", "wishlist", "wishlists", c.wishlists),
+        ("wishes", "wish", "wishes", c.wishes),
+        ("albums", "album", "albums", c.albums),
+        ("photos", "photo", "photos", c.photos),
+        ("tags", "tag", "tags", c.tags),
+        ("signs", "signature", "signatures", c.signs),
     ];
+    let scale = |texts: &[&str]| {
+        texts
+            .iter()
+            .map(|text| (*text).to_string())
+            .collect::<Vec<_>>()
+    };
+    let months: Vec<_> = MONTHS
+        .iter()
+        .zip(&stats.months_chart)
+        .map(|(name, bucket)| ((*name).to_string(), bucket.count))
+        .collect();
+    let weekdays = week_from(first_weekday, &stats.week_days_chart);
+    let hours = named(&stats.hours_chart, |hour| format!("{hour}:00"));
+    let month_days = named(&stats.month_days_chart, |day| format!("Day {day}"));
+    let has_numbers = !(stats.calendar.is_empty() && stats.items_evolution.is_empty());
+
     html! {
         <>
-            <section class="stats-counters" data-testid="statistics-counters">
-                { for counters.iter().filter_map(|(key, label, count)| {
+            <div class="kpi" data-testid="statistics-counters">
+                { for counters.iter().filter_map(|(key, one, many, count)| {
                     // Counters of switched-off features are missing
                     let count = (*count)?;
                     Some(html! {
-                        <div class="stat-card" data-testid={format!("statistics-{key}")}>
-                            <div class="stat-value">{ count }</div>
-                            <div class="stat-label">{ *label }</div>
+                        <div data-testid={format!("statistics-{key}")}>
+                            <b>{ format_count(count as usize) }</b>
+                            <span>{ if count == 1 { *one } else { *many } }</span>
                         </div>
                     })
                 }) }
-            </section>
-
-            <div class="stats-grid">
-                <section class="card stats-panel" data-testid="statistics-evolution">
-                    <h2>{"Items Evolution"}</h2>
-                    { render_evolution_chart(&stats.items_evolution, formats) }
-                </section>
-
-                <section class="card stats-panel" data-testid="statistics-tree">
-                    <h2>{"Collection Hierarchy"}</h2>
-                    if stats.tree.children.is_empty() {
-                        <p class="text-muted">{"No collections yet."}</p>
-                    } else {
-                        <ul class="collection-tree">
-                            { for stats.tree.children.iter().map(|node| render_tree_node(node, shared_username)) }
-                        </ul>
-                    }
-                </section>
             </div>
-
-            <section class="card stats-panel" data-testid="statistics-calendar">
-                <h2>{"Item Creation Calendar"}</h2>
-                if stats.calendar.is_empty() {
-                    <p class="text-muted">{"No item activity yet."}</p>
-                } else {
-                    { for stats.calendar.iter().map(|year| render_calendar_year(year, formats)) }
-                }
-            </section>
-
-            <div class="stats-grid">
-                <section class="card stats-panel">
-                    <h2>{"Activity by Hour"}</h2>
-                    { render_bar_chart(&stats.hours_chart) }
+            if !stats.items_evolution.is_empty() {
+                <section data-testid="statistics-evolution">
+                    <SectionHead title="Items over time" />
+                    <Evolution points={stats.items_evolution.clone()} />
                 </section>
-                <section class="card stats-panel">
-                    <h2>{"Activity by Day of Week"}</h2>
-                    { render_bar_chart(&stats.week_days_chart) }
-                </section>
-                <section class="card stats-panel">
-                    <h2>{"Activity by Day of Month"}</h2>
-                    { render_bar_chart(&stats.month_days_chart) }
-                </section>
-                <section class="card stats-panel">
-                    <h2>{"Activity by Month"}</h2>
-                    { render_bar_chart(&stats.months_chart) }
-                </section>
-            </div>
-        </>
-    }
-}
-
-fn render_tree_node(node: &CollectionTreeNodeDto, shared_username: Option<&str>) -> Html {
-    let route = match shared_username {
-        Some(u) => Route::SharedCollectionDetail {
-            username: u.to_string(),
-            id: node.id.clone(),
-        },
-        None => Route::CollectionDetail {
-            id: node.id.clone(),
-        },
-    };
-    html! {
-        <li>
-            <Link<Route> to={route}>{ &node.name }</Link<Route>>
-            if !node.children.is_empty() {
-                <ul class="collection-tree">
-                    { for node.children.iter().map(|child| render_tree_node(child, shared_username)) }
-                </ul>
             }
-        </li>
-    }
-}
-
-fn render_calendar_year(year: &CalendarYearDto, formats: &Formats) -> Html {
-    let max_count = year.days.iter().map(|d| d.count).max().unwrap_or(1).max(1);
-    html! {
-        <div class="calendar-year">
-            <h3>{ year.year }</h3>
-            <div class="calendar-cells">
-                { for year.days.iter().map(|day| {
-                    let level = ((day.count * 4 + max_count - 1) / max_count).clamp(1, 4);
-                    let date = formats.day(&day.date);
-                    html! {
-                        <div
-                            class={format!("calendar-cell level-{level}")}
-                            title={format!("{date}: {} item(s)", day.count)}
-                        >
-                            <span class="calendar-date">{ date }</span>
-                            <span class="calendar-count">{ day.count }</span>
-                        </div>
-                    }
-                }) }
-            </div>
-        </div>
-    }
-}
-
-fn render_bar_chart(buckets: &[ChartBucketDto]) -> Html {
-    let max_val = buckets.iter().map(|b| b.count).max().unwrap_or(0).max(1);
-    html! {
-        <div class="bar-chart">
-            { for buckets.iter().map(|b| {
-                let pct = (b.count as f64 / max_val as f64) * 100.0;
-                html! {
-                    <div class="bar-col" title={format!("{}: {}", b.abscissa, b.count)}>
-                        <div class="bar-track">
-                            <div class="bar-fill" style={format!("height: {pct:.1}%")} />
-                        </div>
-                        <div class="bar-label">{ &b.abscissa }</div>
-                    </div>
-                }
-            }) }
-        </div>
-    }
-}
-
-fn render_evolution_chart(points: &[ItemEvolutionPointDto], formats: &Formats) -> Html {
-    if points.is_empty() {
-        return html! { <p class="text-muted">{"No item evolution data yet."}</p> };
-    }
-
-    let width = 480.0_f64;
-    let height = 160.0_f64;
-    let pad = 20.0_f64;
-    let max_total = points.iter().map(|p| p.total).max().unwrap_or(1).max(1) as f64;
-    let count = points.len();
-
-    let coords: Vec<(f64, f64)> = points
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let x = if count <= 1 {
-                width / 2.0
-            } else {
-                pad + (i as f64 / (count - 1) as f64) * (width - 2.0 * pad)
-            };
-            let y = height - pad - ((p.total.max(0) as f64) / max_total) * (height - 2.0 * pad);
-            (x, y)
-        })
-        .collect();
-
-    let polyline_points = coords
-        .iter()
-        .map(|(x, y)| format!("{x:.1},{y:.1}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-
-    let first_date = points.first().map(|p| formats.day(&p.date));
-    let last_date = points.last().map(|p| formats.day(&p.date));
-    let last_total = points.last().map(|p| p.total).unwrap_or(0);
-
-    html! {
-        <div class="evolution-chart">
-            <svg viewBox={format!("0 0 {width} {height}")} class="evolution-svg">
-                <polyline
-                    fill="none"
-                    stroke="var(--accent)"
-                    stroke-width="2.5"
-                    points={polyline_points}
+            if !stats.tree.children.is_empty() {
+                <section data-testid="statistics-tree">
+                    <SectionHead title="Items by collection" />
+                    <CollectionBars
+                        collections={stats.tree.children.clone()}
+                        username={props.username.clone()}
+                    />
+                </section>
+            }
+            if !stats.calendar.is_empty() {
+                <section data-testid="statistics-calendar">
+                    <SectionHead title="When items were added" />
+                    <Calendar years={stats.calendar.clone()} {first_weekday} />
+                </section>
+                <section class="g2 charts">
+                    <BarChart
+                        title="By month"
+                        bars={months.clone()}
+                        scale={MONTHS.iter().map(|month| month[..1].to_string()).collect::<Vec<_>>()}
+                        test_id="statistics-months"
+                    />
+                    <BarChart
+                        title="By day of the week"
+                        bars={weekdays.clone()}
+                        scale={weekdays.iter().map(|(name, _)| name[..3].to_string()).collect::<Vec<_>>()}
+                        test_id="statistics-weekdays"
+                    />
+                    <BarChart
+                        title="By hour"
+                        bars={hours.clone()}
+                        scale={scale(&["0:00", "12:00", "23:00"])}
+                        test_id="statistics-hours"
+                    />
+                    <BarChart
+                        title="By day of the month"
+                        bars={month_days.clone()}
+                        scale={scale(&["1", "15", "31"])}
+                        test_id="statistics-month-days"
+                    />
+                </section>
+            }
+            if has_numbers {
+                <NumberTables
+                    years={stats.calendar.clone()}
+                    evolution={stats.items_evolution.clone()}
+                    charts={vec![
+                        ("Month", months),
+                        ("Day of the week", weekdays),
+                        ("Hour", hours),
+                        ("Day of the month", month_days),
+                    ]}
                 />
-                { for coords.iter().zip(points.iter()).map(|((x, y), p)| {
-                    html! {
-                        <circle cx={format!("{x:.1}")} cy={format!("{y:.1}")} r="3.5" fill="var(--accent)">
-                            <title>{ format!("{}: {} items", formats.day(&p.date), p.total) }</title>
-                        </circle>
-                    }
-                }) }
-            </svg>
-            <div class="evolution-caption">
-                <span>{ first_date }</span>
-                <span>{ format!("Current total: {last_total}") }</span>
-                <span>{ last_date }</span>
-            </div>
-        </div>
+            } else if stats.tree.children.is_empty() {
+                <Empty
+                    title="No numbers yet"
+                    text="Add a few items and come back."
+                    test_id="statistics-empty"
+                />
+            }
+        </>
     }
 }

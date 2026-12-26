@@ -135,11 +135,10 @@ test.describe("@ui-formats Values follow the user's settings", () => {
     await getPool().query(`UPDATE koi_log SET logged_at = '2026-03-09 03:04:05'`);
     const expectDay = async (day: string) => {
       const evolution = page.getByTestId('statistics-evolution');
-      await expect(evolution.locator('.evolution-caption')).toContainText(day);
-      await expect(evolution.locator('circle title').first()).toHaveText(`${day}: 1 items`);
-      const cell = page.getByTestId('statistics-calendar').locator('.calendar-cell');
-      await expect(cell.locator('.calendar-date')).toHaveText(day);
-      await expect(cell).toHaveAttribute('title', `${day}: 1 item(s)`);
+      await expect(evolution.getByTestId('chart-value')).toHaveText(`${day}: 1 item`);
+      await expect(evolution.getByRole('img')).toHaveAttribute('aria-label', new RegExp(`from ${day} to ${day}`));
+      const cell = page.getByTestId('statistics-calendar').getByTitle(`${day}: 1 item`);
+      await expect(cell).toHaveCount(1);
     };
 
     // The server has already moved the day to the timezone of the user

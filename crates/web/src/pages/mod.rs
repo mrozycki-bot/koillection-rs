@@ -31,6 +31,7 @@ pub mod settings;
 pub mod shared;
 pub mod signatures;
 pub mod statistics;
+pub mod statistics_charts;
 pub mod tag_categories;
 pub mod tag_category_form;
 pub mod tag_detail;

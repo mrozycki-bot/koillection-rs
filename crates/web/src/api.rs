@@ -265,6 +265,11 @@ pub async fn fetch_all_collections() -> Result<Vec<CollectionDto>, String> {
     get_all_pages("/api/collections").await
 }
 
+/// All collections with the numbers of what is below them.
+pub async fn fetch_counted_collections() -> Result<Vec<CollectionDto>, String> {
+    get_all_pages("/api/collections?withCounters=true").await
+}
+
 pub async fn fetch_collection(id: &str) -> Result<CollectionDto, String> {
     get_json(&format!("/api/collections/{id}")).await
 }
@@ -914,6 +919,11 @@ pub async fn fetch_shared_profile(username: &str) -> Result<SharedProfileDto, St
 
 pub async fn fetch_shared_features(username: &str) -> Result<SharedFeaturesDto, String> {
     get_json(&format!("/api/shared/{username}/features")).await
+}
+
+/// The outermost collections with the numbers of what is below them.
+pub async fn fetch_shared_collections(username: &str) -> Result<Vec<CollectionDto>, String> {
+    get_json(&format!("/api/shared/{username}/collections")).await
 }
 
 pub async fn fetch_shared_collection(
