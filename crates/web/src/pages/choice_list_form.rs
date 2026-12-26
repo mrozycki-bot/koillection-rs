@@ -156,7 +156,7 @@ fn choice_list_form(props: &ChoiceListFormInnerProps) -> Html {
     html! {
         <>
             <div class="card">
-                <h2>{ heading }</h2>
+                <h1>{ heading }</h1>
                 if let Some(ref err) = *error {
                     <div class="alert-error" data-testid="choice-list-form-error">{ err }</div>
                 }
@@ -180,7 +180,7 @@ fn choice_list_form(props: &ChoiceListFormInnerProps) -> Html {
                     </div>
 
                     <div class="section-header">
-                        <h3>{"Choices"}</h3>
+                        <h2>{"Choices"}</h2>
                         <button
                             type="button"
                             class="btn btn-secondary btn-sm"

@@ -211,7 +211,7 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
                     <>
                         <div class="page-header">
                             <div>
-                                <h2 data-testid="tag-label">{ &t.label }</h2>
+                                <h1 data-testid="tag-label">{ &t.label }</h1>
                                 <div style="display:flex;align-items:center;gap:0.5rem;margin-top:0.25rem;">
                                     <span class={format!("badge badge-{}", t.visibility)}>
                                         { &t.visibility }
@@ -279,7 +279,7 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
 
                         if *show_config {
                             <div class="card" style="margin-bottom:1rem;" data-testid="tag-display-config-panel">
-                                <h3>{"Display Settings"}</h3>
+                                <h2>{"Display Settings"}</h2>
                                 <form onsubmit={on_save_config}>
                                     <div class="form-row">
                                         <div class="form-group">
@@ -351,7 +351,7 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
                             </div>
                         }
 
-                        <h3 style="margin:1rem 0 0.75rem;">{ section_heading }</h3>
+                        <h2 style="margin:1rem 0 0.75rem;">{ section_heading }</h2>
                         { items.view(
                             "items",
                             html! {

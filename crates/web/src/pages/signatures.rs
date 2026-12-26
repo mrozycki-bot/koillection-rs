@@ -37,7 +37,7 @@ pub fn signatures_page() -> Html {
         <AppLayout title="Signatures">
             <div data-testid="signatures-page">
                 <div class="page-header">
-                    <h2>{"Signatures"}</h2>
+                    <h1>{"Signatures"}</h1>
                 </div>
 
                 if let Some(ref err) = *error {
@@ -62,7 +62,7 @@ pub fn signatures_page() -> Html {
                                     to={Route::ItemDetail { id: item_id }}
                                     classes="entity-card"
                                 >
-                                    <div class="entity-card-cover" style="background-color: #eef2f6;">
+                                    <div class="entity-card-cover" style="background-color: var(--soft);">
                                         if let Some(img) = thumb {
                                             <img loading="lazy" src={format!("/{img}")} alt={sig.item_name.clone()} />
                                         } else {

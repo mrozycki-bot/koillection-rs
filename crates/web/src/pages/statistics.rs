@@ -34,6 +34,9 @@ pub fn statistics_page() -> Html {
     html! {
         <AppLayout title="Statistics">
             <div class="statistics-page" data-testid="statistics-page">
+                <div class="page-header">
+                    <h1>{"Statistics"}</h1>
+                </div>
                 if let Some(ref err) = *error {
                     <div class="alert alert-error">{ err }</div>
                 } else if let Some(ref data) = *stats {
@@ -77,6 +80,9 @@ pub fn shared_statistics_page(props: &SharedStatisticsProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title="Statistics">
             <div class="statistics-page" data-testid="shared-statistics-page">
+                <div class="page-header">
+                    <h1>{"Statistics"}</h1>
+                </div>
                 if let Some(ref err) = *error {
                     { render_shared_not_found(err) }
                 } else if let Some(ref data) = *stats {
@@ -122,12 +128,12 @@ fn render_statistics_dashboard(
 
             <div class="stats-grid">
                 <section class="card stats-panel" data-testid="statistics-evolution">
-                    <h3>{"Items Evolution"}</h3>
+                    <h2>{"Items Evolution"}</h2>
                     { render_evolution_chart(&stats.items_evolution, formats) }
                 </section>
 
                 <section class="card stats-panel" data-testid="statistics-tree">
-                    <h3>{"Collection Hierarchy"}</h3>
+                    <h2>{"Collection Hierarchy"}</h2>
                     if stats.tree.children.is_empty() {
                         <p class="text-muted">{"No collections yet."}</p>
                     } else {
@@ -139,7 +145,7 @@ fn render_statistics_dashboard(
             </div>
 
             <section class="card stats-panel" data-testid="statistics-calendar">
-                <h3>{"Item Creation Calendar"}</h3>
+                <h2>{"Item Creation Calendar"}</h2>
                 if stats.calendar.is_empty() {
                     <p class="text-muted">{"No item activity yet."}</p>
                 } else {
@@ -149,19 +155,19 @@ fn render_statistics_dashboard(
 
             <div class="stats-grid">
                 <section class="card stats-panel">
-                    <h3>{"Activity by Hour"}</h3>
+                    <h2>{"Activity by Hour"}</h2>
                     { render_bar_chart(&stats.hours_chart) }
                 </section>
                 <section class="card stats-panel">
-                    <h3>{"Activity by Day of Week"}</h3>
+                    <h2>{"Activity by Day of Week"}</h2>
                     { render_bar_chart(&stats.week_days_chart) }
                 </section>
                 <section class="card stats-panel">
-                    <h3>{"Activity by Day of Month"}</h3>
+                    <h2>{"Activity by Day of Month"}</h2>
                     { render_bar_chart(&stats.month_days_chart) }
                 </section>
                 <section class="card stats-panel">
-                    <h3>{"Activity by Month"}</h3>
+                    <h2>{"Activity by Month"}</h2>
                     { render_bar_chart(&stats.months_chart) }
                 </section>
             </div>
@@ -195,7 +201,7 @@ fn render_calendar_year(year: &CalendarYearDto, formats: &Formats) -> Html {
     let max_count = year.days.iter().map(|d| d.count).max().unwrap_or(1).max(1);
     html! {
         <div class="calendar-year">
-            <h4>{ year.year }</h4>
+            <h3>{ year.year }</h3>
             <div class="calendar-cells">
                 { for year.days.iter().map(|day| {
                     let level = ((day.count * 4 + max_count - 1) / max_count).clamp(1, 4);
@@ -274,13 +280,13 @@ fn render_evolution_chart(points: &[ItemEvolutionPointDto], formats: &Formats) -
             <svg viewBox={format!("0 0 {width} {height}")} class="evolution-svg">
                 <polyline
                     fill="none"
-                    stroke="var(--primary, #2563eb)"
+                    stroke="var(--accent)"
                     stroke-width="2.5"
                     points={polyline_points}
                 />
                 { for coords.iter().zip(points.iter()).map(|((x, y), p)| {
                     html! {
-                        <circle cx={format!("{x:.1}")} cy={format!("{y:.1}")} r="3.5" fill="var(--primary, #2563eb)">
+                        <circle cx={format!("{x:.1}")} cy={format!("{y:.1}")} r="3.5" fill="var(--accent)">
                             <title>{ format!("{}: {} items", formats.day(&p.date), p.total) }</title>
                         </circle>
                     }

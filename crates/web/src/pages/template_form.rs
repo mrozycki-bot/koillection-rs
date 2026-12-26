@@ -192,7 +192,7 @@ fn template_form(props: &TemplateFormInnerProps) -> Html {
         <>
             { view_warnings(&data.warnings) }
             <div class="card">
-                <h2>{ heading }</h2>
+                <h1>{ heading }</h1>
                 if let Some(ref err) = *error {
                     <div class="alert-error" data-testid="template-form-error">{ err }</div>
                 }
@@ -216,7 +216,7 @@ fn template_form(props: &TemplateFormInnerProps) -> Html {
                     </div>
 
                     <div class="section-header">
-                        <h3>{"Fields"}</h3>
+                        <h2>{"Fields"}</h2>
                         <button
                             type="button"
                             class="btn btn-secondary btn-sm"

@@ -40,7 +40,7 @@ pub fn choice_lists_page() -> Html {
         <AppLayout title="Choice Lists">
             <div data-testid="choice-lists-page">
                 <div class="page-header">
-                    <h2>{"Choice Lists"}</h2>
+                    <h1>{"Choice Lists"}</h1>
                     <div class="page-actions">
                         <Link<Route> to={Route::ChoiceListAdd} classes="btn btn-primary">
                             <span data-testid="add-choice-list-btn">{"+ Add Choice List"}</span>

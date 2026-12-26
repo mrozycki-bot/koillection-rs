@@ -371,7 +371,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
         <AppLayout title="Advanced Item Search">
             <div class="advanced-search-page" data-testid="advanced-search-page">
                 <div class="page-header">
-                    <h2>{"Advanced Item Search"}</h2>
+                    <h1>{"Advanced Item Search"}</h1>
                     <Link<Route> to={Route::AdvancedSearch} classes="btn btn-secondary btn-sm">
                         {"New Search"}
                     </Link<Route>>
@@ -386,7 +386,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
 
                 <div class="advanced-search-layout">
                     <aside class="card saved-searches-panel" data-testid="saved-searches-panel">
-                        <h3>{"Saved Searches"}</h3>
+                        <h2>{"Saved Searches"}</h2>
                         if saved_searches.is_empty() {
                             <p class="text-muted">{"No saved searches yet."}</p>
                         } else {
@@ -499,7 +499,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
 
                         if let Some(Results { items, display_mode, options }) = &*results {
                             <section class="search-results" data-testid="advanced-search-results">
-                                <h3>{ format!("Results ({})", items.len()) }</h3>
+                                <h2>{ format!("Results ({})", items.len()) }</h2>
                                 if items.is_empty() {
                                     <div class="empty-state">{"No items matched your filters."}</div>
                                 } else if display_mode == "list" {

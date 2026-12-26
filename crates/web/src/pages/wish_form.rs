@@ -238,7 +238,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
                 />
             </IfFeature>
             <div class="form-container">
-                <h2>{ heading }</h2>
+                <h1>{ heading }</h1>
 
                 if let Some(ref err) = *error {
                     <div class="alert-error" data-testid="wish-form-error">{ err }</div>

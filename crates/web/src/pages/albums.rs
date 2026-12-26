@@ -125,7 +125,7 @@ pub fn albums_page() -> Html {
         <AppLayout title={heading.clone()}>
             <div data-testid="albums-page">
                 <div class="page-header">
-                    <h2>{ &heading }</h2>
+                    <h1>{ &heading }</h1>
                     <div class="page-actions">
                         <button
                             type="button"

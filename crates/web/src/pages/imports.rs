@@ -93,7 +93,7 @@ pub fn import_upload_page(props: &CollectionImportProps) -> Html {
         <AppLayout title="Import Items — Step 1: Upload">
             <div data-testid="import-upload-page">
                 <div class="page-header">
-                    <h2>{"Import Items (Step 1 of 4: Upload Files)"}</h2>
+                    <h1>{"Import Items (Step 1 of 4: Upload Files)"}</h1>
                     <Link<Route> to={Route::CollectionDetail { id: props.id.clone() }} classes="btn btn-secondary">
                         {"Back to Collection"}
                     </Link<Route>>
@@ -282,7 +282,7 @@ pub fn import_mapping_page(props: &CollectionImportDraftProps) -> Html {
         <AppLayout title="Import Items — Step 2: Mapping">
             <div data-testid="import-mapping-page">
                 <div class="page-header">
-                    <h2>{"Import Items (Step 2 of 4: Map Columns)"}</h2>
+                    <h1>{"Import Items (Step 2 of 4: Map Columns)"}</h1>
                 </div>
 
                 if let Some(ref err) = *error {
@@ -297,7 +297,7 @@ pub fn import_mapping_page(props: &CollectionImportDraftProps) -> Html {
                             { format!("File: {} ({} rows, {} images in archive)", d.filename, d.row_count, d.archive_entries.len()) }
                         </p>
 
-                        <h3>{"Standard Item Fields"}</h3>
+                        <h2>{"Standard Item Fields"}</h2>
                         { render_col_select("Name (required)", "mapping-name-select", &d.headers, *name_index, name_index.clone()) }
                         { render_col_select("Quantity", "mapping-quantity-select", &d.headers, *quantity_index, quantity_index.clone()) }
                         { render_col_select("Image", "mapping-image-select", &d.headers, *image_index, image_index.clone()) }
@@ -305,7 +305,7 @@ pub fn import_mapping_page(props: &CollectionImportDraftProps) -> Html {
                         { render_col_select("Visibility", "mapping-visibility-select", &d.headers, *visibility_index, visibility_index.clone()) }
 
                         if !mapping.is_empty() {
-                            <h3>{"Custom Datum Columns"}</h3>
+                            <h2>{"Custom Datum Columns"}</h2>
                             <table class="data-table">
                                 <thead>
                                     <tr>
@@ -497,7 +497,7 @@ pub fn import_preview_page(props: &CollectionImportDraftProps) -> Html {
         <AppLayout title="Import Items — Step 3: Preview">
             <div data-testid="import-preview-page">
                 <div class="page-header">
-                    <h2>{"Import Items (Step 3 of 4: Preview & Confirm)"}</h2>
+                    <h1>{"Import Items (Step 3 of 4: Preview & Confirm)"}</h1>
                     <Link<Route>
                         to={Route::CollectionImportMapping {
                             id: props.id.clone(),
@@ -518,7 +518,7 @@ pub fn import_preview_page(props: &CollectionImportDraftProps) -> Html {
                 } else if let Some(ref p) = *preview {
                     if !p.errors.is_empty() {
                         <div class="card" data-testid="import-validation-errors">
-                            <h3>{"Validation Errors"}</h3>
+                            <h2>{"Validation Errors"}</h2>
                             <table class="data-table">
                                 <thead>
                                     <tr>
@@ -693,7 +693,7 @@ pub fn imports_page() -> Html {
         <AppLayout title="Imports">
             <div data-testid="imports-page">
                 <div class="page-header">
-                    <h2>{"Imports"}</h2>
+                    <h1>{"Imports"}</h1>
                     <Link<Route> to={Route::Tools} classes="btn btn-secondary">
                         {"Back to Tools"}
                     </Link<Route>>

@@ -40,7 +40,7 @@ pub fn templates_page() -> Html {
         <AppLayout title="Templates">
             <div data-testid="templates-page">
                 <div class="page-header">
-                    <h2>{"Templates"}</h2>
+                    <h1>{"Templates"}</h1>
                     <div class="page-actions">
                         <Link<Route> to={Route::TemplateAdd} classes="btn btn-primary">
                             <span data-testid="add-template-btn">{"+ Add Template"}</span>

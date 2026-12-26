@@ -72,7 +72,7 @@ RULES = [
      {"unit", "e2e", "drop-in", "mysql"}),
     ("server code", r"crates/server/src/.*\.rs", {"unit", "e2e", "drop-in"}),
     ("shared code", r"crates/shared/.*\.rs", {"unit", "e2e", "drop-in"}),
-    ("web code", r"crates/web/(.*\.rs|styles\.css)", {"unit-web", "e2e"}),
+    ("web code", r"crates/web/.*\.(rs|css)", {"unit-web", "e2e"}),
     ("E2E test file", r"e2e/tests/.*\.spec\.ts", {"typecheck", "e2e-files"}),
     ("E2E fixtures and adapters", r"e2e/(fixtures|adapters)/.*\.ts", {"typecheck", "e2e"}),
     ("parallel E2E run", r"e2e/scripts/test-parallel\.sh|e2e/docker-compose\.parallel\.yml", {"e2e"}),

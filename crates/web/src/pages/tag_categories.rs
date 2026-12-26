@@ -31,7 +31,7 @@ pub fn tag_categories_page() -> Html {
         <AppLayout title="Tag Categories">
             <div data-testid="tag-categories-page">
                 <div class="page-header">
-                    <h2>{"Tag Categories"}</h2>
+                    <h1>{"Tag Categories"}</h1>
                     <div class="page-actions">
                         <Link<Route> to={Route::TagCategoryAdd} classes="btn btn-primary">
                             <span data-testid="add-tag-category-btn">{"+ Add Tag Category"}</span>

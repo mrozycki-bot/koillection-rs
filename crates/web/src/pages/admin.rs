@@ -784,7 +784,7 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
             }
 
             <div class="card" style="margin-bottom: 1.25rem;">
-                <h3>{"App Logo"}</h3>
+                <h2>{"App Logo"}</h2>
                 <div style="display: flex; align-items: center; gap: 1rem; margin-top: 0.75rem;">
                     if let Some(ref logo_path) = saved.app_logo {
                         <img
@@ -864,7 +864,7 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
                     />
                 </div>
 
-                <h3 style="margin-top: 1rem; margin-bottom: 0.5rem;">{"Instance Feature Toggles"}</h3>
+                <h2 style="margin-top: 1rem; margin-bottom: 0.5rem;">{"Instance Feature Toggles"}</h2>
                 <div class="form-group">
                     <label>
                         <input
@@ -899,7 +899,7 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
                     </label>
                 </div>
 
-                <h3 style="margin-top: 1rem; margin-bottom: 0.5rem;">{"Git Servers for the GitHub Pages Export"}</h3>
+                <h2 style="margin-top: 1rem; margin-bottom: 0.5rem;">{"Git Servers for the GitHub Pages Export"}</h2>
                 <p class="text-muted">
                     {"Applies to the exports of all users. Public servers are reached only with https on port 443, or ssh on port 22 or 443. Cloud metadata and link-local addresses are always blocked."}
                 </p>
@@ -1134,7 +1134,7 @@ pub fn admin_error_detail_page(props: &AdminErrorDetailProps) -> Html {
                             <p><strong>{"Occurrences: "}</strong>{ item.count }</p>
                             <p><strong>{"First Seen: "}</strong>{ formats.timestamp(&item.created_at) }</p>
                             <p><strong>{"Last Seen: "}</strong>{ formats.timestamp(&item.last_occurrence_at) }</p>
-                            <h3 style="margin-top: 1rem;">{"Trace"}</h3>
+                            <h2 style="margin-top: 1rem;">{"Trace"}</h2>
                             <pre style="overflow-x: auto; padding: 0.75rem; background: var(--surface-alt); border-radius: 6px;">
                                 { serde_json::to_string_pretty(&item.trace).unwrap_or_default() }
                             </pre>

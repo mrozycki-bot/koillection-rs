@@ -80,7 +80,7 @@ pub fn loans_page() -> Html {
         <AppLayout title="Loans">
             <div data-testid="loans-page">
                 <div class="page-header">
-                    <h2>{"Loans"}</h2>
+                    <h1>{"Loans"}</h1>
                 </div>
 
                 if let Some(ref err) = *error {
@@ -88,9 +88,9 @@ pub fn loans_page() -> Html {
                 }
 
                 <div class="card" style="margin-bottom: 1.25rem;" data-testid="active-loans-section">
-                    <h3 style="margin-bottom: 0.75rem;">
+                    <h2 style="margin-bottom: 0.75rem;">
                         { title_with_count("Active Loans", active.list().total()) }
-                    </h3>
+                    </h2>
                     { active.view(
                         "active loans",
                         html! {
@@ -159,9 +159,9 @@ pub fn loans_page() -> Html {
                 </div>
 
                 <div class="card" data-testid="returned-loans-section">
-                    <h3 style="margin-bottom: 0.75rem;">
+                    <h2 style="margin-bottom: 0.75rem;">
                         { title_with_count("Returned Loans", returned.list().total()) }
-                    </h3>
+                    </h2>
                     { returned.view(
                         "returned loans",
                         html! {
@@ -296,8 +296,9 @@ pub fn loan_form_page(props: &LoanFormProps) -> Html {
         .unwrap_or_else(|| "Lend Item".to_string());
 
     html! {
-        <AppLayout title={title}>
+        <AppLayout title={title.clone()}>
             <div class="card" style="max-width: 560px;">
+                <h1>{ title }</h1>
                 <form onsubmit={on_submit} data-testid="loan-form">
                     if let Some(ref err) = *error {
                         <div class="alert-error">{ err }</div>

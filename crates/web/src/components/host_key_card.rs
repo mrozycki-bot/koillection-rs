@@ -44,7 +44,7 @@ pub fn host_key_card(props: &HostKeyCardProps) -> Html {
             ref={card}
             class="card"
             data-testid="gh-host-key"
-            style="margin-bottom: 1.5rem; border: 2px solid #f59e0b; background: #fffbeb; color: #92400e;"
+            style="margin-bottom: 1.5rem; background: var(--warn-soft);"
         >
             <h4>{ if changed { "The Server's Key Has Changed" } else { "Confirm the Server's Key" } }</h4>
             <p>{ message }</p>

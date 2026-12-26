@@ -200,7 +200,7 @@ pub fn collections_page() -> Html {
             <div data-testid="collections-dashboard">
                 <div class="page-header">
                     <div>
-                        <h2>{ &heading }</h2>
+                        <h1>{ &heading }</h1>
                         { counters.map(|counters| view_counters(&counters, &formats)) }
                     </div>
                     <div class="page-actions">

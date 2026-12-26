@@ -389,7 +389,7 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
             </IfFeature>
             { view_warnings(&data.warnings) }
             <div class="card">
-                <h2>{ heading }</h2>
+                <h1>{ heading }</h1>
                 if let Some(ref err) = *error {
                     <div class="alert-error" data-testid="item-form-error">{ err }</div>
                 }

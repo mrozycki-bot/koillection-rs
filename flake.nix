@@ -49,7 +49,7 @@
 
           craneLib = (crane.mkLib pkgs).overrideToolchain (_: rustToolchain);
 
-          # Include Cargo files, SQL migrations, and Yew HTML/CSS/Trunk files
+          # Include Cargo files, SQL migrations, and Yew HTML/CSS/font/Trunk files
           src = lib.cleanSourceWith {
             src = ./.;
             filter =
@@ -60,6 +60,7 @@
               (craneLib.filterCargoSources path type)
               || (lib.hasPrefix "migrations" relPath)
               || (lib.hasInfix "/test_videos/" relPath)
+              || (lib.hasPrefix "crates/web/fonts/" relPath)
               || (lib.hasSuffix ".html" relPath)
               || (lib.hasSuffix ".css" relPath)
               || (lib.hasSuffix "Trunk.toml" relPath);

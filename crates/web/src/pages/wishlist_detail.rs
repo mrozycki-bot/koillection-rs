@@ -205,7 +205,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                     <p>{"Loading wishlist..."}</p>
                 } else if let Some(ref wl) = *wishlist {
                     <div class="page-header">
-                        <h2 data-testid="wishlist-name">{ &wl.name }</h2>
+                        <h1 data-testid="wishlist-name">{ &wl.name }</h1>
                         <div class="page-actions">
                             <Link<Route> to={Route::WishAdd { id: wl.id.clone() }} classes="btn btn-primary">
                                 <span data-testid="add-wish-btn">{"Add Wish"}</span>
@@ -226,7 +226,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
 
                     if !children.list().is_known_empty() {
                         <section class="section">
-                            <h3>{"Sub-wishlists"}</h3>
+                            <h2>{"Sub-wishlists"}</h2>
                             { children.view("sub-wishlists", Html::default(), |children| html! {
                                 <div class="card-grid" data-testid="wishlist-children-grid">
                                     { for children.iter().map(|child| {
@@ -261,7 +261,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                             onsubmit={on_confirm_transfer}
                             data-testid="transfer-wish-panel"
                         >
-                            <h3>{"Transfer Wish to Collection"}</h3>
+                            <h2>{"Transfer Wish to Collection"}</h2>
                             { view_warnings(&warnings) }
                             <div class="form-group">
                                 <label for="transfer-col-select">{"Target Collection"}</label>
@@ -313,7 +313,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                     }
 
                     <section class="section">
-                        <h3>{"Wishes"}</h3>
+                        <h2>{"Wishes"}</h2>
                         if let Some(ref err) = *wishes_error {
                             <div class="alert-error" role="alert" data-testid="wishes-load-error">
                                 { format!("The list of wishes could not be loaded: {err}") }

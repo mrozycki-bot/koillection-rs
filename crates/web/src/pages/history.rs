@@ -98,7 +98,7 @@ pub fn history_page() -> Html {
         <AppLayout title="History">
             <div data-testid="history-page">
                 <div class="page-header">
-                    <h2>{"History"}</h2>
+                    <h1>{"History"}</h1>
                 </div>
 
                 <div class="form-group" style="max-width:360px;">

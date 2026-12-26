@@ -39,7 +39,7 @@ pub fn tools_page() -> Html {
         <AppLayout title="Tools">
             <div data-testid="tools-page">
                 <div class="page-header">
-                    <h2>{"Tools"}</h2>
+                    <h1>{"Tools"}</h1>
                     <div class="page-actions">
                         <IfFeature feature={Feature::Import}>
                             <Link<Route> to={Route::Imports} classes="btn btn-secondary">
@@ -54,7 +54,7 @@ pub fn tools_page() -> Html {
                 }
 
                 <div class="card" style="margin-bottom: 1.5rem;">
-                    <h3>{"Exports"}</h3>
+                    <h2>{"Exports"}</h2>
                     <p>{"Export your collections, items, and uploaded images."}</p>
                     <div class="page-actions" style="margin-top: 1rem;">
                         <a
@@ -93,7 +93,7 @@ pub fn tools_page() -> Html {
 
                 <IfFeature feature={Feature::Import}>
                     <div class="card">
-                        <h3>{"Bulk CSV Imports"}</h3>
+                        <h2>{"Bulk CSV Imports"}</h2>
                         <p>{"Select a collection to start a 4-step CSV + optional images ZIP import."}</p>
                         if *loading {
                             <p>{"Loading collections..."}</p>
@@ -104,7 +104,7 @@ pub fn tools_page() -> Html {
                                 { for collections.iter().map(|col| {
                                     let id = col.id.clone();
                                     html! {
-                                        <li style="display:flex;justify-content:space-between;align-items:center;padding:0.5rem 0;border-bottom:1px solid var(--border-color, #e5e7eb);">
+                                        <li style="display:flex;justify-content:space-between;align-items:center;padding:0.5rem 0;border-bottom:1px solid var(--line);">
                                             <span>{ &col.title }</span>
                                             <Link<Route> to={Route::CollectionImport { id }} classes="btn btn-secondary btn-sm">
                                                 {"Import CSV"}
@@ -158,7 +158,7 @@ pub fn printable_list_page() -> Html {
         <AppLayout title="Printable List">
             <div data-testid="printable-list-page">
                 <div class="page-header">
-                    <h2>{"Printable List"}</h2>
+                    <h1>{"Printable List"}</h1>
                     <div class="page-actions">
                         <button type="button" class="btn btn-primary" data-testid="print-list-btn" onclick={on_print}>
                             {"Print"}
@@ -183,7 +183,7 @@ pub fn printable_list_page() -> Html {
                         { for list.collections.iter().map(|col| {
                             html! {
                                 <section class="card" style="margin-bottom: 1rem;">
-                                    <h3>{ &col.title }</h3>
+                                    <h2>{ &col.title }</h2>
                                     if col.items.is_empty() {
                                         <p class="text-muted">{"No items"}</p>
                                     } else {

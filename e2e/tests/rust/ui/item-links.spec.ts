@@ -79,7 +79,7 @@ test.describe('@ui-item-links Links to the previous and next item', () => {
     await logIn(page);
     for (const [base, api, heading] of [
       ['/items', '/api/items', title(page)],
-      ['/user/alice/items', '/api/shared/alice/items', page.locator('.page-header h2')],
+      ['/user/alice/items', '/api/shared/alice/items', page.locator('.page-header h1')],
     ] as const) {
       await page.goto(`${base}/${a}`);
       await next(page).click();
@@ -140,7 +140,7 @@ test.describe('@ui-item-links Links to the previous and next item', () => {
     await addItem(main, 'B');
     await addItem(main, 'Hidden', { visibility: 'private', tags });
     const z = await addItem(main, 'Z', { tags });
-    const heading = page.locator('.page-header h2');
+    const heading = page.locator('.page-header h1');
 
     await page.goto(`/user/alice/collections/${main}`);
     await expect(page.locator('.entity-card .card-title')).toHaveText(['Z', 'B', 'A']);

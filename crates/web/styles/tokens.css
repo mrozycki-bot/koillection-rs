@@ -1,0 +1,101 @@
+/* Fonts, colours and measures of the design. docs/frontend-design/koi/ shows what they are for.
+
+   Custom CSS of administrators may set the older names (--primary, --surface ...). So these hold
+   the values, and the names of the design refer to them. */
+
+@font-face {
+  font-family: "Cooper Hewitt";
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/cooper-hewitt-bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: Figtree;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("/fonts/figtree.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: light;
+
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-alt: #eef5f3;
+  --border: #dde5e3;
+  --text: #1d2524;
+  --text-muted: #54615e;
+  --primary: #00796b;
+  --primary-hover: #006054;
+  --danger: #b3261e;
+  --danger-bg: #fdeae7;
+  --sidebar-bg: #00796b;
+  --sidebar-text: #ffffff;
+  --radius: 10px;
+  --shadow: 0 10px 36px #0f2b2726;
+
+  /* Edges of controls, which need more contrast than lines */
+  --field: #7b8885;
+  --nav-on: #00594f;
+  --on-accent: #ffffff;
+  --tint: #d9efeb;
+  --coral: #c2342c;
+  --on-danger: #ffffff;
+  --warn: #7a5200;
+  --warn-soft: #fff3d6;
+  --star: #c47d00;
+  --off: #d3dad8;
+
+  --raised: var(--surface);
+  --soft: var(--surface-alt);
+  --line: var(--border);
+  --ink: var(--text);
+  --mute: var(--text-muted);
+  --accent: var(--primary);
+  --accent-hover: var(--primary-hover);
+  --danger-soft: var(--danger-bg);
+  --nav: var(--sidebar-bg);
+  --on-nav: var(--sidebar-text);
+
+  /* Cooper Hewitt has no Cyrillic letters: such titles use the next fonts */
+  --font-title: "Cooper Hewitt", Figtree, system-ui, sans-serif;
+  --font-text: Figtree, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* `:where` keeps this as weak as `:root`, so that custom CSS for `:root` wins in both themes */
+:root:where([data-theme="dark"], .theme-dark) {
+  color-scheme: dark;
+
+  --bg: #1f2423;
+  --surface: #2a3230;
+  --surface-alt: #29312f;
+  --border: #3a4543;
+  --text: #e6ecea;
+  --text-muted: #a7b5b1;
+  --primary: #4fc3b4;
+  --primary-hover: #74d3c6;
+  --danger: #ff9a90;
+  --danger-bg: #4a2a26;
+  --sidebar-bg: #0c4a43;
+  --shadow: 0 10px 36px #0009;
+
+  --field: #7f8e8a;
+  --nav-on: #083631;
+  --on-accent: #06211d;
+  --tint: #1d4742;
+  --coral: #ff8a7d;
+  --on-danger: #3a0b07;
+  --warn: #ffd37a;
+  --warn-soft: #453818;
+  --star: #ffc247;
+  --off: #4b5653;
+}
+
+/* Until the app has started and knows the theme, a dark device shows no white page */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #1f2423;
+  }
+}

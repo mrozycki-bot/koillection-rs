@@ -145,8 +145,8 @@ pub fn batch_tagging_page(props: &BatchTaggingProps) -> Html {
     html! {
         <AppLayout title={title.clone()}>
             <div class="card" data-testid="batch-tagging-page">
-                <h2>{ title }</h2>
-                <p style="margin-bottom:1rem;color:#64748b;">
+                <h1>{ title }</h1>
+                <p style="margin-bottom:1rem;color:var(--mute);">
                     {"Enter tag labels to attach to all items in this collection. New tags will be created automatically."}
                 </p>
 

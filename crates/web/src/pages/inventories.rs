@@ -72,7 +72,7 @@ pub fn inventories_page() -> Html {
         <AppLayout title="Inventories">
             <div data-testid="inventories-page">
                 <div class="page-header">
-                    <h2>{"Inventories"}</h2>
+                    <h1>{"Inventories"}</h1>
                     <Link<Route> to={Route::InventoryAdd} classes="btn btn-primary">
                         <span data-testid="add-inventory-btn">{"New Inventory"}</span>
                     </Link<Route>>
@@ -209,6 +209,7 @@ pub fn inventory_form_page() -> Html {
     html! {
         <AppLayout title="New Inventory">
             <div class="card" style="max-width: 640px;">
+                <h1>{"New Inventory"}</h1>
                 <form onsubmit={on_submit} data-testid="inventory-form">
                     if let Some(ref err) = *error {
                         <div class="alert-error">{ err }</div>
@@ -419,7 +420,7 @@ fn render_inventory_detail_body(
         <>
             <div class="page-header">
                 <div>
-                    <h2 data-testid="inventory-name">{ &inv.name }</h2>
+                    <h1 data-testid="inventory-name">{ &inv.name }</h1>
                     <span data-testid="inventory-progress">
                         { format!("{checked} / {total} items checked") }
                     </span>
@@ -455,7 +456,7 @@ fn render_collection_snapshot(
     html! {
         <div class="card" style="margin-bottom: 1rem;" data-testid="inventory-collection-node">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
-                <h3>{ &col.title }</h3>
+                <h2>{ &col.title }</h2>
                 <span>{ format!("{} / {}", col.total_checked_items, col.total_items) }</span>
             </div>
 

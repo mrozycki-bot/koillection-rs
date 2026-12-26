@@ -24,3 +24,6 @@ pub mod search_builder;
 pub mod template_changes;
 pub mod upload_choice;
 pub mod url_pattern;
+
+#[cfg(test)]
+mod contrast_tests;

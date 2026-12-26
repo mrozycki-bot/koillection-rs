@@ -168,7 +168,7 @@ fn wishlist_form(props: &WishlistFormInnerProps) -> Html {
         <>
             { view_warnings(&data.warnings) }
             <div class="form-container">
-                <h2>{ heading }</h2>
+                <h1>{ heading }</h1>
 
                 if let Some(ref err) = *error {
                     <div class="alert-error" data-testid="wishlist-form-error">{ err }</div>

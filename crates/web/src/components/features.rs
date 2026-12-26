@@ -54,7 +54,7 @@ pub fn feature_page(props: &FeatureProps) -> Html {
 pub fn view_not_found(test_id: &'static str, message: &str) -> Html {
     html! {
         <div class="card" data-testid={test_id}>
-            <h2>{"404 — Not Found"}</h2>
+            <h1>{"404 — Not Found"}</h1>
             <p style="margin-top:0.5rem;opacity:0.8;">{ message }</p>
         </div>
     }

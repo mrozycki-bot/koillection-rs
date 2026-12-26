@@ -43,6 +43,7 @@ class Rules(unittest.TestCase):
             "crates/shared/src/dto/item.rs": server,
             "crates/web/src/pages/login.rs": {"unit-web", "e2e"},
             "crates/web/styles.css": {"unit-web", "e2e"},
+            "crates/web/styles/tokens.css": {"unit-web", "e2e"},
             "e2e/tests/rust/api/features.spec.ts": {"typecheck", "e2e-files"},
             "e2e/tests/shared/api/features.spec.ts": {"typecheck", "e2e-files", "php"},
             "e2e/fixtures/rust/db.ts": {"typecheck", "e2e"},

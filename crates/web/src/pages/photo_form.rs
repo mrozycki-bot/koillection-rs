@@ -184,7 +184,7 @@ fn photo_form(props: &PhotoFormInnerProps) -> Html {
     html! {
         <>
             <div class="form-container">
-                <h2>{ heading }</h2>
+                <h1>{ heading }</h1>
 
                 if let Some(ref err) = *error {
                     <div class="alert-error" data-testid="photo-form-error">{ err }</div>

@@ -75,7 +75,7 @@ pub fn tags_page() -> Html {
         <AppLayout title="Tags">
             <div data-testid="tags-page">
                 <div class="page-header">
-                    <h2>{ title_with_count("Tags", tags.total()) }</h2>
+                    <h1>{ title_with_count("Tags", tags.total()) }</h1>
                     <div class="page-actions">
                         <Link<Route> to={Route::TagCategories} classes="btn btn-secondary">
                             {"Manage Categories"}

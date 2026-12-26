@@ -252,6 +252,8 @@ just nix-gc
 
 The development image (`docker build --build-arg BUILD=dev`) keeps its build folders between builds and optimises less. Use `test-rust-parallel`, which tests the production image, before merging.
 
+The web app ships its own fonts, [Figtree](https://github.com/erikdkennedy/figtree) and [Cooper Hewitt](https://www.cooperhewitt.org/open-source-at-cooper-hewitt/cooper-hewitt-the-typeface-by-chester-jenkins/). Both are under the SIL Open Font License; the licence texts are next to the fonts in `crates/web/fonts/`. The files are the published fonts, only compressed as WOFF2.
+
 Outside Docker and the Nix development shell, building the server needs the library [dav1d](https://code.videolan.org/videolan/dav1d) 1.3 or later and `pkg-config` (macOS: `brew install dav1d pkgconf`, Debian: `apt install libdav1d-dev pkg-config`), and on x86-64 also `nasm`. They are for AVIF images.
 
 The Docker recipes and the Nix development shell set their own `APP_SECRET`. When you start the server in another way, set one yourself, for example `APP_SECRET=local-development cargo run -p koillection-server`.

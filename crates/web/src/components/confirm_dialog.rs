@@ -214,7 +214,7 @@ pub fn confirm_dialog(props: &ConfirmDialogProps) -> Html {
         >
             if let Some(ref request) = *props.request {
                 <div class="confirm-dialog-body">
-                    <h3 id="confirm-dialog-title">{ &request.title }</h3>
+                    <h2 id="confirm-dialog-title">{ &request.title }</h2>
                     <div id="confirm-dialog-message" data-testid="confirm-dialog-message">
                         if let Some(Ok(ref text)) = *count {
                             <p>{ text }</p>

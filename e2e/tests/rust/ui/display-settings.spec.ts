@@ -206,8 +206,8 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     page.on('response', async (res) => {
       if (res.url().includes('/api/shared/')) answers.push(await res.text());
     });
-    const start = page.locator('h2');
-    const sections = page.locator('h3');
+    const start = page.locator('h1');
+    const sections = page.locator('h2');
     await page.goto('/user/alice');
     await expect(start).toHaveText("alice's Collections");
     await page.goto(`/user/alice/tags/${tag}`);

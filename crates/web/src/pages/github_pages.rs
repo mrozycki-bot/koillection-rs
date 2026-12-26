@@ -560,7 +560,7 @@ pub fn github_pages_export_page() -> Html {
         <AppLayout title="Export to GitHub Pages">
             <div data-testid="github-pages-page">
                 <div class="page-header">
-                    <h2>{"Export to GitHub Pages"}</h2>
+                    <h1>{"Export to GitHub Pages"}</h1>
                     <div class="page-actions">
                         <Link<Route> to={Route::Tools} classes="btn btn-secondary">
                             {"Back to Tools"}
@@ -582,7 +582,7 @@ pub fn github_pages_export_page() -> Html {
                     <div class="alert-error" style="margin-bottom: 1rem;">{ err }</div>
                 }
                 if let Some(ref msg) = *notice {
-                    <div class="alert-success" style="margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: 6px; background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0;">
+                    <div class="alert-success" style="margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: 6px; background: var(--tint);">
                         { msg }
                     </div>
                 }
@@ -590,7 +590,7 @@ pub fn github_pages_export_page() -> Html {
                 if needs_confirmation && pending_confirm_msg.is_none() {
                     <div
                         data-testid="gh-needs-confirmation"
-                        style="margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: #fffbeb; color: #92400e; border: 1px solid #f59e0b;"
+                        style="margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: var(--warn-soft);"
                     >
                         <strong>{"The last export was stopped and needs your confirmation. "}</strong>
                         {"It contains non-public content you have not confirmed, so nothing was published. See the details under Export Status."}
@@ -618,7 +618,7 @@ pub fn github_pages_export_page() -> Html {
                 } else if needs_host_key {
                     <div
                         data-testid="gh-needs-host-key"
-                        style="margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: #fffbeb; color: #92400e; border: 1px solid #f59e0b;"
+                        style="margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: var(--warn-soft);"
                     >
                         <strong>{"Exports wait until you confirm the key of your git server. "}</strong>
                         {"The key proves that Koillection sends your export to the right server. Without your confirmation, nothing is published."}
@@ -648,7 +648,7 @@ pub fn github_pages_export_page() -> Html {
                     <form onsubmit={on_save} data-testid="gh-pages-form">
                         // 1. Repository & Authentication
                         <section class="card" style="margin-bottom: 1.5rem;">
-                            <h3>{"Repository & Authentication"}</h3>
+                            <h2>{"Repository & Authentication"}</h2>
 
                             <div class="form-group" style="margin-top: 1rem;">
                                 <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;">
@@ -865,7 +865,7 @@ pub fn github_pages_export_page() -> Html {
                                     </div>
 
                                     if let Some(ref pub_key) = *ssh_public_key {
-                                        <div style="margin-bottom:0.75rem;padding:0.75rem;border-radius:6px;background:var(--bg-secondary, #f3f4f6);border:1px solid var(--border-color, #d1d5db);">
+                                        <div style="margin-bottom:0.75rem;padding:0.75rem;border-radius:6px;background:var(--soft);border:1px solid var(--line);">
                                             <div style="font-size:0.85rem;font-weight:600;margin-bottom:0.35rem;">
                                                 {"Public Deploy Key (add to GitHub Repo -> Settings -> Deploy keys with 'Allow write access'):"}
                                             </div>
@@ -938,12 +938,12 @@ pub fn github_pages_export_page() -> Html {
 
                         // 2. Content Selection & Visibility
                         <section class="card" style="margin-bottom: 1.5rem;">
-                            <h3>{"Content to Export"}</h3>
+                            <h2>{"Content to Export"}</h2>
                             <p class="text-muted" style="margin-bottom: 1rem;">
                                 {"Select collections, wishlists, or albums to include. Selecting a parent automatically includes its nested sub-collections, items, wishes, and photos."}
                             </p>
 
-                            <div class="form-group" style="margin-bottom: 1rem; padding: 0.75rem; border-radius: 6px; border: 1px solid var(--border-color, #e5e7eb);">
+                            <div class="form-group" style="margin-bottom: 1rem; padding: 0.75rem; border-radius: 6px; border: 1px solid var(--line);">
                                 <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;">
                                     <input
                                         type="checkbox"
@@ -980,7 +980,7 @@ pub fn github_pages_export_page() -> Html {
                                 if vc.has_warnings {
                                     <div
                                         data-testid="gh-visibility-warning"
-                                        style="margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: #fffbeb; color: #92400e; border: 1px solid #f59e0b;"
+                                        style="margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: var(--warn-soft);"
                                     >
                                         <strong>{"Visibility Warning: "}</strong>
                                         {
@@ -1016,11 +1016,11 @@ pub fn github_pages_export_page() -> Html {
                             <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));gap:1.25rem;">
                                 // Collections list
                                 <div>
-                                    <h4>{ format!("Collections ({})", collections.len()) }</h4>
+                                    <h3>{ format!("Collections ({})", collections.len()) }</h3>
                                     if collections.is_empty() {
                                         <p class="text-muted">{"No collections found."}</p>
                                     } else {
-                                        <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border-color, #e5e7eb);border-radius:6px;padding:0.5rem;">
+                                        <div style="max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;padding:0.5rem;">
                                             { for collections.iter().map(|col| {
                                                 let id = col.id.clone();
                                                 let checked = selected_collections.contains(&id);
@@ -1064,11 +1064,11 @@ pub fn github_pages_export_page() -> Html {
                                 // Wishlists list
                                 <IfFeature feature={Feature::Wishlists}>
                                     <div data-testid="github-pages-wishlists">
-                                        <h4>{ format!("Wishlists ({})", wishlists.len()) }</h4>
+                                        <h3>{ format!("Wishlists ({})", wishlists.len()) }</h3>
                                         if wishlists.is_empty() {
                                             <p class="text-muted">{"No wishlists found."}</p>
                                         } else {
-                                            <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border-color, #e5e7eb);border-radius:6px;padding:0.5rem;">
+                                            <div style="max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;padding:0.5rem;">
                                                 { for wishlists.iter().map(|wl| {
                                                     let id = wl.id.clone();
                                                     let checked = selected_wishlists.contains(&id);
@@ -1113,11 +1113,11 @@ pub fn github_pages_export_page() -> Html {
                                 // Albums list
                                 <IfFeature feature={Feature::Albums}>
                                     <div data-testid="github-pages-albums">
-                                        <h4>{ format!("Albums ({})", albums.len()) }</h4>
+                                        <h3>{ format!("Albums ({})", albums.len()) }</h3>
                                         if albums.is_empty() {
                                             <p class="text-muted">{"No albums found."}</p>
                                         } else {
-                                            <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border-color, #e5e7eb);border-radius:6px;padding:0.5rem;">
+                                            <div style="max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;padding:0.5rem;">
                                                 { for albums.iter().map(|alb| {
                                                     let id = alb.id.clone();
                                                     let checked = selected_albums.contains(&id);
@@ -1163,7 +1163,7 @@ pub fn github_pages_export_page() -> Html {
 
                         // 3. Static Site Output Options
                         <section class="card" style="margin-bottom: 1.5rem;">
-                            <h3>{"Static Site Output Options"}</h3>
+                            <h2>{"Static Site Output Options"}</h2>
 
                             <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:1rem;margin-top:1rem;">
                                 <div class="form-group">
@@ -1304,9 +1304,9 @@ pub fn github_pages_export_page() -> Html {
                             ref={confirm_box.clone()}
                             class="card"
                             data-testid="gh-confirm-non-public"
-                            style="margin-bottom: 1.5rem; border: 2px solid #f59e0b; background: #fffbeb; color: #92400e;"
+                            style="margin-bottom: 1.5rem; background: var(--warn-soft);"
                         >
-                            <h4>{"Confirm Non-Public Export"}</h4>
+                            <h3>{"Confirm Non-Public Export"}</h3>
                             <p>{ confirm_msg }</p>
                             <p>{"Your confirmation is remembered for these elements, so automated exports can publish them too."}</p>
                             if let Some(ref list) = *pending_confirm_warnings {
@@ -1348,7 +1348,7 @@ pub fn github_pages_export_page() -> Html {
                     if let Some(ref cfg) = *config {
                         <section class="card" data-testid="gh-status-card">
                             <div style="display:flex;justify-content:space-between;align-items:center;">
-                                <h3>{"Export Status"}</h3>
+                                <h2>{"Export Status"}</h2>
                                 <button type="button" class="btn btn-secondary btn-sm" onclick={on_refresh_status}>
                                     {"Refresh"}
                                 </button>
@@ -1378,7 +1378,7 @@ pub fn github_pages_export_page() -> Html {
                                         <dd data-testid="gh-site-size">
                                             { format_bytes(size) }
                                             if size > GITHUB_PAGES_MAX_SITE_SIZE {
-                                                <div style="color:#b91c1c;" data-testid="gh-site-size-warning">
+                                                <div style="color:var(--danger);" data-testid="gh-site-size-warning">
                                                     {"GitHub Pages does not publish sites over 1 GB (954 MiB), so the site may be missing or outdated there although the export succeeded. Other servers may allow more. To make the site smaller, lower the maximum file size, publish thumbnails only or select less content."}
                                                 </div>
                                             }
@@ -1398,7 +1398,7 @@ pub fn github_pages_export_page() -> Html {
                                 }
                                 if let Some(ref err) = cfg.last_export_error {
                                     <dt class="text-muted">{"Last Error"}</dt>
-                                    <dd style="color:#b91c1c;white-space:pre-wrap;">{ err }</dd>
+                                    <dd style="color:var(--danger);white-space:pre-wrap;">{ err }</dd>
                                 }
                             </dl>
                         </section>
@@ -1412,8 +1412,8 @@ pub fn github_pages_export_page() -> Html {
 
 fn visibility_badge_style(vis: &str) -> &'static str {
     match vis {
-        "public" => "background:#dcfce7;color:#166534;font-size:0.75rem;padding:0.1rem 0.45rem;border-radius:999px;",
-        "internal" => "background:#fef3c7;color:#92400e;font-size:0.75rem;padding:0.1rem 0.45rem;border-radius:999px;",
-        _ => "background:#fee2e2;color:#991b1b;font-size:0.75rem;padding:0.1rem 0.45rem;border-radius:999px;",
+        "public" => "background:var(--tint);font-size:0.75rem;padding:0.1rem 0.45rem;border-radius:999px;",
+        "internal" => "background:var(--warn-soft);font-size:0.75rem;padding:0.1rem 0.45rem;border-radius:999px;",
+        _ => "background:var(--danger-soft);font-size:0.75rem;padding:0.1rem 0.45rem;border-radius:999px;",
     }
 }

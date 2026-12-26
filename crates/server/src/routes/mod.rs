@@ -673,7 +673,24 @@ where
 {
     let app_page = get_service(ServeFile::new(index_html_path))
         .layer(middleware::from_fn(missing_file_middleware));
-    Router::new().fallback_service(ServeDir::new(static_dir).fallback(app_page))
+    let fonts = get_service(ServeDir::new(static_dir.join("fonts")))
+        .layer(middleware::from_fn(font_cache_middleware));
+    Router::new()
+        .nest_service("/fonts", fonts)
+        .fallback_service(ServeDir::new(static_dir).fallback(app_page))
+}
+
+/// Fonts almost never change. Without this, browsers would ask for them again and again, and the
+/// text would flicker.
+async fn font_cache_middleware(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    if resp.status() != StatusCode::NOT_FOUND {
+        resp.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=2592000"),
+        );
+    }
+    resp
 }
 
 /// Missing scripts and images also get the page of the app, but with 404. No page of the app has a
@@ -860,6 +877,39 @@ mod tests {
             minimum_migration: "Version20250824174425".to_string(),
             message: "Upgrade required".to_string(),
         }
+    }
+
+    #[tokio::test]
+    async fn fonts_have_their_type_and_are_cached() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(tmp.path().join("fonts")).expect("folder");
+        std::fs::write(tmp.path().join("fonts/figtree.woff2"), "font").expect("font");
+        let index = tmp.path().join("index.html");
+        std::fs::write(&index, "app").expect("page");
+        let app: Router = web_app_router(tmp.path(), &index);
+        let get = |path: &str| {
+            let request = http::Request::builder()
+                .uri(path)
+                .body(Body::empty())
+                .expect("request");
+            app.clone().oneshot(request)
+        };
+
+        let font = get("/fonts/figtree.woff2").await.expect("response");
+        assert_eq!(font.status(), StatusCode::OK);
+        assert_eq!(font.headers()[header::CONTENT_TYPE], "font/woff2");
+        assert_eq!(
+            font.headers()[header::CACHE_CONTROL],
+            "public, max-age=2592000"
+        );
+
+        let missing = get("/fonts/other.woff2").await.expect("response");
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert!(!missing.headers().contains_key(header::CACHE_CONTROL));
+
+        let page = get("/collections").await.expect("response");
+        assert_eq!(page.status(), StatusCode::OK);
+        assert!(!page.headers().contains_key(header::CACHE_CONTROL));
     }
 
     #[tokio::test]

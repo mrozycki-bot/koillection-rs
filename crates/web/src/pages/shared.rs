@@ -103,11 +103,11 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
             } else if let Some(ref prof) = *profile {
                 <div data-testid="shared-profile-page">
                     <div class="page-header">
-                        <h2>
+                        <h1>
                             { chosen_label(&prof.collections_display_configuration.label)
                                 .map(String::from)
                                 .unwrap_or_else(|| format!("{}'s Collections", prof.username)) }
-                        </h2>
+                        </h1>
                         { view_counters(
                             &CollectionCountersDto {
                                 collections: prof.collections_count as i64,
@@ -243,7 +243,7 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
                     </nav>
 
                     <div class="page-header">
-                        <h2 data-testid="shared-collection-title">{ &d.collection.title }</h2>
+                        <h1 data-testid="shared-collection-title">{ &d.collection.title }</h1>
                         { view_counters(&d.totals.counters, &formats) }
                     </div>
 
@@ -256,10 +256,10 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
                     }
 
                     if !children.is_empty() {
-                        <h3 style="margin: 1rem 0 0.5rem;">
+                        <h2 style="margin: 1rem 0 0.5rem;">
                             { chosen_label(&d.collection.children_display_configuration.label)
                                 .unwrap_or("Sub-collections") }
-                        </h3>
+                        </h2>
                         if d.collection.children_display_configuration.display_mode == "list" {
                             { render_collections_list(
                                 &children,
@@ -299,10 +299,10 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
 
                     // A filter hides the lists in which it finds nothing
                     if !items.is_empty() || filter.typed().trim().is_empty() {
-                        <h3 style="margin: 1rem 0 0.5rem;">
+                        <h2 style="margin: 1rem 0 0.5rem;">
                             { chosen_label(&d.collection.items_display_configuration.label)
                                 .unwrap_or("Items") }
-                        </h3>
+                        </h2>
                         if items.is_empty() {
                             <div class="empty-state">{"No visible items in this collection."}</div>
                         } else if d.collection.items_display_configuration.display_mode == "list" {
@@ -437,7 +437,7 @@ fn render_shared_item_body(
             </nav>
 
             <div class="page-header">
-                <h2>{ &d.item.name }</h2>
+                <h1>{ &d.item.name }</h1>
             </div>
 
             <div class="card">
@@ -487,7 +487,7 @@ fn render_shared_item_body(
 
             if !d.related_items.is_empty() {
                 <div class="card" style="margin-top:1rem;">
-                    <h3 style="margin-bottom:0.75rem;">{"Related Items"}</h3>
+                    <h2 style="margin-bottom:0.75rem;">{"Related Items"}</h2>
                     <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
                         { for d.related_items.iter().map(|rel| {
                             let uname = username.to_string();
@@ -608,7 +608,7 @@ pub fn shared_tags_page(props: &SharedUsernameProps) -> Html {
             } else {
                 <div data-testid="shared-tags-page">
                     <div class="page-header">
-                        <h2>{"Tags"}</h2>
+                        <h1>{"Tags"}</h1>
                     </div>
                     if tags.is_empty() {
                         <div class="empty-state">{"No visible tags."}</div>
@@ -682,14 +682,14 @@ pub fn shared_tag_detail_page(props: &SharedResourceProps) -> Html {
             } else if let Some(ref d) = *detail {
                 <div data-testid="shared-tag-detail">
                     <div class="page-header">
-                        <h2>{ &d.tag.label }</h2>
+                        <h1>{ &d.tag.label }</h1>
                     </div>
                     if let Some(ref desc) = d.tag.description {
                         <p style="margin-bottom:1rem;">{ desc }</p>
                     }
-                    <h3 style="margin: 1rem 0 0.5rem;">
+                    <h2 style="margin: 1rem 0 0.5rem;">
                         { chosen_label(&d.items_label).unwrap_or("Items") }
-                    </h3>
+                    </h2>
                     if d.items.is_empty() {
                         <div class="empty-state">{"No visible items with this tag."}</div>
                     } else {
@@ -819,7 +819,7 @@ pub fn shared_wishlists_page(props: &SharedUsernameProps) -> Html {
             } else {
                 <div data-testid="shared-wishlists-page">
                     <div class="page-header">
-                        <h2>{"Wishlists"}</h2>
+                        <h1>{"Wishlists"}</h1>
                     </div>
                     if wishlists.is_empty() {
                         <div class="empty-state">{"No visible wishlists."}</div>
@@ -899,7 +899,7 @@ pub fn shared_wishlist_detail_page(props: &SharedResourceProps) -> Html {
             } else if let Some(ref d) = *detail {
                 <div data-testid="shared-wishlist-detail">
                     <div class="page-header">
-                        <h2>{ &d.wishlist.name }</h2>
+                        <h1>{ &d.wishlist.name }</h1>
                     </div>
                     if !d.children.is_empty() {
                         <div class="grid-cards" style="margin-bottom:1rem;">
@@ -992,7 +992,7 @@ pub fn shared_albums_page(props: &SharedUsernameProps) -> Html {
             } else {
                 <div data-testid="shared-albums-page">
                     <div class="page-header">
-                        <h2>{"Albums"}</h2>
+                        <h1>{"Albums"}</h1>
                     </div>
                     if albums.is_empty() {
                         <div class="empty-state">{"No visible albums."}</div>
@@ -1071,7 +1071,7 @@ pub fn shared_album_detail_page(props: &SharedResourceProps) -> Html {
             } else if let Some(ref d) = *detail {
                 <div data-testid="shared-album-detail">
                     <div class="page-header">
-                        <h2>{ &d.album.title }</h2>
+                        <h1>{ &d.album.title }</h1>
                     </div>
                     if !d.children.is_empty() {
                         <div class="grid-cards" style="margin-bottom:1rem;">
@@ -1152,7 +1152,7 @@ pub fn shared_signatures_page(props: &SharedUsernameProps) -> Html {
             } else {
                 <div data-testid="shared-signatures-page">
                     <div class="page-header">
-                        <h2>{"Signatures"}</h2>
+                        <h1>{"Signatures"}</h1>
                     </div>
                     if signatures.is_empty() {
                         <div class="empty-state">{"No visible signatures."}</div>

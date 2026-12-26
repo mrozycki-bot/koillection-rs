@@ -177,7 +177,7 @@ fn render_item_content(
 
             <div class="page-header">
                 <div>
-                    <h2 data-testid="item-name">{ &it.name }</h2>
+                    <h1 data-testid="item-name">{ &it.name }</h1>
                     <span class={format!("badge badge-{}", it.final_visibility)}>
                         { &it.final_visibility }
                     </span>
@@ -265,7 +265,7 @@ fn render_item_content(
 
             if !related_items.is_empty() {
                 <div class="card" style="margin-top: 1rem;" data-testid="item-related-items">
-                    <h3 style="margin-bottom: 0.75rem;">{"Related Items"}</h3>
+                    <h2 style="margin-bottom: 0.75rem;">{"Related Items"}</h2>
                     <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
                         { for related_items.iter().map(|rel| {
                             let rid = rel.id.clone();

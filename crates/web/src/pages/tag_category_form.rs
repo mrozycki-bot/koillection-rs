@@ -134,7 +134,7 @@ fn tag_category_form(props: &TagCategoryFormInnerProps) -> Html {
     html! {
         <>
             <div class="card">
-                <h2>{ heading }</h2>
+                <h1>{ heading }</h1>
                 if let Some(ref err) = *error {
                     <div class="alert-error" data-testid="tag-category-form-error">{ err }</div>
                 }

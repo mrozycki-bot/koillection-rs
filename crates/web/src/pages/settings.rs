@@ -100,7 +100,7 @@ fn settings_form(props: &SettingsFormProps) -> Html {
             }
 
             <form class="card" data-testid="settings-form" onsubmit={on_submit}>
-                <h3>{"General Preferences"}</h3>
+                <h2>{"General Preferences"}</h2>
                 <div class="form-row" style="margin-top: 0.75rem;">
                     <div class="form-group">
                         <label for="settings_visibility">{"Profile Visibility"}</label>
@@ -205,7 +205,7 @@ fn settings_form(props: &SettingsFormProps) -> Html {
                     </label>
                 </div>
 
-                <h3 style="margin-top: 1.25rem; margin-bottom: 0.75rem;">{"Features"}</h3>
+                <h2 style="margin-top: 1.25rem; margin-bottom: 0.75rem;">{"Features"}</h2>
                 <div class="form-row">
                     <div class="form-group">
                         <label>

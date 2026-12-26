@@ -220,13 +220,13 @@ pub fn scrapers_page() -> Html {
 
                 if let Some((ref exp_name, ref exp_json)) = *exported_json {
                     <div class="card" data-testid="scraper-export-preview">
-                        <h3>{ format!("Exported JSON: {exp_name}") }</h3>
+                        <h2>{ format!("Exported JSON: {exp_name}") }</h2>
                         <pre class="code-block">{ exp_json }</pre>
                     </div>
                 }
 
                 <div class="card" style="margin-top: 1.5rem;">
-                    <h3>{"Import Scraper from JSON"}</h3>
+                    <h2>{"Import Scraper from JSON"}</h2>
                     <form data-testid="scraper-import-form" onsubmit={on_import_submit}>
                         <div class="form-group">
                             <label>{"Target Type"}</label>
@@ -569,7 +569,7 @@ fn scraper_form(props: &ScraperFormInnerProps) -> Html {
 
                     <div class="form-section">
                         <div class="section-header">
-                            <h3>{"Custom HTTP Headers"}</h3>
+                            <h2>{"Custom HTTP Headers"}</h2>
                             <button
                                 type="button"
                                 class="btn btn-secondary btn-sm"
@@ -636,7 +636,7 @@ fn scraper_form(props: &ScraperFormInnerProps) -> Html {
 
                     <div class="form-section">
                         <div class="section-header">
-                            <h3>{"Data Paths"}</h3>
+                            <h2>{"Data Paths"}</h2>
                             <button
                                 type="button"
                                 class="btn btn-secondary btn-sm"

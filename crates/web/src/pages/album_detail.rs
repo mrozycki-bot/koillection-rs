@@ -144,7 +144,7 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                     <p>{"Loading album..."}</p>
                 } else if let Some(ref alb) = *album {
                     <div class="page-header">
-                        <h2 data-testid="album-title">{ &alb.title }</h2>
+                        <h1 data-testid="album-title">{ &alb.title }</h1>
                         <div class="page-actions">
                             <Link<Route> to={Route::PhotoAdd { id: alb.id.clone() }} classes="btn btn-primary">
                                 <span data-testid="add-photo-btn">{"Add Photo"}</span>
@@ -165,7 +165,7 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
 
                     if !children.list().is_known_empty() {
                         <section class="section">
-                            <h3>{"Sub-albums"}</h3>
+                            <h2>{"Sub-albums"}</h2>
                             { children.view("sub-albums", Html::default(), |children| html! {
                                 <div class="card-grid" data-testid="album-children-grid">
                                     { for children.iter().map(|child| {
@@ -195,7 +195,7 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                     }
 
                     <section class="section">
-                        <h3>{"Photos"}</h3>
+                        <h2>{"Photos"}</h2>
                         { photos.view(
                             "photos",
                             html! {

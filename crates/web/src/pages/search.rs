@@ -81,7 +81,7 @@ pub fn search_page() -> Html {
         <AppLayout title="Search">
             <div class="search-page" data-testid="search-page">
                 <div class="page-header">
-                    <h2>{"Quick Search"}</h2>
+                    <h1>{"Quick Search"}</h1>
                     <Link<Route> to={Route::AdvancedSearch} classes="btn btn-secondary btn-sm">
                         {"Advanced Item Search"}
                     </Link<Route>>
@@ -160,6 +160,9 @@ pub fn shared_search_page(props: &SharedSearchProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title="Search">
             <div class="search-page" data-testid="shared-search-page">
+                <div class="page-header">
+                    <h1>{"Search"}</h1>
+                </div>
                 <form class="card search-form" onsubmit={on_submit}>
                     <div class="search-form-row">
                         <input
@@ -371,7 +374,7 @@ fn view_section<T: Entry>(
     let name = title.to_lowercase();
     Some(html! {
         <section class="search-section" data-testid={format!("search-{name}")}>
-            <h3>{ title_with_count(title, total) }</h3>
+            <h2>{ title_with_count(title, total) }</h2>
             { list.view(&name, Html::default(), |entries| html! {
                 <div class="card-grid">
                     { for entries.iter().map(|entry| {

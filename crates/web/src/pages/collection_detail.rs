@@ -336,7 +336,7 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                     <>
                         <div class="page-header">
                             <div>
-                                <h2 data-testid="collection-title">{ &col.title }</h2>
+                                <h1 data-testid="collection-title">{ &col.title }</h1>
                                 <span class={format!("badge badge-{}", col.final_visibility)}>
                                     { &col.final_visibility }
                                 </span>
@@ -524,9 +524,9 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
 
                         if !children.list().is_known_empty() {
                             <div class="section-header">
-                                <h3>
+                                <h2>
                                     { col.children_display_configuration.label.as_deref().filter(|s| !s.is_empty()).unwrap_or("Subcollections") }
-                                </h3>
+                                </h2>
                             </div>
                             { children.view("subcollections", Html::default(), |children| {
                                 if col.children_display_configuration.display_mode == "list" {
@@ -549,9 +549,9 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                         // A filter hides the lists in which it finds nothing
                         if shown_filter.is_empty() || !items.list().is_known_empty() {
                             <div class="section-header">
-                                <h3>
+                                <h2>
                                     { col.items_display_configuration.label.as_deref().filter(|s| !s.is_empty()).unwrap_or("Items") }
-                                </h3>
+                                </h2>
                             </div>
                             { items.view(
                                 "items",
@@ -600,7 +600,7 @@ pub fn render_items_grid(items: &[ItemDto], show_quantities: bool) -> Html {
                         to={Route::ItemDetail { id: id.clone() }}
                         classes="entity-card"
                     >
-                        <div class="entity-card-cover" style="background-color: #eef2f6;">
+                        <div class="entity-card-cover" style="background-color: var(--soft);">
                             if let Some(img) = thumb {
                                 <img loading="lazy" src={format!("/{img}")} alt={item.name.clone()} />
                             } else {

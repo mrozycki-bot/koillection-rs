@@ -219,7 +219,7 @@ fn profile_form(props: &ProfileFormProps) -> Html {
             }
 
             <div class="card" style="margin-bottom: 1.5rem;">
-                <h3>{"Avatar & Storage"}</h3>
+                <h2>{"Avatar & Storage"}</h2>
                 <div style="display: flex; align-items: center; gap: 1rem; margin-top: 0.75rem;">
                     if let Some(ref avatar_path) = saved.avatar {
                         <img
