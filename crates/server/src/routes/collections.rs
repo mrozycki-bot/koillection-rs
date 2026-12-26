@@ -41,6 +41,7 @@ use crate::services::column_values::{
     add_column_values, available_collection_columns, available_item_columns,
 };
 use crate::services::item_name_guesser::ItemNameGuesser;
+use crate::services::lent_items::add_lent_marks;
 use crate::services::like_pattern::contains_pattern;
 use crate::services::logging::{log_create, log_delete, CLASS_COLLECTION, CLASS_ITEM};
 use crate::services::source_address::{new_source_address, updated_source_address};
@@ -93,6 +94,9 @@ pub struct CollectionItemsQuery {
     /// Adds the values of the columns that are chosen for this list. Not part of the Legacy API.
     #[serde(default, rename = "withColumns")]
     pub with_columns: bool,
+    /// Adds whether the items are lent. Not part of the Legacy API.
+    #[serde(default, rename = "withLoans")]
+    pub with_loans: bool,
 }
 
 impl CollectionItemsQuery {
@@ -1322,6 +1326,9 @@ pub async fn list_collection_items(
         )
         .await?;
         add_column_values(&state.pool, &owner_id, &mut dtos, &columns, None).await?;
+    }
+    if query.with_loans {
+        add_lent_marks(&state.pool, &auth.user, &mut dtos).await?;
     }
 
     Ok(collection_response(

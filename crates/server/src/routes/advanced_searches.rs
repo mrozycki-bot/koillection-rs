@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::Json;
 use http::StatusCode;
 use koillection_shared::{
@@ -14,11 +14,13 @@ use crate::api::error::ApiError;
 use crate::auth::extractor::AuthUser;
 use crate::models::display_configuration::DisplayConfigurationRow;
 use crate::models::search::{SearchBlockRow, SearchFilterRow, SearchRow};
+use crate::models::user::UserRow;
 use crate::routes::display_configurations::{
     apply_display_configuration_patch, insert_display_configuration, DC_SELECT_COLUMNS,
 };
 use crate::services::advanced_search::{build_advanced_search_query, execute_advanced_search};
 use crate::services::column_values::add_column_values;
+use crate::services::lent_items::{add_lent_marks, LoansQuery};
 use crate::state::AppState;
 
 /// `GET /api/advanced-searches`
@@ -322,10 +324,17 @@ pub async fn delete_advanced_search(
 pub async fn execute_adhoc_search(
     State(state): State<AppState>,
     auth: AuthUser,
+    Query(loans): Query<LoansQuery>,
     Json(payload): Json<SearchExecuteRequest>,
 ) -> Result<Json<SearchExecuteResponse>, ApiError> {
-    let owner_id = auth.user.id.trim();
-    let items = found_items(&state.pool, owner_id, &payload.blocks, &payload.columns).await?;
+    let items = found_items(
+        &state.pool,
+        &auth.user,
+        &payload.blocks,
+        &payload.columns,
+        loans,
+    )
+    .await?;
     let total_items = items.len();
     Ok(Json(SearchExecuteResponse { items, total_items }))
 }
@@ -335,6 +344,7 @@ pub async fn execute_saved_search(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<String>,
+    Query(loans): Query<LoansQuery>,
 ) -> Result<Json<SearchExecuteResponse>, ApiError> {
     let owner_id = auth.user.id.trim();
     let search_id = id.trim();
@@ -354,7 +364,7 @@ pub async fn execute_saved_search(
     let search = hydrated.remove(0);
 
     let columns = search.display_configuration.shown_columns();
-    let items = found_items(&state.pool, owner_id, &search.blocks, columns).await?;
+    let items = found_items(&state.pool, &auth.user, &search.blocks, columns, loans).await?;
     let total_items = items.len();
 
     let _ = sqlx::query("UPDATE koi_search SET number_of_results = $1 WHERE id = $2")
@@ -368,13 +378,18 @@ pub async fn execute_saved_search(
 
 async fn found_items(
     pool: &PgPool,
-    owner_id: &str,
+    owner: &UserRow,
     blocks: &[SearchBlockDto],
     columns: &[String],
+    loans: LoansQuery,
 ) -> Result<Vec<ItemDto>, ApiError> {
+    let owner_id = owner.id.trim();
     let rows = execute_advanced_search(pool, owner_id, blocks).await?;
     let mut items: Vec<ItemDto> = rows.into_iter().map(|r| r.to_dto()).collect();
     add_column_values(pool, owner_id, &mut items, columns, None).await?;
+    if loans.with_loans {
+        add_lent_marks(pool, owner, &mut items).await?;
+    }
     Ok(items)
 }
 

@@ -25,6 +25,7 @@ use crate::routes::items::{ITEM_SELECT_COLUMNS, ITEM_SELECT_COLUMNS_ALIASED};
 use crate::routes::shared::{allowed_visibilities, resolve_shared_user};
 use crate::routes::tags::TAG_SELECT_COLUMNS;
 use crate::routes::wishlists::WISHLIST_SELECT_COLUMNS;
+use crate::services::lent_items::{add_lent_marks, LoansQuery};
 use crate::services::like_pattern::contains_words_pattern;
 use crate::state::AppState;
 
@@ -64,12 +65,13 @@ pub async fn quick_search(
     State(state): State<AppState>,
     auth: AuthUser,
     Query(query): Query<QuickSearchQuery>,
+    Query(loans): Query<LoansQuery>,
 ) -> Result<Json<SearchResultsDto>, ApiError> {
     let search_in_data = query
         .search_in_data
         .unwrap_or(auth.user.search_in_data_by_default_enabled);
 
-    let results = run_quick_search(
+    let mut results = run_quick_search(
         &state.pool,
         &auth.user,
         &query.term,
@@ -79,6 +81,9 @@ pub async fn quick_search(
         None,
     )
     .await?;
+    if loans.with_loans {
+        add_lent_marks(&state.pool, &auth.user, &mut results.items).await?;
+    }
 
     Ok(Json(results))
 }

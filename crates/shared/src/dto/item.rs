@@ -32,6 +32,9 @@ pub struct ItemDto {
     /// Only in lists of the web app that show columns, and never in the API of Legacy PHP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column_values: Option<Vec<ColumnValueDto>>,
+    /// Whether the item is lent right now. Only in lists that ask for it, never on shared pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lent: Option<bool>,
 }
 
 /// The items before and after an item in a list.

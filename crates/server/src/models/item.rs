@@ -79,6 +79,7 @@ impl ItemRow {
             related_items: None,
             all_related_items: None,
             column_values: None,
+            lent: None,
         }
     }
 }

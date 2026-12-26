@@ -33,6 +33,7 @@ use crate::routes::items::{
 };
 use crate::routes::tag_categories::TAG_CATEGORY_SELECT_COLUMNS;
 use crate::services::features::require_feature;
+use crate::services::lent_items::add_lent_marks;
 use crate::services::like_pattern::contains_pattern;
 use crate::services::logging::{log_create, log_delete, CLASS_TAG};
 use crate::services::upload::{save_image_with_small_thumbnail, unlink_upload};
@@ -73,6 +74,9 @@ pub struct TagItemsQuery {
     pub page: Option<u64>,
     #[serde(alias = "itemsPerPage")]
     pub items_per_page: Option<u64>,
+    /// Adds whether the items are lent. Not part of the Legacy API.
+    #[serde(default, rename = "withLoans")]
+    pub with_loans: bool,
 }
 
 impl TagItemsQuery {
@@ -803,7 +807,10 @@ pub async fn list_tag_items(
         .await
         .map_err(|err| ApiError::internal(format!("Database error: {err}")))?;
 
-    let dtos: Vec<_> = rows.iter().map(ItemRow::to_dto).collect();
+    let mut dtos: Vec<_> = rows.iter().map(ItemRow::to_dto).collect();
+    if query.with_loans {
+        add_lent_marks(&state.pool, &auth.user, &mut dtos).await?;
+    }
     let base_path = format!("/api/tags/{tag_id}/items");
     Ok(collection_response(
         format,
