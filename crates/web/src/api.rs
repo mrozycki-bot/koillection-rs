@@ -998,6 +998,8 @@ pub async fn fetch_quick_search(
             ("searchInData", search_in_data.as_deref()),
             ("section", section.map(|(section, _)| section.as_str())),
             ("page", page.as_deref()),
+            // Visitors are not told about loans
+            ("withLoans", username.is_none().then_some("true")),
         ],
     );
     get_json(&url).await
@@ -1037,7 +1039,7 @@ pub async fn delete_advanced_search(id: &str) -> Result<(), String> {
 pub async fn execute_advanced_search(
     payload: &SearchExecuteRequest,
 ) -> Result<SearchExecuteResponse, String> {
-    post_json("/api/advanced-searches/execute", payload).await
+    post_json("/api/advanced-searches/execute?withLoans=true", payload).await
 }
 
 pub async fn fetch_datum_label_options() -> Result<Vec<DatumLabelOptionDto>, String> {

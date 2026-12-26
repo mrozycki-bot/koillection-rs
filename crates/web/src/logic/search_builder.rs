@@ -57,41 +57,88 @@ pub fn effective_operator(filter: &SearchFilterDto, allowed: &[SearchOperator]) 
         .unwrap_or(SearchOperator::Equal)
 }
 
-/// What a filter can search in. With tags switched off, only existing tag filters keep that choice.
-pub fn offered_types(current: SearchFilterType, tags_enabled: bool) -> Vec<SearchFilterType> {
-    let is_offered = |filter_type: &SearchFilterType| {
-        *filter_type != SearchFilterType::Tag || tags_enabled || current == SearchFilterType::Tag
-    };
-    SearchFilterType::ALL
-        .into_iter()
-        .filter(is_offered)
-        .collect()
+/// Something that a condition can search in: the name, a relation or a custom field.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Target {
+    /// For [`set_target`].
+    pub value: String,
+    pub label: String,
+    pub selected: bool,
 }
 
-/// Changes what a filter searches in. A datum filter starts on `first_datum`, if there is one.
-pub fn set_filter_type(
-    filter: &mut SearchFilterDto,
-    new_type: SearchFilterType,
-    first_datum: Option<&DatumLabelOptionDto>,
-) {
-    filter.filter_type = new_type.as_str().to_string();
-    if new_type == SearchFilterType::Datum {
-        if let Some(datum) = first_datum {
-            filter.datum_label = Some(datum.label.clone());
-            filter.datum_type = Some(datum.datum_type.clone());
-        }
-    } else {
-        filter.datum_label = None;
-        filter.datum_type = None;
+/// Separates the type of a custom field from its label, which may contain anything.
+const FIELD_PREFIX: &str = "datum:";
+
+fn field_target(label: &str, datum_type: &str, selected: bool) -> Target {
+    Target {
+        value: format!("{FIELD_PREFIX}{datum_type}:{label}"),
+        label: format!("{label} ({datum_type})"),
+        selected,
     }
-    reset_operator_and_value(filter, new_type);
 }
 
-/// Points a datum filter at another custom field.
-pub fn set_datum_field(filter: &mut SearchFilterDto, label: &str, datum_type: &str) {
-    filter.datum_label = Some(label.to_string());
-    filter.datum_type = Some(datum_type.to_string());
-    reset_operator_and_value(filter, SearchFilterType::Datum);
+/// Everything that `filter` can search in. What it has now is always among it. With tags switched
+/// off, only existing tag filters keep that choice.
+pub fn targets(
+    filter: &SearchFilterDto,
+    fields: &[DatumLabelOptionDto],
+    tags_enabled: bool,
+) -> Vec<Target> {
+    let mut targets = Vec::new();
+    for (value, label) in [
+        ("name", "Item name"),
+        ("collection", "Collection"),
+        ("tag", "Tag"),
+    ] {
+        let selected = filter.filter_type == value;
+        if value != "tag" || tags_enabled || selected {
+            targets.push(Target {
+                value: value.to_string(),
+                label: label.to_string(),
+                selected,
+            });
+        }
+    }
+    let current = (filter.filter_type == "datum").then(|| {
+        (
+            filter.datum_label.as_deref().unwrap_or_default(),
+            filter.datum_type.as_deref().unwrap_or_default(),
+        )
+    });
+    let fields = || {
+        fields
+            .iter()
+            .map(|f| (f.label.as_str(), f.datum_type.as_str()))
+    };
+    let unlisted = current.filter(|current| !fields().any(|field| field == *current));
+    targets.extend(
+        unlisted
+            .into_iter()
+            .chain(fields())
+            .map(|field| field_target(field.0, field.1, current == Some(field))),
+    );
+    targets
+}
+
+/// Changes what a filter searches in, to the value of one of its [`targets`].
+pub fn set_target(filter: &mut SearchFilterDto, target: &str) {
+    let field = target
+        .strip_prefix(FIELD_PREFIX)
+        .and_then(|field| field.split_once(':'));
+    let filter_type = match field {
+        Some((datum_type, label)) => {
+            filter.datum_label = Some(label.to_string());
+            filter.datum_type = Some(datum_type.to_string());
+            SearchFilterType::Datum
+        }
+        None => {
+            filter.datum_label = None;
+            filter.datum_type = None;
+            SearchFilterType::from_str(target).unwrap_or_default()
+        }
+    };
+    filter.filter_type = filter_type.as_str().to_string();
+    reset_operator_and_value(filter, filter_type);
 }
 
 fn reset_operator_and_value(filter: &mut SearchFilterDto, filter_type: SearchFilterType) {
@@ -210,9 +257,9 @@ mod tests {
     }
 
     #[test]
-    fn changing_to_datum_selects_the_first_field_and_a_valid_operator() {
+    fn a_custom_field_starts_with_a_valid_operator_and_no_value() {
         let mut filter = named_filter("old", true);
-        set_filter_type(&mut filter, SearchFilterType::Datum, Some(&rating()));
+        set_target(&mut filter, "datum:rating:Score");
         assert_eq!(filter.filter_type, "datum");
         assert_eq!(filter.datum_label.as_deref(), Some("Score"));
         assert_eq!(filter.datum_type.as_deref(), Some("rating"));
@@ -223,8 +270,8 @@ mod tests {
     #[test]
     fn changing_away_from_datum_forgets_the_field() {
         let mut filter = default_filter(true);
-        set_filter_type(&mut filter, SearchFilterType::Datum, Some(&rating()));
-        set_filter_type(&mut filter, SearchFilterType::Tag, Some(&rating()));
+        set_target(&mut filter, "datum:rating:Score");
+        set_target(&mut filter, "tag");
         assert_eq!(filter.filter_type, "tag");
         assert_eq!(filter.datum_label, None);
         assert_eq!(filter.datum_type, None);
@@ -234,8 +281,8 @@ mod tests {
     #[test]
     fn changing_the_datum_field_resets_operator_and_value() {
         let mut filter = named_filter("old", false);
-        set_datum_field(&mut filter, "Bought on", "date");
-        assert_eq!(filter.datum_label.as_deref(), Some("Bought on"));
+        set_target(&mut filter, "datum:date:Bought: on");
+        assert_eq!(filter.datum_label.as_deref(), Some("Bought: on"));
         assert_eq!(filter.datum_type.as_deref(), Some("date"));
         assert!(is_allowed(&filter, SearchFilterType::Datum));
         assert_eq!(filter.value.as_deref(), Some(""));
@@ -259,15 +306,11 @@ mod tests {
             datum_type: Some("text".to_string()),
             ..checkbox_filter("contains", Some("old"))
         };
-        set_datum_field(&mut filter, "Signed", "checkbox");
+        set_target(&mut filter, "datum:checkbox:Signed");
         assert_eq!(filter.value.as_deref(), Some("0"));
 
-        let signed = DatumLabelOptionDto {
-            label: "Signed".to_string(),
-            datum_type: "checkbox".to_string(),
-        };
         let mut filter = named_filter("old", true);
-        set_filter_type(&mut filter, SearchFilterType::Datum, Some(&signed));
+        set_target(&mut filter, "datum:checkbox:Signed");
         assert_eq!(filter.value.as_deref(), Some("0"));
 
         let mut filter = checkbox_filter("exists", None);
@@ -302,12 +345,32 @@ mod tests {
 
     #[test]
     fn only_existing_filters_offer_tags_that_are_switched_off() {
-        let offers_tags =
-            |current, enabled| offered_types(current, enabled).contains(&SearchFilterType::Tag);
-        assert!(offers_tags(SearchFilterType::Name, true));
-        assert!(!offers_tags(SearchFilterType::Name, false));
-        assert!(offers_tags(SearchFilterType::Tag, false));
-        assert_eq!(offered_types(SearchFilterType::Name, false).len(), 3);
+        let offers_tags = |current: &SearchFilterDto, enabled| {
+            let targets = targets(current, &[], enabled);
+            targets.iter().any(|target| target.value == "tag")
+        };
+        let mut filter = default_filter(true);
+        assert!(offers_tags(&filter, true));
+        assert!(!offers_tags(&filter, false));
+        set_target(&mut filter, "tag");
+        assert!(offers_tags(&filter, false));
+    }
+
+    #[test]
+    fn a_field_that_no_item_has_any_more_stays_selected() {
+        let mut filter = default_filter(true);
+        set_target(&mut filter, "datum:date:Gone");
+        let fields = [rating()];
+        let selected: Vec<_> = targets(&filter, &fields, true)
+            .into_iter()
+            .filter(|target| target.selected)
+            .collect();
+        assert_eq!(selected, [field_target("Gone", "date", true)]);
+
+        set_target(&mut filter, "datum:rating:Score");
+        let targets = targets(&filter, &fields, true);
+        assert_eq!(targets.len(), 4);
+        assert!(targets[3].selected);
     }
 
     #[test]

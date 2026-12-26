@@ -43,8 +43,17 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
 
   const heads = (table: Locator) => table.locator('th:not(.im)');
   const form = (page: Page) => page.getByTestId('advanced-search-form');
-  const mode = (page: Page) => form(page).getByLabel('Display Mode');
-  const options = (page: Page) => page.getByRole('group', { name: 'Results List' });
+  const mode = (page: Page, name: 'Grid' | 'List') =>
+    page.getByTestId('advanced-search-results').getByRole('button', { name, exact: true });
+
+  /** Changes the columns in their dialog. */
+  async function changeColumns(page: Page, change: (dialog: Locator) => Promise<void>) {
+    await page.getByTestId('advanced-search-columns-btn').click();
+    const dialog = page.getByTestId('advanced-search-columns');
+    await change(dialog);
+    await dialog.getByRole('button', { name: 'Use columns' }).click();
+    await expect(dialog).toBeHidden();
+  }
 
   async function savedSearch(id: string) {
     const res = await client.get(`/api/advanced-searches/${id}`, 'application/json');
@@ -52,13 +61,13 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     return (await res.json()).displayConfiguration;
   }
 
-  /** Presses "Save & Search" and waits until the search is stored. */
+  /** Presses "Save and search" and waits until the search is stored. */
   async function save(page: Page) {
     const stored = page.waitForResponse(
       (res) =>
         ['POST', 'PUT'].includes(res.request().method()) &&
         res.url().includes('/api/advanced-searches') &&
-        !res.url().endsWith('/execute')
+        !res.url().includes('/execute')
     );
     await page.getByTestId('advanced-search-save-btn').click();
     await stored;
@@ -71,11 +80,13 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     await addItems();
     await logIn();
     await page.goto('/advanced-item-search');
-    await expect(mode(page)).toHaveValue('grid');
-    await mode(page).selectOption('list');
-    await options(page).getByLabel('Pages', { exact: true }).check();
-    await options(page).getByLabel('Show visibility').uncheck();
     await page.getByTestId('advanced-search-run-btn').click();
+    await expect(mode(page, 'Grid')).toHaveAttribute('aria-pressed', 'true');
+    await mode(page, 'List').click();
+    await changeColumns(page, async (dialog) => {
+      await dialog.getByLabel('Pages', { exact: true }).check();
+      await dialog.getByLabel('Visibility').uncheck();
+    });
     const table = page.getByTestId('items-list');
     await expect(heads(table)).toHaveText(['Name', 'Pages', 'Actions']);
     await expect(table.locator('tbody tr').first().locator('td:not(.im)').nth(1)).toHaveText('412');
@@ -93,8 +104,10 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
 
     await page.reload();
     await expect(heads(table)).toHaveText(['Name', 'Pages', 'Actions']);
-    await expect(mode(page)).toHaveValue('list');
-    await expect(options(page).getByLabel('Pages', { exact: true })).toBeChecked();
+    await expect(mode(page, 'List')).toHaveAttribute('aria-pressed', 'true');
+    await changeColumns(page, (dialog) =>
+      expect(dialog.getByLabel('Pages', { exact: true })).toBeChecked()
+    );
 
     await table.getByRole('button', { name: 'Actions for Dune' }).click();
     await table.locator('.menu-list').getByRole('button', { name: 'Delete' }).click();
@@ -128,10 +141,10 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     expect(await savedSearch(id)).toMatchObject(stored);
 
     // A second change is compared with what was stored by the first one
-    await options(page).getByLabel('Show actions').check();
+    await changeColumns(page, (dialog) => dialog.getByLabel('Actions').check());
     await save(page);
     expect(await savedSearch(id)).toMatchObject({ ...stored, showActions: true });
-    await options(page).getByLabel('Show actions').uncheck();
+    await changeColumns(page, (dialog) => dialog.getByLabel('Actions').uncheck());
     await save(page);
     expect(await savedSearch(id)).toMatchObject(stored);
   });
@@ -148,7 +161,7 @@ test.describe('@ui-display-settings Lists follow their display settings', () => 
     await logIn();
     await page.goto(`/advanced-item-search/${id}`);
     await expect(page.getByTestId('items-grid')).toContainText('Dune');
-    await mode(page).selectOption('list');
+    await mode(page, 'List').click();
     await save(page);
     await expect(page.getByTestId('items-list')).toContainText('Dune');
     expect(await savedSearch(id)).toMatchObject({ displayMode: 'list', showVisibility: true });

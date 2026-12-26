@@ -415,7 +415,7 @@ export class YewSpaAdapter implements AppAdapter {
     await filter.locator('input').fill(name);
     const [resp] = await Promise.all([
       this.page.waitForResponse(
-        (r) => r.url().endsWith('/api/advanced-searches/execute') && r.request().method() === 'POST'
+        (r) => r.url().includes('/api/advanced-searches/execute') && r.request().method() === 'POST'
       ),
       this.page.getByTestId('advanced-search-run-btn').click(),
     ]);

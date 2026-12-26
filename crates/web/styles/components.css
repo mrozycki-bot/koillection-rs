@@ -1203,10 +1203,10 @@ a.chip:hover {
 
 .form-input,
 .form-control,
-:is(.f, .fr, .form-group)
+:is(.f, .fr, .fb, .fb-between, .form-group)
   input:not([type="checkbox"], [type="radio"], [type="file"], [type="color"], [type="range"]),
-:is(.f, .fr, .form-group) select,
-:is(.f, .fr, .form-group) textarea {
+:is(.f, .fr, .fb, .fb-between, .form-group) select,
+:is(.f, .fr, .fb, .fb-between, .form-group) textarea {
   width: 100%;
   min-height: 46px;
   padding: 9px 13px;
@@ -1218,14 +1218,14 @@ a.chip:hover {
 }
 
 textarea.form-control,
-:is(.f, .fr, .form-group) textarea {
+:is(.f, .fr, .fb, .fb-between, .form-group) textarea {
   display: block;
   min-height: 96px;
   resize: vertical;
 }
 
 select.form-control,
-:is(.f, .fr, .form-group) select {
+:is(.f, .fr, .fb, .fb-between, .form-group) select {
   appearance: none;
   padding-right: 38px;
   background: var(--bg)
@@ -1318,6 +1318,100 @@ html:has(.save) {
   height: 64px;
 }
 
+/* ---- Search ---- */
+
+.search-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  max-width: 760px;
+  margin-top: 18px;
+}
+
+.search-line .find {
+  flex: 1 1 200px;
+  order: 0;
+  max-width: none;
+  height: 52px;
+  margin: 0;
+  border-radius: 26px;
+}
+
+.search-line .btn {
+  min-height: 52px;
+  border-radius: 26px;
+}
+
+.search-line .ck {
+  flex: 1 1 100%;
+}
+
+.kinds {
+  margin-top: 14px;
+}
+
+button.chip {
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+:is(a, button).chip {
+  min-height: 36px;
+}
+
+.chip:is([aria-pressed="true"], [aria-current]) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.chip:is([aria-pressed="true"], [aria-current]) small {
+  color: inherit;
+}
+
+.rows .name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rows .name + .i {
+  margin-left: auto;
+  color: var(--mute);
+}
+
+.saved-searches {
+  margin: 18px 0 24px;
+}
+
+.saved-searches .chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.block {
+  min-width: 0;
+  margin-bottom: 12px;
+  padding: 16px;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+}
+
+.fb-between {
+  max-width: 100px;
+  margin-bottom: 12px;
+}
+
+.fb {
+  display: grid;
+  grid-template-columns: 82px repeat(3, minmax(0, 1fr)) 44px;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
 /* ---- Rows of custom fields in a form ---- */
 
 .fr {
@@ -1374,7 +1468,7 @@ html:has(.save) {
   overflow-wrap: anywhere;
 }
 
-.fr select.vs {
+select:is(.vs, .condition) {
   padding: 9px 24px 9px 10px;
   background-position: right 6px center;
   background-size: 14px;
@@ -1868,6 +1962,19 @@ html:has(.save) {
 
   .g2:not(.k) {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fb {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    margin-bottom: 18px;
+  }
+
+  .fb > :nth-child(-n + 3) {
+    grid-column: 1 / -1;
+  }
+
+  .fb > .condition {
+    max-width: 110px;
   }
 
   .g3 {

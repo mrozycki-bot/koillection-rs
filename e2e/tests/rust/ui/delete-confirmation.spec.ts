@@ -357,7 +357,7 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
 
     const searchId = await create('/api/advanced-searches', { name: 'Sci-fi', blocks: [] });
     await expectConfirmation(
-      '/advanced-item-search',
+      `/advanced-item-search/${searchId}`,
       'delete-saved-search-btn',
       'Sci-fi',
       `/api/advanced-searches/${searchId}`

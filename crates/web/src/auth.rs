@@ -12,12 +12,17 @@ use crate::components::page_task::spawn_page_task;
 pub struct Preferences {
     /// Whether the grid of items shows their names.
     pub names_in_grid: bool,
+    pub search_in_data_by_default: bool,
+    /// `grid` or `list`
+    pub search_results_display_mode: String,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             names_in_grid: true,
+            search_in_data_by_default: false,
+            search_results_display_mode: "grid".to_string(),
         }
     }
 }
@@ -26,6 +31,8 @@ impl From<&MeDto> for Preferences {
     fn from(me: &MeDto) -> Self {
         Self {
             names_in_grid: me.display_items_name_in_grid_view,
+            search_in_data_by_default: me.search_in_data_by_default_enabled,
+            search_results_display_mode: me.search_results_display_mode.clone(),
         }
     }
 }

@@ -38,52 +38,6 @@ pub const CHILDREN: OptionSwitch = ("Number of subcollections", |o| {
 pub const ITEMS: OptionSwitch = ("Number of items", |o| &mut o.show_number_of_items);
 pub const QUANTITIES: OptionSwitch = ("Quantities", |o| &mut o.show_item_quantities);
 
-#[derive(Properties, PartialEq)]
-pub struct ListOptionsFieldsProps {
-    pub title: &'static str,
-    pub list: OptionsOf,
-    pub options: UseStateHandle<ListOptions>,
-}
-
-/// The part of the form of a search with the options of its results.
-#[function_component(ListOptionsFields)]
-pub fn list_options_fields(props: &ListOptionsFieldsProps) -> Html {
-    let options = &props.options;
-    let available = use_available_columns(props.list.clone(), &options.columns);
-    html! {
-        <fieldset class="list-options">
-            <legend>{ props.title }</legend>
-            { for [VISIBILITY, ACTIONS, QUANTITIES].iter().map(|&(label, field)| {
-                let onchange = {
-                    let options = options.clone();
-                    Callback::from(move |on| {
-                        let mut changed = (*options).clone();
-                        *field(&mut changed) = on;
-                        options.set(changed);
-                    })
-                };
-                html! {
-                    <Checkbox
-                        label={format!("Show {}", label.to_lowercase())}
-                        checked={*field(&mut (**options).clone())}
-                        {onchange}
-                    />
-                }
-            }) }
-            <ColumnPicker
-                chosen={options.columns.clone()}
-                {available}
-                onchange={{
-                    let options = options.clone();
-                    Callback::from(move |columns| {
-                        options.set(ListOptions { columns, ..(*options).clone() });
-                    })
-                }}
-            />
-        </fieldset>
-    }
-}
-
 /// The fields that a list can show as columns.
 #[derive(Clone, PartialEq)]
 pub struct AvailableColumns {

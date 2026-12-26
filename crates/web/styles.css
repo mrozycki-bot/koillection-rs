@@ -456,32 +456,6 @@ textarea {
   margin-top: 1.25rem;
 }
 
-.list-options {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 0.75rem 1rem;
-  margin-bottom: 1rem;
-}
-
-.list-options label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  margin-right: 1rem;
-  overflow-wrap: anywhere;
-}
-
-.list-options ul {
-  list-style: none;
-}
-
-.list-options li {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.2rem 0;
-}
-
 .config-panel {
   background: var(--soft);
   border: 1px solid var(--line);
@@ -720,91 +694,6 @@ textarea {
 
 .search-section {
   margin-bottom: 1.5rem;
-}
-
-.advanced-search-layout {
-  display: grid;
-  grid-template-columns: 260px 1fr;
-  gap: 1.25rem;
-  align-items: start;
-}
-
-@media (max-width: 900px) {
-  .advanced-search-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.saved-searches-list {
-  list-style: none;
-  padding: 0;
-  margin: 0.75rem 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-
-.saved-search-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem;
-  padding: 0.4rem 0.5rem;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-}
-
-.saved-search-item.active {
-  border-color: var(--accent);
-  background: var(--soft);
-}
-
-.saved-search-item a {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex: 1;
-  text-decoration: none;
-  color: var(--ink);
-}
-
-.search-block {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 0.85rem;
-  margin-bottom: 0.85rem;
-  background: var(--soft);
-}
-
-.search-block-header {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin-bottom: 0.65rem;
-}
-
-.block-title {
-  font-weight: 600;
-  font-size: 0.9rem;
-  flex: 1;
-}
-
-.search-filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-  align-items: center;
-  margin-bottom: 0.5rem;
-}
-
-.search-filter-row select,
-.search-filter-row input {
-  padding: 0.35rem 0.55rem;
-  border: 1px solid var(--field);
-  border-radius: 6px;
-  background: var(--raised);
-  color: var(--ink);
-  font-size: 0.85rem;
 }
 
 .stats-counters {
