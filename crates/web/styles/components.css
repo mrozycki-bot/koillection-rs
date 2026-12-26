@@ -758,6 +758,7 @@ section:has(> .sh) {
 
 .names .nm > small {
   display: block;
+  overflow-wrap: anywhere;
   margin-bottom: 8px;
   color: var(--mute);
   font-size: 14.5px;
@@ -2319,6 +2320,95 @@ select:is(.vs, .condition) {
   overflow-wrap: anywhere;
 }
 
+/* ---- Account and administration ---- */
+
+.checks {
+  gap: 0 18px;
+}
+
+.own-picture,
+.own-logo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 24px;
+}
+
+.own-picture > :is(img, span) {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: 50%;
+  font-size: 34px;
+  font-weight: 600;
+  object-fit: cover;
+}
+
+.own-logo {
+  margin: 0;
+}
+
+/* As it looks in the menu */
+.own-logo > span {
+  padding: 12px;
+  background: var(--nav);
+  border-radius: 12px;
+  line-height: 0;
+}
+
+/* Several lines rather than a table that scrolls */
+.entries td.sizes {
+  white-space: normal;
+}
+
+.entries :is(.sizes span, .nowrap) {
+  white-space: nowrap;
+}
+
+:is(.kpi, .pairs) + section {
+  margin-top: 36px;
+}
+
+:is(.kpi, .pairs) + section > h2 {
+  margin-bottom: 14px;
+}
+
+ul.help {
+  padding-left: 20px;
+}
+
+.clamped {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.message {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+pre.box {
+  overflow: auto;
+  font-size: 14px;
+}
+
+.missing h1 {
+  font-size: 28px;
+}
+
+.missing > .i {
+  width: 44px;
+  height: 44px;
+  color: var(--mute);
+}
+
 /* A plain table that stays one on a phone and on paper */
 .paper {
   width: 100%;
@@ -2816,6 +2906,11 @@ select:is(.vs, .condition) {
 
 .saved {
   align-self: center;
+}
+
+/* Stays in the page, so that screen readers notice the text when it appears */
+.saved:empty {
+  position: absolute;
 }
 
 /* ---- Dialogs ---- */

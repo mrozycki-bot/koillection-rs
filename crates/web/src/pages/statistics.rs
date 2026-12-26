@@ -11,7 +11,7 @@ use crate::components::shared_layout::SharedLayout;
 use crate::components::states::{Empty, Outline, Skeleton};
 use crate::logic::charts::{week_from, DEFAULT_FIRST_WEEKDAY, MONTHS};
 use crate::logic::format::format_count;
-use crate::pages::shared::render_shared_not_found;
+use crate::pages::shared::view_shared_error;
 use crate::pages::statistics_charts::{
     named, BarChart, Calendar, CollectionBars, Evolution, NumberTables,
 };
@@ -76,7 +76,7 @@ pub fn shared_statistics_page(props: &SharedStatisticsProps) -> Html {
                     Some(Ok(ref stats)) => html! {
                         <Dashboard stats={stats.clone()} username={props.username.clone()} />
                     },
-                    Some(Err(ref err)) => render_shared_not_found(err),
+                    Some(Err(ref err)) => view_shared_error(err),
                     None => html! {
                         <Skeleton outline={Outline::Grid} label="Loading statistics..." />
                     },

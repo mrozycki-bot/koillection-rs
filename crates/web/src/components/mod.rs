@@ -1,4 +1,5 @@
 pub mod add_dialog;
+pub mod bare_page;
 pub mod button;
 pub mod collection_totals;
 pub mod confirm_dialog;

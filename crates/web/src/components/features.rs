@@ -8,7 +8,10 @@ use yew::prelude::*;
 
 use crate::api;
 use crate::auth::AuthContext;
+use crate::components::button::{ButtonKind, LinkButton};
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
+use crate::router::Route;
 
 /// Whether the signed-in user has the feature switched on.
 #[hook]
@@ -45,17 +48,30 @@ pub fn feature_page(props: &FeatureProps) -> Html {
         return props.children.clone();
     }
     html! {
-        <AppLayout title="Not Found">
-            { view_not_found("not-found", "Not Found") }
+        <AppLayout title="Page not found">
+            { view_not_found(
+                "not-found",
+                "You have switched this feature off in the settings, or the administrator has.",
+                html! {
+                    <LinkButton to={Route::Collections} kind={ButtonKind::Main}>
+                        {"Go to collections"}
+                    </LinkButton>
+                },
+            ) }
         </AppLayout>
     }
 }
 
-pub fn view_not_found(test_id: &'static str, message: &str) -> Html {
+/// `reason` says why, as a sentence.
+pub fn view_not_found(test_id: &'static str, reason: &str, action: Html) -> Html {
     html! {
-        <div class="card" data-testid={test_id}>
-            <h1>{"404 — Not Found"}</h1>
-            <p style="margin-top:0.5rem;opacity:0.8;">{ message }</p>
+        <div class="empty missing" data-testid={test_id}>
+            { Icon::Search }
+            <h1>{"There is no such page"}</h1>
+            <p>{ reason.to_string() }</p>
+            if action != Html::default() {
+                <div class="act">{ action }</div>
+            }
         </div>
     }
 }

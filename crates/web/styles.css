@@ -70,34 +70,6 @@ textarea {
   outline-offset: 2px;
 }
 
-.auth-page {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1.5rem;
-}
-
-.auth-card {
-  width: 100%;
-  max-width: 420px;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  padding: 2rem;
-}
-
-.auth-card h1 {
-  margin-bottom: 0.25rem;
-}
-
-.auth-card p.subtitle {
-  font-size: 0.92rem;
-  color: var(--mute);
-  margin-bottom: 1.5rem;
-}
-
 .form-group {
   margin-bottom: 1rem;
 }
@@ -117,10 +89,6 @@ textarea {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 1rem;
-}
-
-.auth-card .btn {
-  width: 100%;
 }
 
 .import-error,

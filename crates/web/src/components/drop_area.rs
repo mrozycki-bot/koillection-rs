@@ -211,6 +211,42 @@ pub fn drop_area(props: &DropAreaProps) -> Html {
     }
 }
 
+#[derive(Properties, PartialEq)]
+pub struct UploadButtonProps {
+    pub id: AttrValue,
+    pub children: Html,
+    pub onfile: Callback<File>,
+    #[prop_or_default]
+    pub test_id: Option<AttrValue>,
+}
+
+/// Chooses a picture that is uploaded at once, without saving a form.
+#[function_component(UploadButton)]
+pub fn upload_button(props: &UploadButtonProps) -> Html {
+    let onchange = props.onfile.clone();
+    let onchange = Callback::from(move |e: Event| {
+        let input = e.target_unchecked_into::<HtmlInputElement>();
+        if let Some(file) = input.files().and_then(|files| files.get(0)) {
+            onchange.emit(file);
+        }
+        // Otherwise the same file could not be chosen again after an error
+        input.set_value("");
+    });
+    html! {
+        <span class="file">
+            <input
+                id={props.id.clone()}
+                class="sr"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                data-testid={props.test_id.clone()}
+                {onchange}
+            />
+            <label class="btn" for={props.id.clone()}>{ Icon::Upload }{ props.children.clone() }</label>
+        </span>
+    }
+}
+
 /// Whether a file is in the list of an `accept` attribute, e.g. `.csv,text/csv`.
 fn accepts(accept: &str, name: &str, mime_type: &str) -> bool {
     accept.split(',').any(|allowed| {

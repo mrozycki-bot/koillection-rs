@@ -417,11 +417,14 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
     await page.goto('/admin/users');
     const bobRow = page.getByRole('row').filter({ hasText: 'bob@example.com' });
     deletes.length = 0;
+    const bobMenu = bobRow.getByTestId('user-menu');
+    await bobMenu.click();
     await bobRow.getByTestId('delete-user-btn').click();
     await expect(dialog).toContainText('bob');
     await page.getByTestId('confirm-dialog-cancel').click();
     await expect(dialog).toBeHidden();
     expect(deletes).toEqual([]);
+    await bobMenu.click();
     await bobRow.getByTestId('delete-user-btn').click();
     await page.getByTestId('confirm-dialog-confirm').click();
     await expect(bobRow).toHaveCount(0);

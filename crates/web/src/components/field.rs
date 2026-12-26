@@ -7,6 +7,9 @@ use super::button::Button;
 use super::form::{use_field_errors, view_field_error};
 use super::marks::{view_status, StatusKind};
 
+/// The rule of the server for new passwords.
+pub const PASSWORD_RULE: &str = "At least 8 characters, with a letter and a number or symbol. An underscore does not count, and the first character must not be a dot.";
+
 /// Ids of the help and the error of the field `id`, for `aria-describedby`.
 fn described_by(id: &str, help: bool, error: bool) -> Option<String> {
     match (error, help) {
@@ -210,6 +213,8 @@ pub fn visibility_options(current: &str) -> Html {
 
 #[derive(Properties, PartialEq)]
 pub struct CheckboxProps {
+    #[prop_or_default]
+    pub id: Option<AttrValue>,
     pub label: AttrValue,
     pub checked: bool,
     pub onchange: Callback<bool>,
@@ -226,6 +231,7 @@ pub fn checkbox(props: &CheckboxProps) -> Html {
     html! {
         <label class="ck">
             <input
+                id={props.id.clone()}
                 type="checkbox"
                 checked={props.checked}
                 disabled={props.disabled}

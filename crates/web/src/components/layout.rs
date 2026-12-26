@@ -5,14 +5,15 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use super::add_dialog::AddDialog;
-use super::icon::{view_logo, Icon};
+use super::bare_page::Brand;
+use super::icon::Icon;
 use super::menu::Menu;
 use super::nav_link::NavLink;
 use super::page_change::use_page_change;
 use super::quick_search::QuickSearch;
 use super::sign_out::{use_sign_out, SignOut};
 use crate::auth::AuthContext;
-use crate::branding::{use_document_title, BrandingContext};
+use crate::branding::use_document_title;
 use crate::i18n::t;
 use crate::navigation::{default_crumbs, Crumb, CrumbLabel, Section, MENU};
 use crate::router::Route;
@@ -96,7 +97,6 @@ struct FrameProps {
 
 #[function_component(SideMenu)]
 fn side_menu(props: &FrameProps) -> Html {
-    let branding = use_context::<BrandingContext>().expect("BrandingContext must be provided");
     let FrameProps { user, section } = props;
     let groups = MENU.iter().filter_map(|group| {
         let entries: Vec<Html> = group
@@ -124,12 +124,7 @@ fn side_menu(props: &FrameProps) -> Html {
         <div class="sidebar">
             <div class="sidebar-brand" data-testid="sidebar-brand">
                 <NavLink to={Route::Collections}>
-                    if let Some(ref logo) = branding.config.app_logo {
-                        <img class="logo" src={format!("/{logo}")} alt="" />
-                    } else {
-                        { view_logo() }
-                    }
-                    <span>{ &branding.config.app_name }</span>
+                    <Brand />
                 </NavLink>
             </div>
             <QuickSearch />

@@ -1,31 +1,153 @@
 use koillection_shared::MeDto;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
 
 use crate::api;
 use crate::auth::{AuthAction, AuthContext};
+use crate::components::button::{Button, ButtonKind};
+use crate::components::field::{visibility_options, Checkbox, SaveBar, SavedMark, SelectField};
+use crate::components::form::{Form, SaveError};
 use crate::components::form_state::{unlisted_option, use_edited, use_load};
 use crate::components::layout::AppLayout;
-use crate::components::states::{Message, MessageKind};
+use crate::components::page_head::PageHead;
+use crate::components::tabs::{Tab, Tabs};
 use crate::i18n::SUPPORTED_LOCALES;
 use crate::logic::account_changes::me_changes;
+use crate::router::Route;
+
+/// Leads between the two pages about the user's own account.
+pub fn view_account_tabs(current: Route) -> Html {
+    let tabs = vec![
+        Tab {
+            to: Route::Profile,
+            label: "Profile",
+            test_id: "account-tab-profile",
+        },
+        Tab {
+            to: Route::Settings,
+            label: "Settings",
+            test_id: "account-tab-settings",
+        },
+    ];
+    html! { <Tabs label="Your account" {tabs} {current} /> }
+}
 
 #[function_component(SettingsPage)]
 pub fn settings_page() -> Html {
     let loader = use_load(api::fetch_me);
-
     html! {
         <AppLayout title="Settings">
-            <div class="page-container" data-testid="settings-page">
-                <div class="page-header">
-                    <h1>{"Settings"}</h1>
-                </div>
+            { view_account_tabs(Route::Settings) }
+            <div data-testid="settings-page">
+                <PageHead title="Settings" />
                 { loader.view(|me| html! { <SettingsForm me={(*me).clone()} /> }) }
             </div>
         </AppLayout>
     }
 }
+
+/// A switch for a part of the app.
+struct FeatureSwitch {
+    id: &'static str,
+    label: &'static str,
+    test_id: Option<&'static str>,
+    is_on: fn(&MeDto) -> bool,
+    set: fn(&mut MeDto, bool),
+    /// Whether the administrator allows it.
+    allowed: fn(&MeDto) -> bool,
+}
+
+impl FeatureSwitch {
+    const fn new(
+        id: &'static str,
+        label: &'static str,
+        is_on: fn(&MeDto) -> bool,
+        set: fn(&mut MeDto, bool),
+    ) -> Self {
+        Self {
+            id,
+            label,
+            test_id: None,
+            is_on,
+            set,
+            allowed: |_| true,
+        }
+    }
+}
+
+const FEATURES: [FeatureSwitch; 10] = [
+    FeatureSwitch {
+        test_id: Some("settings-wishlists-enabled"),
+        ..FeatureSwitch::new(
+            "settings_wishlistsFeatureEnabled",
+            "Wishlists",
+            |me| me.wishlists_feature_enabled,
+            |me, on| me.wishlists_feature_enabled = on,
+        )
+    },
+    FeatureSwitch::new(
+        "settings_tagsFeatureEnabled",
+        "Tags",
+        |me| me.tags_feature_enabled,
+        |me, on| me.tags_feature_enabled = on,
+    ),
+    FeatureSwitch::new(
+        "settings_signsFeatureEnabled",
+        "Signatures",
+        |me| me.signs_feature_enabled,
+        |me, on| me.signs_feature_enabled = on,
+    ),
+    FeatureSwitch::new(
+        "settings_albumsFeatureEnabled",
+        "Albums",
+        |me| me.albums_feature_enabled,
+        |me, on| me.albums_feature_enabled = on,
+    ),
+    FeatureSwitch::new(
+        "settings_loansFeatureEnabled",
+        "Loans",
+        |me| me.loans_feature_enabled,
+        |me, on| me.loans_feature_enabled = on,
+    ),
+    FeatureSwitch::new(
+        "settings_templatesFeatureEnabled",
+        "Templates",
+        |me| me.templates_feature_enabled,
+        |me, on| me.templates_feature_enabled = on,
+    ),
+    FeatureSwitch::new(
+        "settings_historyFeatureEnabled",
+        "History",
+        |me| me.history_feature_enabled,
+        |me, on| me.history_feature_enabled = on,
+    ),
+    FeatureSwitch::new(
+        "settings_statisticsFeatureEnabled",
+        "Statistics",
+        |me| me.statistics_feature_enabled,
+        |me, on| me.statistics_feature_enabled = on,
+    ),
+    FeatureSwitch {
+        test_id: Some("settings-scraping-enabled"),
+        allowed: |me| me.instance_scraping_enabled,
+        ..FeatureSwitch::new(
+            "settings_scrapingFeatureEnabled",
+            "Scraping",
+            |me| me.scraping_feature_enabled,
+            |me, on| me.scraping_feature_enabled = on,
+        )
+    },
+    FeatureSwitch {
+        test_id: Some("settings-import-enabled"),
+        allowed: |me| me.instance_import_enabled,
+        ..FeatureSwitch::new(
+            "settings_importFeatureEnabled",
+            "Import",
+            |me| me.import_feature_enabled,
+            |me, on| me.import_feature_enabled = on,
+        )
+    },
+];
 
 #[derive(Properties, PartialEq)]
 struct SettingsFormProps {
@@ -39,36 +161,34 @@ fn settings_form(props: &SettingsFormProps) -> Html {
     let saved = use_state(|| props.me.clone());
     let draft = use_edited(|| props.me.clone());
     let saving = use_state(|| false);
+    let has_saved = use_state(|| false);
     let error = use_state(|| Option::<String>::None);
-    let success = use_state(|| Option::<String>::None);
 
     let on_submit = {
         let saved = saved.clone();
         let draft = draft.clone();
         let saving = saving.clone();
+        let has_saved = has_saved.clone();
         let error = error.clone();
-        let success = success.clone();
-
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
+        Callback::from(move |()| {
             saving.set(true);
+            has_saved.set(false);
             error.set(None);
-            success.set(None);
 
             let now = (*draft).clone();
             let payload = me_changes(&saved, &now);
             let auth = auth.clone();
             let saved = saved.clone();
             let saving = saving.clone();
+            let has_saved = has_saved.clone();
             let error = error.clone();
-            let success = success.clone();
             spawn_local(async move {
                 match api::update_me(&payload).await {
                     Ok(updated) => {
                         auth.dispatch(AuthAction::SetUser((&updated).into()));
                         auth.dispatch(AuthAction::SetPreferences((&updated).into()));
                         saved.set(now);
-                        success.set(Some("Settings saved successfully.".to_string()));
+                        has_saved.set(true);
                     }
                     Err(err) => error.set(Some(err)),
                 }
@@ -77,270 +197,154 @@ fn settings_form(props: &SettingsFormProps) -> Html {
         })
     };
 
-    let on_select = |set: fn(&mut MeDto, String)| {
+    let on_text = |set: fn(&mut MeDto, String)| {
         let draft = draft.clone();
-        Callback::from(move |e: Event| {
-            let value = e.target_unchecked_into::<HtmlSelectElement>().value();
-            draft.edit(move |me| set(me, value));
-        })
+        Callback::from(move |value| draft.edit(move |me| set(me, value)))
     };
     let on_toggle = |set: fn(&mut MeDto, bool)| {
         let draft = draft.clone();
-        Callback::from(move |e: Event| {
-            let checked = e.target_unchecked_into::<HtmlInputElement>().checked();
-            draft.edit(move |draft| set(draft, checked));
-        })
+        Callback::from(move |on| draft.edit(move |me| set(me, on)))
+    };
+    let view_options = |options: &[(&'static str, &'static str)], current: &str| {
+        options
+            .iter()
+            .map(|&(value, label)| {
+                html! { <option {value} selected={value == current}>{ label }</option> }
+            })
+            .collect::<Html>()
     };
 
     html! {
         <>
             if let Some(ref err) = *error {
-                <Message kind={MessageKind::Error} test_id="settings-error">{ err }</Message>
+                <SaveError text={err.clone()} test_id="settings-error" />
             }
-            if let Some(ref msg) = *success {
-                <Message kind={MessageKind::Ok} test_id="settings-success">{ msg }</Message>
-            }
-
-            <form class="card" data-testid="settings-form" onsubmit={on_submit}>
-                <h2>{"General Preferences"}</h2>
-                <div class="form-row" style="margin-top: 0.75rem;">
-                    <div class="form-group">
-                        <label for="settings_visibility">{"Profile Visibility"}</label>
-                        <select
-                            id="settings_visibility"
-                            data-testid="settings-visibility"
-                            onchange={on_select(|me, value| me.visibility = value)}
-                        >
-                            <option value="public" selected={draft.visibility == "public"}>{"Public"}</option>
-                            <option value="internal" selected={draft.visibility == "internal"}>{"Internal (Logged-in users)"}</option>
-                            <option value="private" selected={draft.visibility == "private"}>{"Private"}</option>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="settings_theme">{"Theme"}</label>
-                        <select
-                            id="settings_theme"
-                            data-testid="settings-theme"
-                            onchange={on_select(|me, value| me.theme = value)}
-                        >
-                            <option value="browser" selected={draft.theme == "browser"}>{"Browser default"}</option>
-                            <option value="light" selected={draft.theme == "light"}>{"Light"}</option>
-                            <option value="dark" selected={draft.theme == "dark"}>{"Dark"}</option>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="settings_locale">{"Language"}</label>
-                        <select
-                            id="settings_locale"
-                            data-testid="settings-locale"
-                            onchange={on_select(|me, value| me.locale = value)}
-                        >
-                            { for SUPPORTED_LOCALES.iter().map(|(code, label)| html! {
-                                <option value={*code} selected={draft.locale == *code}>{ *label }</option>
-                            }) }
-                            { unlisted_option(
-                                draft.locale.as_str(),
-                                SUPPORTED_LOCALES.iter().map(|(code, _)| *code),
-                                &draft.locale,
-                            ) }
-                        </select>
-                    </div>
-                </div>
-
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="settings_first_day">{"First Day of Week"}</label>
-                        <select
-                            id="settings_first_day"
-                            data-testid="settings-first-day"
-                            onchange={on_select(|me, value| {
-                                if let Ok(day) = value.parse() {
-                                    me.first_day_of_week = day;
-                                }
-                            })}
-                        >
-                            <option value="0" selected={draft.first_day_of_week == 0}>{"Sunday"}</option>
-                            <option value="1" selected={draft.first_day_of_week == 1}>{"Monday"}</option>
-                            <option value="6" selected={draft.first_day_of_week == 6}>{"Saturday"}</option>
-                            { unlisted_option(
-                                &draft.first_day_of_week,
-                                [0, 1, 6].iter(),
-                                &format!("Day {}", draft.first_day_of_week),
-                            ) }
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="settings_search_display_mode">{"Search Results Display Mode"}</label>
-                        <select
-                            id="settings_search_display_mode"
-                            data-testid="settings-search-display-mode"
-                            onchange={on_select(|me, value| me.search_results_display_mode = value)}
-                        >
-                            <option value="grid" selected={draft.search_results_display_mode == "grid"}>{"Grid"}</option>
-                            <option value="list" selected={draft.search_results_display_mode == "list"}>{"List"}</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="form-group">
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={draft.search_in_data_by_default_enabled}
-                            onchange={on_toggle(|me, on| me.search_in_data_by_default_enabled = on)}
-                        />
-                        {"Search in item data by default"}
-                    </label>
-                </div>
-
-                <div class="form-group">
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={draft.display_items_name_in_grid_view}
-                            onchange={on_toggle(|me, on| me.display_items_name_in_grid_view = on)}
-                        />
-                        {"Display item names in grid view"}
-                    </label>
-                </div>
-
-                <h2 style="margin-top: 1.25rem; margin-bottom: 0.75rem;">{"Features"}</h2>
-                <div class="form-row">
-                    <div class="form-group">
-                        <label>
-                            <input
-                                id="settings_wishlistsFeatureEnabled"
-                                type="checkbox"
-                                data-testid="settings-wishlists-enabled"
-                                checked={draft.wishlists_feature_enabled}
-                                onchange={on_toggle(|me, on| me.wishlists_feature_enabled = on)}
-                            />
-                            {"Wishlists"}
-                        </label>
-                    </div>
-                    <div class="form-group">
-                        <label>
-                            <input
-                                id="settings_tagsFeatureEnabled"
-                                type="checkbox"
-                                checked={draft.tags_feature_enabled}
-                                onchange={on_toggle(|me, on| me.tags_feature_enabled = on)}
-                            />
-                            {"Tags"}
-                        </label>
-                    </div>
-                    <div class="form-group">
-                        <label>
-                            <input
-                                id="settings_signsFeatureEnabled"
-                                type="checkbox"
-                                checked={draft.signs_feature_enabled}
-                                onchange={on_toggle(|me, on| me.signs_feature_enabled = on)}
-                            />
-                            {"Signatures"}
-                        </label>
-                    </div>
-                    <div class="form-group">
-                        <label>
-                            <input
-                                id="settings_albumsFeatureEnabled"
-                                type="checkbox"
-                                checked={draft.albums_feature_enabled}
-                                onchange={on_toggle(|me, on| me.albums_feature_enabled = on)}
-                            />
-                            {"Albums"}
-                        </label>
-                    </div>
-                    <div class="form-group">
-                        <label>
-                            <input
-                                id="settings_loansFeatureEnabled"
-                                type="checkbox"
-                                checked={draft.loans_feature_enabled}
-                                onchange={on_toggle(|me, on| me.loans_feature_enabled = on)}
-                            />
-                            {"Loans"}
-                        </label>
-                    </div>
-                    <div class="form-group">
-                        <label>
-                            <input
-                                id="settings_templatesFeatureEnabled"
-                                type="checkbox"
-                                checked={draft.templates_feature_enabled}
-                                onchange={on_toggle(|me, on| me.templates_feature_enabled = on)}
-                            />
-                            {"Templates"}
-                        </label>
-                    </div>
-                    <div class="form-group">
-                        <label>
-                            <input
-                                id="settings_historyFeatureEnabled"
-                                type="checkbox"
-                                checked={draft.history_feature_enabled}
-                                onchange={on_toggle(|me, on| me.history_feature_enabled = on)}
-                            />
-                            {"History"}
-                        </label>
-                    </div>
-                    <div class="form-group">
-                        <label>
-                            <input
-                                id="settings_statisticsFeatureEnabled"
-                                type="checkbox"
-                                checked={draft.statistics_feature_enabled}
-                                onchange={on_toggle(|me, on| me.statistics_feature_enabled = on)}
-                            />
-                            {"Statistics"}
-                        </label>
-                    </div>
-                    <div class="form-group">
-                        <label>
-                            <input
-                                id="settings_scrapingFeatureEnabled"
-                                type="checkbox"
-                                data-testid="settings-scraping-enabled"
-                                disabled={!draft.instance_scraping_enabled}
-                                checked={draft.scraping_feature_enabled && draft.instance_scraping_enabled}
-                                onchange={on_toggle(|me, on| me.scraping_feature_enabled = on)}
-                            />
-                            {"Scraping"}
-                            if !draft.instance_scraping_enabled {
-                                <span class="badge" style="margin-left: 0.5rem;">{"Disabled by instance"}</span>
+            <Form onsubmit={on_submit} test_id="settings-form">
+                <div class="g2">
+                    <SelectField
+                        id="settings_visibility"
+                        label="Who can see your collections"
+                        help={format!("The address is /user/{}. Each entry can also have its own visibility.", saved.username)}
+                        value={draft.visibility.clone()}
+                        onchange={on_text(|me, value| me.visibility = value)}
+                        test_id="settings-visibility"
+                    >
+                        { visibility_options(&draft.visibility) }
+                    </SelectField>
+                    <SelectField
+                        id="settings_theme"
+                        label="Theme"
+                        value={draft.theme.clone()}
+                        onchange={on_text(|me, value| me.theme = value)}
+                        test_id="settings-theme"
+                    >
+                        { view_options(
+                            &[("browser", "Same as the device"), ("light", "Light"), ("dark", "Dark")],
+                            &draft.theme,
+                        ) }
+                    </SelectField>
+                    <SelectField
+                        id="settings_locale"
+                        label="Language"
+                        value={draft.locale.clone()}
+                        onchange={on_text(|me, value| me.locale = value)}
+                        test_id="settings-locale"
+                    >
+                        { view_options(&SUPPORTED_LOCALES, &draft.locale) }
+                        { unlisted_option(
+                            draft.locale.as_str(),
+                            SUPPORTED_LOCALES.iter().map(|(code, _)| *code),
+                            &draft.locale,
+                        ) }
+                    </SelectField>
+                    <SelectField
+                        id="settings_first_day"
+                        label="Weeks start on"
+                        value={draft.first_day_of_week.to_string()}
+                        onchange={on_text(|me, value| {
+                            if let Ok(day) = value.parse() {
+                                me.first_day_of_week = day;
                             }
-                        </label>
-                    </div>
-                    <div class="form-group">
-                        <label>
-                            <input
-                                id="settings_importFeatureEnabled"
-                                type="checkbox"
-                                data-testid="settings-import-enabled"
-                                disabled={!draft.instance_import_enabled}
-                                checked={draft.import_feature_enabled && draft.instance_import_enabled}
-                                onchange={on_toggle(|me, on| me.import_feature_enabled = on)}
-                            />
-                            {"Imports"}
-                            if !draft.instance_import_enabled {
-                                <span class="badge" style="margin-left: 0.5rem;">{"Disabled by instance"}</span>
-                            }
-                        </label>
-                    </div>
+                        })}
+                        test_id="settings-first-day"
+                    >
+                        { view_options(
+                            &[("1", "Monday"), ("0", "Sunday"), ("6", "Saturday")],
+                            &draft.first_day_of_week.to_string(),
+                        ) }
+                        { unlisted_option(
+                            &draft.first_day_of_week,
+                            [0, 1, 6].iter(),
+                            &format!("Day {}", draft.first_day_of_week),
+                        ) }
+                    </SelectField>
                 </div>
 
-                <button
-                    type="submit"
-                    class="btn btn-primary"
-                    disabled={*saving}
-                    data-testid="settings-submit"
-                >
-                    { if *saving { "Saving..." } else { "Save Settings" } }
-                </button>
-            </form>
+                <section>
+                    <h2>{"Search and lists"}</h2>
+                    <SelectField
+                        id="settings_search_display_mode"
+                        label="Show search results as"
+                        value={draft.search_results_display_mode.clone()}
+                        onchange={on_text(|me, value| me.search_results_display_mode = value)}
+                        test_id="settings-search-display-mode"
+                    >
+                        { view_options(
+                            &[("grid", "Grid"), ("list", "List")],
+                            &draft.search_results_display_mode,
+                        ) }
+                    </SelectField>
+                    <Checkbox
+                        label="Search in the fields of items by default"
+                        help="A search then looks not only at names, but also at values such as an artist or a year."
+                        checked={draft.search_in_data_by_default_enabled}
+                        onchange={on_toggle(|me, on| me.search_in_data_by_default_enabled = on)}
+                    />
+                    <Checkbox
+                        label="Show the names of items in grids"
+                        help="If this is off, items in a grid show only their picture. Items without a picture always show their name, and so do collections."
+                        checked={draft.display_items_name_in_grid_view}
+                        onchange={on_toggle(|me, on| me.display_items_name_in_grid_view = on)}
+                        test_id="settings-item-names"
+                    />
+                </section>
+
+                <section>
+                    <h2>{"Features"}</h2>
+                    <p class="intro">{"Switch off what you do not use. It disappears from the menus; nothing is deleted."}</p>
+                    <div class="g2 checks">
+                        { for FEATURES.iter().map(|feature| {
+                            let allowed = (feature.allowed)(&draft);
+                            html! {
+                                <Checkbox
+                                    id={feature.id}
+                                    label={feature.label}
+                                    help={(!allowed).then_some("Switched off by the administrator")}
+                                    disabled={!allowed}
+                                    checked={allowed && (feature.is_on)(&draft)}
+                                    onchange={on_toggle(feature.set)}
+                                    test_id={feature.test_id}
+                                />
+                            }
+                        }) }
+                    </div>
+                </section>
+
+                <SaveBar>
+                    <Button
+                        kind={ButtonKind::Main}
+                        submit=true
+                        busy={*saving}
+                        test_id="settings-submit"
+                    >
+                        { if *saving { "Saving..." } else { "Save settings" } }
+                    </Button>
+                    <SavedMark
+                        shown={*has_saved && *saved == *draft}
+                        test_id="settings-success"
+                    />
+                </SaveBar>
+            </Form>
         </>
     }
 }

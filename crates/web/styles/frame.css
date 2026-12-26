@@ -453,6 +453,59 @@ html {
   border-color: currentcolor;
 }
 
+/* Pages without a menu, such as the sign-in */
+.bare {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 22px;
+  min-height: 100vh;
+  padding: 24px 16px;
+  background: var(--nav);
+}
+
+.bare-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(520px, calc(100vw - 32px));
+  margin: 0;
+  color: var(--on-nav);
+  font: 700 42px/1.1 var(--font-title);
+  overflow-wrap: anywhere;
+}
+
+.bare-brand .logo {
+  width: 72px;
+  height: 72px;
+}
+
+.bare-brand span {
+  min-width: 0;
+}
+
+.bare-card {
+  width: min(420px, calc(100vw - 32px));
+  padding: 28px;
+  background: var(--raised);
+  color: var(--ink);
+  border-radius: 20px;
+}
+
+.bare-card h1 {
+  margin-bottom: 18px;
+  font-size: 28px;
+}
+
+.bare-card .intro {
+  margin-top: -8px;
+}
+
+.bare-card .btn {
+  width: 100%;
+  margin-top: 8px;
+}
+
 .shared-shell .content {
   --page-side: 28px;
   max-width: 1180px;

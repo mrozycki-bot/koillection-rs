@@ -15,15 +15,26 @@ use crate::components::markdown::Markdown;
 use crate::components::name_filter::{use_name_filter, view_no_match};
 use crate::components::picture_viewer::FieldsWithPictures;
 use crate::components::shared_layout::SharedLayout;
-use crate::components::states::{Empty, Outline, Skeleton};
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::formats::use_formats;
 use crate::logic::name_filter::filter_by_name;
 use crate::pages::collection_detail::render_items_list;
 use crate::pages::collections::render_collections_list;
 use crate::router::Route;
 
-pub fn render_shared_not_found(err: &str) -> Html {
-    view_not_found("shared-not-found", err)
+pub fn view_shared_error(err: &str) -> Html {
+    if err != "Not Found" {
+        return html! {
+            <Message kind={MessageKind::Error} title="This page could not be loaded">
+                { err.to_string() }
+            </Message>
+        };
+    }
+    view_not_found(
+        "shared-not-found",
+        "It may have been deleted, or its owner keeps it private.",
+        Html::default(),
+    )
 }
 
 fn collection_route(username: &str) -> impl Fn(String) -> Route + '_ {
@@ -100,7 +111,7 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Grid} label="Loading profile..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else if let Some(ref prof) = *profile {
                 <div data-testid="shared-profile-page">
                     <div class="page-header">
@@ -222,7 +233,7 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Grid} label="Loading collection..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else if let Some(ref d) = *detail {
                 <div data-testid="shared-collection-detail">
                     <nav class="breadcrumbs">
@@ -380,7 +391,7 @@ pub fn shared_collection_items_page(props: &SharedResourceProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Grid} label="Loading items..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else {
                 <div data-testid="shared-collection-items">
                     <div class="grid-cards">
@@ -563,7 +574,7 @@ pub fn shared_item_detail_page(props: &SharedResourceProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Item} label="Loading item..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else if let Some(ref d) = *detail {
                 { render_shared_item_body(&props.username, d, item_route) }
             }
@@ -605,7 +616,7 @@ pub fn shared_tags_page(props: &SharedUsernameProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Table} label="Loading tags..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else {
                 <div data-testid="shared-tags-page">
                     <div class="page-header">
@@ -679,7 +690,7 @@ pub fn shared_tag_detail_page(props: &SharedResourceProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Table} label="Loading tag..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else if let Some(ref d) = *detail {
                 <div data-testid="shared-tag-detail">
                     <div class="page-header">
@@ -774,7 +785,7 @@ pub fn shared_tag_item_detail_page(props: &SharedTagItemProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Item} label="Loading item..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else if let Some(ref d) = *detail {
                 { render_shared_item_body(&props.username, d, item_route) }
             }
@@ -816,7 +827,7 @@ pub fn shared_wishlists_page(props: &SharedUsernameProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Grid} label="Loading wishlists..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else {
                 <div data-testid="shared-wishlists-page">
                     <div class="page-header">
@@ -896,7 +907,7 @@ pub fn shared_wishlist_detail_page(props: &SharedResourceProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Grid} label="Loading wishlist..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else if let Some(ref d) = *detail {
                 <div data-testid="shared-wishlist-detail">
                     <div class="page-header">
@@ -989,7 +1000,7 @@ pub fn shared_albums_page(props: &SharedUsernameProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Grid} label="Loading albums..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else {
                 <div data-testid="shared-albums-page">
                     <div class="page-header">
@@ -1068,7 +1079,7 @@ pub fn shared_album_detail_page(props: &SharedResourceProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Grid} label="Loading album..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else if let Some(ref d) = *detail {
                 <div data-testid="shared-album-detail">
                     <div class="page-header">
@@ -1149,7 +1160,7 @@ pub fn shared_signatures_page(props: &SharedUsernameProps) -> Html {
             if *loading {
                 <Skeleton outline={Outline::Grid} label="Loading signatures..." />
             } else if let Some(ref err) = *error {
-                { render_shared_not_found(err) }
+                { view_shared_error(err) }
             } else {
                 <div data-testid="shared-signatures-page">
                     <div class="page-header">

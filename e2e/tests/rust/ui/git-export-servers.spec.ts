@@ -33,20 +33,20 @@ test.describe('@ui-git-servers Git servers for the GitHub Pages export', () => {
 
   test('an admin chooses the servers and lists @ui-git-servers', async ({ page }) => {
     await openConfiguration(page);
-    const publicMode = page.getByTestId('admin-config-git-public');
+    const publicMode = (mode: string) => page.getByTestId(`admin-config-git-public-${mode}`);
     const publicList = page.getByTestId('admin-config-git-public-list');
-    const localMode = page.getByTestId('admin-config-git-local');
+    const localMode = (mode: string) => page.getByTestId(`admin-config-git-local-${mode}`);
     const localList = page.getByTestId('admin-config-git-local-list');
     const warning = page.getByTestId('admin-config-git-local-warning');
-    await expect(publicMode).toHaveValue('all');
-    await expect(localMode).toHaveValue('none');
+    await expect(publicMode('all')).toBeChecked();
+    await expect(localMode('none')).toBeChecked();
     for (const hidden of [publicList, localList, warning]) {
       await expect(hidden).toHaveCount(0);
     }
 
-    await publicMode.selectOption('listed');
+    await publicMode('listed').check();
     await publicList.fill('GitHub.com\n\n*.example.com\n');
-    await localMode.selectOption('listed');
+    await localMode('listed').check();
     await expect(warning).toContainText('unencrypted');
     const help = page.getByTestId('admin-config-git-list-help');
     await expect(help).toContainText('without a port allows every port');
@@ -65,9 +65,9 @@ test.describe('@ui-git-servers Git servers for the GitHub Pages export', () => {
     await expect(publicList).toHaveValue('github.com\n*.example.com');
 
     await page.reload();
-    await expect(publicMode).toHaveValue('listed');
+    await expect(publicMode('listed')).toBeChecked();
     await expect(publicList).toHaveValue('github.com\n*.example.com');
-    await expect(localMode).toHaveValue('listed');
+    await expect(localMode('listed')).toBeChecked();
     await expect(localList).toHaveValue('nas.lan:3000\nlocalhost');
 
     // Other settings are saved without touching the servers
@@ -80,7 +80,7 @@ test.describe('@ui-git-servers Git servers for the GitHub Pages export', () => {
   test('an invalid entry is named and stays in the form @ui-git-servers', async ({ page }) => {
     const before = await stored();
     await openConfiguration(page);
-    await page.getByTestId('admin-config-git-local').selectOption('listed');
+    await page.getByTestId('admin-config-git-local-listed').check();
     const list = page.getByTestId('admin-config-git-local-list');
     await list.fill('nas.lan\nhttp://git.lan');
     await page.getByTestId('admin-config-submit').click();

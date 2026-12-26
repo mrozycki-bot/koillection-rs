@@ -1,18 +1,24 @@
 use koillection_shared::{MeDto, MeUpdateRequest, DATE_FORMATS};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, HtmlSelectElement};
+use web_sys::File;
 use yew::prelude::*;
 
 use crate::api;
 use crate::auth::{AuthAction, AuthContext};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::drop_area::UploadButton;
+use crate::components::field::{SaveBar, SavedMark, SelectField, TextField, PASSWORD_RULE};
+use crate::components::form::{Form, SaveError};
 use crate::components::form_state::{unlisted_option, use_edited, use_load, Edited};
 use crate::components::layout::AppLayout;
 use crate::components::marks::view_progress;
-use crate::components::states::{Message, MessageKind};
+use crate::components::page_head::PageHead;
+use crate::components::toast::use_toaster;
 use crate::logic::account_changes::me_changes;
 use crate::logic::format::{format_bytes, format_day};
+use crate::pages::settings::view_account_tabs;
+use crate::router::Route;
 
 const CURRENCIES: [&str; 10] = [
     "EUR", "USD", "GBP", "CAD", "AUD", "CHF", "JPY", "PLN", "SEK", "BRL",
@@ -46,13 +52,11 @@ fn date_format_label(format: &str) -> String {
 #[function_component(ProfilePage)]
 pub fn profile_page() -> Html {
     let loader = use_load(api::fetch_me);
-
     html! {
         <AppLayout title="Profile">
-            <div class="page-container" data-testid="profile-page">
-                <div class="page-header">
-                    <h1>{"Profile"}</h1>
-                </div>
+            { view_account_tabs(Route::Profile) }
+            <div data-testid="profile-page">
+                <PageHead title="Profile" />
                 { loader.view(|me| html! { <ProfileForm me={(*me).clone()} /> }) }
             </div>
         </AppLayout>
@@ -75,14 +79,15 @@ fn set_avatar(saved: &Edited<MeDto>, updated: MeDto) {
 #[function_component(ProfileForm)]
 fn profile_form(props: &ProfileFormProps) -> Html {
     let auth = use_context::<AuthContext>().expect("AuthContext must be provided");
+    let toaster = use_toaster();
     // The values of the form when it was opened or last saved, and the current avatar
     let saved = use_edited(|| props.me.clone());
     let draft = use_edited(|| props.me.clone());
     let password = use_state(String::new);
     let current_password = use_state(String::new);
     let saving = use_state(|| false);
+    let has_saved = use_state(|| false);
     let error = use_state(|| Option::<String>::None);
-    let success = use_state(|| Option::<String>::None);
     let confirm = use_state(|| None::<ConfirmRequest>);
 
     let on_submit = {
@@ -90,15 +95,14 @@ fn profile_form(props: &ProfileFormProps) -> Html {
         let saved = saved.clone();
         let draft = draft.clone();
         let saving = saving.clone();
+        let has_saved = has_saved.clone();
         let error = error.clone();
-        let success = success.clone();
         let password = password.clone();
         let current_password = current_password.clone();
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
+        Callback::from(move |()| {
             saving.set(true);
+            has_saved.set(false);
             error.set(None);
-            success.set(None);
 
             let now = (*draft).clone();
             let payload = MeUpdateRequest {
@@ -110,8 +114,8 @@ fn profile_form(props: &ProfileFormProps) -> Html {
             let auth = auth.clone();
             let saved = saved.clone();
             let saving = saving.clone();
+            let has_saved = has_saved.clone();
             let error = error.clone();
-            let success = success.clone();
             let password = password.clone();
             let current_password = current_password.clone();
             spawn_local(async move {
@@ -122,7 +126,7 @@ fn profile_form(props: &ProfileFormProps) -> Html {
                         set_avatar(&saved, updated);
                         password.set(String::new());
                         current_password.set(String::new());
-                        success.set(Some("Profile saved successfully.".to_string()));
+                        has_saved.set(true);
                     }
                     Err(err) => error.set(Some(err)),
                 }
@@ -131,65 +135,54 @@ fn profile_form(props: &ProfileFormProps) -> Html {
         })
     };
 
-    let on_avatar_change = {
+    let on_avatar = {
         let auth = auth.clone();
         let saved = saved.clone();
         let error = error.clone();
-        let success = success.clone();
-        Callback::from(move |e: Event| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            let Some(files) = input.files() else {
-                return;
-            };
-            let Some(file) = files.get(0) else {
-                return;
-            };
+        let toaster = toaster.clone();
+        Callback::from(move |file: File| {
             let auth = auth.clone();
             let saved = saved.clone();
             let error = error.clone();
-            let success = success.clone();
+            let toaster = toaster.clone();
             error.set(None);
-            success.set(None);
             spawn_local(async move {
                 match api::upload_me_avatar(&file).await {
                     Ok(updated) => {
                         auth.dispatch(AuthAction::SetUser((&updated).into()));
                         set_avatar(&saved, updated);
-                        success.set(Some("Avatar updated.".to_string()));
+                        toaster.show("Picture saved.");
                     }
                     Err(err) => error.set(Some(err)),
                 }
             });
         })
     };
-
     let on_avatar_delete = {
         let auth = auth.clone();
         let saved = saved.clone();
         let error = error.clone();
-        let success = success.clone();
         let confirm = confirm.clone();
         Callback::from(move |_: MouseEvent| {
             let auth = auth.clone();
             let saved = saved.clone();
             let error = error.clone();
-            let success = success.clone();
+            let toaster = toaster.clone();
             confirm.set(Some(ConfirmRequest::new(
                 "Remove your avatar?",
                 "The uploaded picture is deleted.",
-                "Remove Avatar",
+                "Remove picture",
                 move || {
                     let auth = auth.clone();
                     let saved = saved.clone();
                     let error = error.clone();
-                    let success = success.clone();
+                    let toaster = toaster.clone();
                     async move {
                         error.set(None);
-                        success.set(None);
                         let updated = api::delete_me_avatar().await?;
                         auth.dispatch(AuthAction::SetUser((&updated).into()));
                         set_avatar(&saved, updated);
-                        success.set(Some("Avatar removed.".to_string()));
+                        toaster.show("Picture removed.");
                         Ok(())
                     }
                 },
@@ -197,152 +190,105 @@ fn profile_form(props: &ProfileFormProps) -> Html {
         })
     };
 
-    let on_input = |set: fn(&mut MeDto, String)| {
+    let on_text = |set: fn(&mut MeDto, String)| {
         let draft = draft.clone();
-        Callback::from(move |e: InputEvent| {
-            let text = e.target_unchecked_into::<HtmlInputElement>().value();
-            draft.edit(move |draft| set(draft, text));
-        })
+        Callback::from(move |text| draft.edit(move |me| set(me, text)))
     };
-    let on_select = |set: fn(&mut MeDto, String)| {
-        let draft = draft.clone();
-        Callback::from(move |e: Event| {
-            let value = e.target_unchecked_into::<HtmlSelectElement>().value();
-            draft.edit(move |me| set(me, value));
-        })
+    // The avatar and its size are saved at once, so they are never a change of the form
+    let is_saved = {
+        let mut form = (*draft).clone();
+        form.avatar.clone_from(&saved.avatar);
+        form.used_disk_space = saved.used_disk_space;
+        form == *saved && password.is_empty() && current_password.is_empty()
     };
+    let disk_space = saved.disk_space_allowed.max(0);
+    let initial = saved
+        .username
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string());
 
     html! {
         <>
             if let Some(ref err) = *error {
-                <Message kind={MessageKind::Error} test_id="profile-error">{ err }</Message>
+                <SaveError text={err.clone()} test_id="profile-error" />
             }
-            if let Some(ref msg) = *success {
-                <Message kind={MessageKind::Ok} test_id="profile-success">{ msg }</Message>
-            }
-
-            <div class="card" style="margin-bottom: 1.5rem;">
-                <h2>{"Avatar & Storage"}</h2>
-                <div style="display: flex; align-items: center; gap: 1rem; margin-top: 0.75rem;">
-                    if let Some(ref avatar_path) = saved.avatar {
-                        <img
-                            src={format!("/{avatar_path}")}
-                            alt="User avatar"
-                            style="width: 72px; height: 72px; border-radius: 50%; object-fit: cover;"
-                            data-testid="profile-avatar-img"
-                        />
+            <Form onsubmit={on_submit} test_id="profile-form">
+                <div class="own-picture">
+                    if let Some(ref avatar) = saved.avatar {
+                        <img src={format!("/{avatar}")} alt="Your picture" data-testid="profile-avatar-img" />
                     } else {
-                        <div class="badge">{"No avatar"}</div>
+                        <span aria-hidden="true">{ initial }</span>
                     }
-                    <div style="min-width: 0;">
-                        <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp"
-                            data-testid="profile-avatar-input"
-                            onchange={on_avatar_change}
-                        />
+                    <div class="act">
+                        <UploadButton id="profile-avatar" onfile={on_avatar} test_id="profile-avatar-input">
+                            { if saved.avatar.is_some() { "Replace picture" } else { "Choose picture" } }
+                        </UploadButton>
                         if saved.avatar.is_some() {
                             <Button
                                 kind={ButtonKind::Text}
-                                small=true
                                 onclick={on_avatar_delete}
                                 test_id="profile-avatar-delete"
                             >
-                                {"Remove avatar"}
+                                {"Remove"}
                             </Button>
                         }
-                        <p style="margin-top: 0.5rem; color: var(--text-muted); font-size: 0.875rem;">
-                            { format!(
-                                "Disk space used: {} / {}",
-                                format_bytes(saved.used_disk_space),
-                                format_bytes(saved.disk_space_allowed.max(0) as u64)
-                            ) }
-                        </p>
-                        { view_progress(
-                            "Disk space used",
-                            saved.used_disk_space as f64,
-                            saved.disk_space_allowed.max(0) as f64,
+                    </div>
+                </div>
+                <div class="g2">
+                    <TextField
+                        id="profile_username"
+                        label="Username"
+                        required=true
+                        autocomplete="username"
+                        value={draft.username.clone()}
+                        oninput={on_text(|me, text| me.username = text)}
+                        test_id="profile-username-input"
+                    />
+                    <TextField
+                        id="profile_email"
+                        label="Email"
+                        kind="email"
+                        required=true
+                        autocomplete="email"
+                        help="A change needs your current password, see below."
+                        value={draft.email.clone()}
+                        oninput={on_text(|me, text| me.email = text)}
+                        test_id="profile-email-input"
+                    />
+                </div>
+                <div class="f">
+                    { view_progress("Disk space used", saved.used_disk_space as f64, disk_space as f64) }
+                    <p class="help">
+                        { format!(
+                            "Disk space used: {} / {}",
+                            format_bytes(saved.used_disk_space),
+                            format_bytes(disk_space as u64)
                         ) }
-                    </div>
-                </div>
-            </div>
-
-            <form class="card" data-testid="profile-form" onsubmit={on_submit}>
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="profile_username">{"Username"}</label>
-                        <input
-                            id="profile_username"
-                            type="text"
-                            required=true
-                            data-testid="profile-username-input"
-                            value={draft.username.clone()}
-                            oninput={on_input(|draft, text| draft.username = text)}
-                        />
-                    </div>
-                    <div class="form-group">
-                        <label for="profile_email">{"Email"}</label>
-                        <input
-                            id="profile_email"
-                            type="email"
-                            required=true
-                            data-testid="profile-email-input"
-                            value={draft.email.clone()}
-                            oninput={on_input(|draft, text| draft.email = text)}
-                        />
-                    </div>
+                    </p>
                 </div>
 
-                <div class="form-group">
-                    <label for="profile_password">{"New Password (leave blank to keep current)"}</label>
-                    <input
-                        id="profile_password"
-                        type="password"
-                        autocomplete="new-password"
-                        data-testid="profile-password-input"
-                        value={(*password).clone()}
-                        oninput={Callback::from(move |e: InputEvent| {
-                            password.set(e.target_unchecked_into::<HtmlInputElement>().value());
-                        })}
-                    />
-                </div>
-
-                <div class="form-group">
-                    <label for="profile_current_password">
-                        {"Current Password (needed to change your password or email)"}
-                    </label>
-                    <input
-                        id="profile_current_password"
-                        type="password"
-                        autocomplete="current-password"
-                        data-testid="profile-current-password-input"
-                        value={(*current_password).clone()}
-                        oninput={Callback::from(move |e: InputEvent| {
-                            current_password.set(e.target_unchecked_into::<HtmlInputElement>().value());
-                        })}
-                    />
-                </div>
-
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="profile_timezone">{"Timezone"}</label>
-                        <select
+                <section>
+                    <h2>{"Region"}</h2>
+                    <div class="g3">
+                        <SelectField
                             id="profile_timezone"
-                            data-testid="profile-timezone-select"
-                            onchange={on_select(|me, value| me.timezone = value)}
+                            label="Timezone"
+                            value={draft.timezone.clone()}
+                            onchange={on_text(|me, value| me.timezone = value)}
+                            test_id="profile-timezone-select"
                         >
                             { for TIMEZONES.iter().map(|tz| html! {
                                 <option value={*tz} selected={draft.timezone == *tz}>{ *tz }</option>
                             }) }
                             { unlisted_option(draft.timezone.as_str(), TIMEZONES.iter().copied(), &draft.timezone) }
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label for="profile_date_format">{"Date Format"}</label>
-                        <select
+                        </SelectField>
+                        <SelectField
                             id="profile_date_format"
-                            data-testid="profile-date-format-select"
-                            onchange={on_select(|me, value| me.date_format = value)}
+                            label="Dates"
+                            value={draft.date_format.clone()}
+                            onchange={on_text(|me, value| me.date_format = value)}
+                            test_id="profile-date-format-select"
                         >
                             { for DATE_FORMATS.iter().map(|format| html! {
                                 <option value={*format} selected={draft.date_format == *format}>
@@ -350,32 +296,60 @@ fn profile_form(props: &ProfileFormProps) -> Html {
                                 </option>
                             }) }
                             { unlisted_option(draft.date_format.as_str(), DATE_FORMATS.iter().copied(), &draft.date_format) }
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label for="profile_currency">{"Currency"}</label>
-                        <select
+                        </SelectField>
+                        <SelectField
                             id="profile_currency"
-                            data-testid="profile-currency-select"
-                            onchange={on_select(|me, value| me.currency = value)}
+                            label="Currency"
+                            value={draft.currency.clone()}
+                            onchange={on_text(|me, value| me.currency = value)}
+                            test_id="profile-currency-select"
                         >
                             { for CURRENCIES.iter().map(|cur| html! {
                                 <option value={*cur} selected={draft.currency == *cur}>{ *cur }</option>
                             }) }
                             { unlisted_option(draft.currency.as_str(), CURRENCIES.iter().copied(), &draft.currency) }
-                        </select>
+                        </SelectField>
                     </div>
-                </div>
+                </section>
 
-                <button
-                    type="submit"
-                    class="btn btn-primary"
-                    disabled={*saving}
-                    data-testid="profile-submit"
-                >
-                    { if *saving { "Saving..." } else { "Save Profile" } }
-                </button>
-            </form>
+                <section>
+                    <h2>{"Change password"}</h2>
+                    <div class="g2">
+                        <TextField
+                            id="profile_current_password"
+                            label="Current password"
+                            kind="password"
+                            autocomplete="current-password"
+                            help="Needed for a new password or a new email address."
+                            value={(*current_password).clone()}
+                            oninput={Callback::from(move |text| current_password.set(text))}
+                            test_id="profile-current-password-input"
+                        />
+                        <TextField
+                            id="profile_password"
+                            label="New password"
+                            kind="password"
+                            autocomplete="new-password"
+                            help={format!("Leave empty to keep the current one. {PASSWORD_RULE}")}
+                            value={(*password).clone()}
+                            oninput={Callback::from(move |text| password.set(text))}
+                            test_id="profile-password-input"
+                        />
+                    </div>
+                </section>
+
+                <SaveBar>
+                    <Button
+                        kind={ButtonKind::Main}
+                        submit=true
+                        busy={*saving}
+                        test_id="profile-submit"
+                    >
+                        { if *saving { "Saving..." } else { "Save profile" } }
+                    </Button>
+                    <SavedMark shown={*has_saved && is_saved} test_id="profile-success" />
+                </SaveBar>
+            </Form>
             <ConfirmDialog request={confirm} />
         </>
     }
