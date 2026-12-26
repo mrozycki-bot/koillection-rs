@@ -65,7 +65,7 @@ test.describe('@ui-git-host-key Key of the SSH server for the GitHub Pages expor
     await expect(shown).toHaveText(fingerprint);
     await page.getByTestId('gh-host-key-confirm-btn').click();
     // The login is tested right away, and this deploy key is not allowed on the server
-    await expect(page.locator('.alert-error')).toContainText('did not accept the login');
+    await expect(page.locator('.msg.bad')).toContainText('did not accept the login');
     await expect(card).toHaveCount(0);
     await expect(waiting).toHaveCount(0);
     await expect(confirmed).toContainText(fingerprint);
@@ -91,7 +91,7 @@ test.describe('@ui-git-host-key Key of the SSH server for the GitHub Pages expor
     await expect(page.getByTestId('gh-host-key-previous')).toHaveText(OTHER_FINGERPRINT);
     await expect(page.getByTestId('gh-host-key-fingerprint')).not.toHaveText(OTHER_FINGERPRINT);
     await page.getByTestId('gh-host-key-confirm-btn').click();
-    await expect(page.locator('.alert-error')).toContainText('did not accept the login');
+    await expect(page.locator('.msg.bad')).toContainText('did not accept the login');
     await expect(page.getByTestId('gh-needs-host-key')).toHaveCount(0);
     await expect(page.getByTestId('gh-status-card')).toContainText('confirmed now');
   });

@@ -7,6 +7,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::form_state::{image_error, use_load, use_page_open};
 use crate::components::layout::AppLayout;
+use crate::components::states::{Message, MessageKind};
 use crate::logic::changes::{changed, changed_text, linked_id, non_blank};
 use crate::router::Route;
 
@@ -187,7 +188,7 @@ fn photo_form(props: &PhotoFormInnerProps) -> Html {
                 <h1>{ heading }</h1>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="photo-form-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="photo-form-error">{ err }</Message>
                 }
 
                 <form onsubmit={on_submit} data-testid="photo-form">

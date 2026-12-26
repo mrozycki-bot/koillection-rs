@@ -1,10 +1,12 @@
 use koillection_shared::FirstConnectionRequest;
-use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
 use crate::auth::{AuthAction, AuthContext};
+use crate::components::button::{Button, ButtonKind};
+use crate::components::field::TextField;
+use crate::components::states::{Message, MessageKind};
 use crate::router::Route;
 
 #[function_component(FirstConnectionPage)]
@@ -29,39 +31,9 @@ pub fn first_connection_page() -> Html {
         return html! { <Redirect<Route> to={Route::Login} /> };
     }
 
-    let on_username_input = {
-        let username = username.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            username.set(input.value());
-        })
-    };
-
-    let on_email_input = {
-        let email = email.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            email.set(input.value());
-        })
-    };
-
-    let on_password_input = {
-        let password = password.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            password.set(input.value());
-        })
-    };
-
-    let on_confirm_input = {
-        let confirm_password = confirm_password.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            confirm_password.set(input.value());
-        })
-    };
-
+    let mismatch = use_state(|| false);
     let on_submit = {
+        let mismatch = mismatch.clone();
         let username = username.clone();
         let email = email.clone();
         let password = password.clone();
@@ -75,8 +47,9 @@ pub fn first_connection_page() -> Html {
             e.prevent_default();
             error.set(None);
 
-            if *password != *confirm_password {
-                error.set(Some("Passwords do not match.".to_string()));
+            let differs = *password != *confirm_password;
+            mismatch.set(differs);
+            if differs {
                 return;
             }
 
@@ -113,62 +86,59 @@ pub fn first_connection_page() -> Html {
                 <p class="subtitle">{"Create the initial administrator account."}</p>
 
                 if let Some(ref msg) = *error {
-                    <div class="alert-error" data-testid="fc-error">{ msg }</div>
+                    <Message kind={MessageKind::Error} test_id="fc-error">{ msg }</Message>
                 }
 
                 <form onsubmit={on_submit} data-testid="first-connection-form">
-                    <div class="form-group">
-                        <label for="fc-username">{"Username"}</label>
-                        <input
-                            id="fc-username"
-                            type="text"
-                            required=true
-                            value={(*username).clone()}
-                            oninput={on_username_input}
-                            data-testid="fc-username"
-                        />
-                    </div>
-                    <div class="form-group">
-                        <label for="fc-email">{"Email"}</label>
-                        <input
-                            id="fc-email"
-                            type="email"
-                            required=true
-                            value={(*email).clone()}
-                            oninput={on_email_input}
-                            data-testid="fc-email"
-                        />
-                    </div>
-                    <div class="form-group">
-                        <label for="fc-password">{"Password"}</label>
-                        <input
-                            id="fc-password"
-                            type="password"
-                            required=true
-                            value={(*password).clone()}
-                            oninput={on_password_input}
-                            data-testid="fc-password"
-                        />
-                    </div>
-                    <div class="form-group">
-                        <label for="fc-password-confirm">{"Confirm password"}</label>
-                        <input
-                            id="fc-password-confirm"
-                            type="password"
-                            required=true
-                            value={(*confirm_password).clone()}
-                            oninput={on_confirm_input}
-                            data-testid="fc-password-confirm"
-                        />
-                    </div>
-                    <button
-                        type="submit"
-                        class="btn btn-primary"
-                        disabled={*submitting}
-                        data-testid="fc-submit"
+                    <TextField
+                        id="fc-username"
+                        label="Username"
+                        kind="text"
+                        required=true
+                        autocomplete="username"
+                        value={(*username).clone()}
+                        oninput={Callback::from(move |text| username.set(text))}
+                        test_id="fc-username"
+                    />
+                    <TextField
+                        id="fc-email"
+                        label="Email"
+                        kind="email"
+                        required=true
+                        autocomplete="email"
+                        value={(*email).clone()}
+                        oninput={Callback::from(move |text| email.set(text))}
+                        test_id="fc-email"
+                    />
+                    <TextField
+                        id="fc-password"
+                        label="Password"
+                        kind="password"
+                        required=true
+                        autocomplete="new-password"
+                        value={(*password).clone()}
+                        oninput={Callback::from(move |text| password.set(text))}
+                        test_id="fc-password"
+                    />
+                    <TextField
+                        id="fc-password-confirm"
+                        label="Confirm password"
+                        kind="password"
+                        required=true
+                        autocomplete="new-password"
+                        error={mismatch.then_some("The passwords do not match.")}
+                        value={(*confirm_password).clone()}
+                        oninput={Callback::from(move |text| confirm_password.set(text))}
+                        test_id="fc-password-confirm"
+                    />
+                    <Button
+                        kind={ButtonKind::Main}
+                        submit=true
+                        busy={*submitting}
+                        test_id="fc-submit"
                     >
                         { if *submitting { "Creating..." } else { "Create admin account" } }
-                    </button>
+                    </Button>
                 </form>
             </div>
         </div>

@@ -111,7 +111,7 @@ test.describe('@ui-collection-totals Counters, price totals and the name filter'
     await expect(heads('collections-list')).toHaveText(['Title', 'Collections', 'Items', 'Visibility', 'Actions']);
     await expect(heads('items-list')).toHaveText(['Name', 'Visibility', 'Actions']);
     await expect(page.getByTestId(`collection-row-${shelf}`).locator('td')).toHaveText([
-      'Shelf', '1', '2', 'public', /Edit\s*Delete/,
+      'Shelf', '1', '2', 'Public', /Edit\s*Delete/,
     ]);
 
     await page.getByRole('button', { name: 'Delete Dune' }).click();
@@ -129,7 +129,7 @@ test.describe('@ui-collection-totals Counters, price totals and the name filter'
     const { main, shelf } = await addMain({ childrenDisplayConfiguration: { showNumberOfItems: false } });
     await logIn(page);
     await page.goto(`/collections/${main}`);
-    await expect(page.getByTestId(`collection-card-${shelf}`)).toHaveText(/^Shelf\s*public$/);
+    await expect(page.getByTestId(`collection-card-${shelf}`)).toHaveText(/^Shelf$/);
   });
 
   test('the filter finds entries that are not loaded yet @ui-collection-totals', async ({ page }) => {

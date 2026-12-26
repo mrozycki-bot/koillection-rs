@@ -3,6 +3,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::components::datum_display::view_field_value;
+use crate::components::marks::view_visibility;
 use crate::formats::use_formats;
 use crate::logic::display_settings::ListOptions;
 use crate::router::Route;
@@ -132,9 +133,7 @@ pub fn entry_table(props: &EntryTableProps) -> Html {
                             }
                             if show_visibility {
                                 <td>
-                                    <span class={format!("badge badge-{}", row.visibility)}>
-                                        { &row.visibility }
-                                    </span>
+                                    { view_visibility(&row.visibility) }
                                 </td>
                             }
                             if let Some(on_delete) = on_delete {

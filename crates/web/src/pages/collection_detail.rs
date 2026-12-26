@@ -16,9 +16,11 @@ use crate::components::features::IfFeature;
 use crate::components::form_state::{list_or_warning, view_warnings};
 use crate::components::layout::AppLayout;
 use crate::components::list_options::{ListOptionsFields, OptionsOf};
+use crate::components::marks::{view_visibility, view_visibility_icon};
 use crate::components::name_filter::{use_name_filter, view_no_match};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::formats::use_formats;
 use crate::logic::display_settings::{
     section_patch, sorted_section_patch, ListOptions, SortedSectionSettings,
@@ -327,19 +329,17 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                 </nav>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading collection..."}</div>
+                    <Skeleton outline={Outline::Grid} label="Loading collection..." />
                 } else if let Some(ref col) = *collection {
                     <>
                         <div class="page-header">
                             <div>
                                 <h1 data-testid="collection-title">{ &col.title }</h1>
-                                <span class={format!("badge badge-{}", col.final_visibility)}>
-                                    { &col.final_visibility }
-                                </span>
+                                { view_visibility(&col.final_visibility) }
                                 if let Some(totals) = &*totals {
                                     { view_counters(&totals.counters, &formats) }
                                 }
@@ -556,9 +556,10 @@ pub fn collection_detail_page(props: &CollectionDetailProps) -> Html {
                             { items.view(
                                 "items",
                                 html! {
-                                    <div class="empty-state" data-testid="collection-items-empty">
-                                        {"No items in this collection yet."}
-                                    </div>
+                                    <Empty
+                                        title="No items in this collection yet."
+                                        test_id="collection-items-empty"
+                                    />
                                 },
                                 |items| {
                                     if col.items_display_configuration.display_mode == "list" {
@@ -594,13 +595,12 @@ pub fn render_items_grid(items: &[ItemDto], show_quantities: bool) -> Html {
                 let id = item.id.clone();
                 let thumb = item.image_small_thumbnail.as_deref().or(item.image.as_deref());
                 let initial = item.name.chars().next().unwrap_or('?').to_uppercase().to_string();
-                let badge_class = format!("badge badge-{}", item.final_visibility);
                 html! {
                     <Link<Route>
                         to={Route::ItemDetail { id: id.clone() }}
                         classes="entity-card"
                     >
-                        <div class="entity-card-cover" style="background-color: var(--soft);">
+                        <div class="entity-card-cover" style="background-color: var(--soft); color: var(--mute);">
                             if let Some(img) = thumb {
                                 <img loading="lazy" src={format!("/{img}")} alt={item.name.clone()} />
                             } else {
@@ -610,7 +610,7 @@ pub fn render_items_grid(items: &[ItemDto], show_quantities: bool) -> Html {
                         <div class="entity-card-body" data-testid={format!("item-card-{id}")}>
                             <div class="entity-card-title">{ &item.name }</div>
                             <div class="entity-card-meta">
-                                <span class={badge_class}>{ &item.final_visibility }</span>
+                                { view_visibility_icon(&item.final_visibility) }
                                 if show_quantities && item.quantity > 1 {
                                     <span>{ format!("×{}", item.quantity) }</span>
                                 }

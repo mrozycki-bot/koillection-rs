@@ -5,9 +5,13 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{ButtonKind, LinkButton};
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
+use crate::components::marks::{view_visibility, view_visibility_icon};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::logic::display_settings::{sorted_section_patch, SortedSectionSettings};
 use crate::router::Route;
 
@@ -142,7 +146,7 @@ pub fn albums_page() -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="albums-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="albums-error">{ err }</Message>
                 }
 
                 if *show_config && display_config.is_some() {
@@ -217,14 +221,24 @@ pub fn albums_page() -> Html {
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading albums..."}</div>
+                    <Skeleton outline={Outline::Grid} label="Loading albums..." />
                 } else {
                     { albums.view(
                         "albums",
                         html! {
-                            <div class="empty-state" data-testid="albums-empty">
-                                <p>{"No albums yet. Create your first photo album!"}</p>
-                            </div>
+                            <Empty
+                                title="No albums yet."
+                                text="An album holds photos, and other albums."
+                                test_id="albums-empty"
+                            >
+                                <LinkButton
+                                    to={Route::AlbumAdd}
+                                    kind={ButtonKind::Main}
+                                    icon={Icon::Plus}
+                                >
+                                    {"Add album"}
+                                </LinkButton>
+                            </Empty>
                         },
                         |albums| if mode == "list" { html! {
                             <table class="data-table" data-testid="albums-list">
@@ -242,7 +256,7 @@ pub fn albums_page() -> Html {
                                                 <td>
                                                     <Link<Route> to={Route::AlbumDetail { id }}>{ &album.title }</Link<Route>>
                                                 </td>
-                                                <td><span class="badge">{ &album.final_visibility }</span></td>
+                                                <td>{ view_visibility(&album.final_visibility) }</td>
                                             </tr>
                                         }
                                     }) }
@@ -265,7 +279,7 @@ pub fn albums_page() -> Html {
                                                         }
                                                         <div class="card-body">
                                                             <div class="card-title">{ &album.title }</div>
-                                                            <span class="badge">{ &album.final_visibility }</span>
+                                                            { view_visibility_icon(&album.final_visibility) }
                                                         </div>
                                                     </div>
                                                 </Link<Route>>

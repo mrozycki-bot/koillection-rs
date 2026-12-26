@@ -9,8 +9,10 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::components::marks::{view_visibility, Chip};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::logic::display_settings::{sorted_section_patch, SortedSectionSettings};
 use crate::pages::tag_categories::css_hex_color;
 use crate::router::Route;
@@ -202,30 +204,21 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
                 </nav>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading tag..."}</div>
+                    <Skeleton outline={Outline::Table} label="Loading tag..." />
                 } else if let Some(ref t) = *tag {
                     <>
                         <div class="page-header">
                             <div>
                                 <h1 data-testid="tag-label">{ &t.label }</h1>
                                 <div style="display:flex;align-items:center;gap:0.5rem;margin-top:0.25rem;">
-                                    <span class={format!("badge badge-{}", t.visibility)}>
-                                        { &t.visibility }
-                                    </span>
+                                    { view_visibility(&t.visibility) }
                                     if let Some(ref cat) = *category {
-                                        <span
-                                            class="badge"
-                                            style={format!(
-                                                "background:{};color:#fff;",
-                                                css_hex_color(&cat.color)
-                                            )}
-                                            data-testid="tag-category-badge"
-                                        >
-                                            { &cat.label }
+                                        <span data-testid="tag-category-badge">
+                                            <Chip dot={css_hex_color(&cat.color)}>{ &cat.label }</Chip>
                                         </span>
                                     }
                                 </div>
@@ -355,9 +348,10 @@ pub fn tag_detail_page(props: &TagDetailProps) -> Html {
                         { items.view(
                             "items",
                             html! {
-                                <div class="empty-state" data-testid="tag-items-empty">
-                                    {"No items have this tag yet."}
-                                </div>
+                                <Empty
+                                    title="No items have this tag yet."
+                                    test_id="tag-items-empty"
+                                />
                             },
                             |items| if mode == "list" { html! {
                                 <table class="entity-table" data-testid="tag-items-list">

@@ -1,20 +1,3 @@
-.admin-tabs {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  margin-bottom: 1.25rem;
-}
-
-.alert-success,
-.success-banner {
-  background: var(--tint);
-  color: var(--ink);
-  border-radius: 6px;
-  padding: 0.75rem 1rem;
-  margin-bottom: 1rem;
-  font-size: 0.92rem;
-}
-
 * {
   box-sizing: border-box;
   margin: 0;
@@ -121,36 +104,13 @@ textarea {
 
 .form-group label {
   display: block;
-  font-size: 0.875rem;
   font-weight: 600;
   margin-bottom: 0.35rem;
-}
-
-.form-input,
-.form-control,
-.form-group input,
-.form-group select,
-.form-group textarea {
-  width: 100%;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--field);
-  border-radius: 6px;
-  font-size: 0.95rem;
-  background: var(--raised);
-  color: var(--ink);
-  font-family: inherit;
 }
 
 .form-group input[type="checkbox"] {
   width: auto;
   margin-right: 0.5rem;
-}
-
-.form-group input:focus,
-.form-group select:focus,
-.form-group textarea:focus {
-  outline: 3px solid var(--accent);
-  outline-offset: 1px;
 }
 
 .form-row {
@@ -159,71 +119,8 @@ textarea {
   gap: 1rem;
 }
 
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 0.55rem 1rem;
-  border-radius: 6px;
-  border: none;
-  font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
-  text-decoration: none;
-  transition: background-color 0.15s ease;
-}
-
-.btn-primary {
-  background-color: var(--accent);
-  color: var(--on-accent);
-}
-
-.auth-card .btn-primary {
+.auth-card .btn {
   width: 100%;
-}
-
-.btn-primary:hover {
-  background-color: var(--accent-hover);
-}
-
-.btn-primary:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
-.btn-secondary {
-  background-color: var(--bg);
-  color: var(--ink);
-  border: 1px solid var(--field);
-}
-
-.btn-secondary:hover {
-  background-color: var(--soft);
-}
-
-.btn-danger {
-  background-color: var(--danger);
-  color: var(--on-danger);
-}
-
-.btn-danger:hover {
-  filter: brightness(0.92);
-}
-
-.btn-sm {
-  padding: 0.35rem 0.7rem;
-  font-size: 0.82rem;
-}
-
-.error-banner,
-.alert-error {
-  background-color: var(--danger-soft);
-  color: var(--danger);
-  border-radius: 6px;
-  padding: 0.75rem 0.9rem;
-  margin-bottom: 1rem;
-  font-size: 0.9rem;
 }
 
 .import-error,
@@ -239,15 +136,6 @@ textarea {
 .import-warning::before {
   content: "Warning: ";
   font-weight: 600;
-}
-
-.alert-warning {
-  background-color: var(--warn-soft);
-  color: var(--ink);
-  border-radius: 6px;
-  padding: 0.75rem 0.9rem;
-  margin-bottom: 1rem;
-  font-size: 0.9rem;
 }
 
 .loading-screen {
@@ -341,7 +229,9 @@ textarea {
 }
 
 .content {
-  padding: 1.5rem;
+  --page-side: 1.5rem;
+  --page-end: 1.5rem;
+  padding: 1.5rem var(--page-side) var(--page-end);
   flex: 1;
 }
 
@@ -569,7 +459,7 @@ textarea {
   color: var(--mute);
 }
 
-.load-more .alert-error {
+.load-more .msg {
   margin-bottom: 0;
 }
 
@@ -649,50 +539,10 @@ textarea {
   border-radius: var(--radius);
 }
 
-.confirm-dialog {
-  margin: auto;
-  width: min(28rem, calc(100vw - 2rem));
-  border: none;
-  border-radius: var(--radius);
-  background: var(--raised);
-  color: var(--ink);
-  box-shadow: var(--shadow);
-}
-
-.confirm-dialog::backdrop {
-  background: #0b1a18a6;
-}
-
-.confirm-dialog-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  padding: 1.25rem;
-  overflow-wrap: anywhere;
-}
-
-.confirm-dialog-body p + p {
-  margin-top: 0.5rem;
-}
-
-.confirm-dialog-body .form-actions {
-  justify-content: flex-end;
-  margin-top: 0.5rem;
-}
-
 .form-actions {
   display: flex;
   gap: 0.75rem;
   margin-top: 1.25rem;
-}
-
-.empty-state {
-  padding: 2rem;
-  text-align: center;
-  color: var(--mute);
-  background: var(--raised);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius);
 }
 
 .list-options {
@@ -800,12 +650,6 @@ textarea {
 
 .datum-blank-line {
   height: 0.75rem;
-}
-
-.datum-stars {
-  color: var(--star);
-  letter-spacing: 0.05em;
-  font-size: 1.05rem;
 }
 
 .datum-chips {
@@ -998,10 +842,6 @@ textarea {
 .card-link {
   color: var(--ink);
   text-decoration: none;
-}
-
-.loading-inline {
-  color: var(--mute);
 }
 
 .card-actions {

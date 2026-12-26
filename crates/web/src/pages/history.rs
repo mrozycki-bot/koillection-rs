@@ -8,6 +8,7 @@ use crate::auth::AuthContext;
 use crate::components::layout::AppLayout;
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_numbered_list_at;
+use crate::components::states::Empty;
 use crate::formats::use_formats;
 use crate::logic::format::short_class_label;
 use crate::logic::history_filter::{toggle, HistoryFilter, HistoryQuery, CLASSES, TYPES};
@@ -138,7 +139,7 @@ pub fn history_page() -> Html {
                 { logs.view(
                     "history",
                     html! {
-                        <div class="empty-state">{"No history entries found."}</div>
+                        <Empty title="No history entries found." />
                     },
                     |entries| html! {
                         <div class="card">

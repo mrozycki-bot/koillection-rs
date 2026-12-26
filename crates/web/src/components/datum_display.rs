@@ -3,6 +3,7 @@ use koillection_shared::{ColumnValueDto, DatumDto, ImportPreviewDatumDto};
 use yew::prelude::*;
 
 use crate::components::markdown::Markdown;
+use crate::components::marks::view_stars;
 use crate::formats::{use_formats, Formats};
 use crate::logic::markdown::safe_url;
 
@@ -170,10 +171,9 @@ pub fn view_field_value(field: &FieldValue, formats: &Formats) -> Html {
         }
         "rating" => {
             let score = val.parse::<u8>().unwrap_or(0).min(10);
-            let stars: String = (0..10).map(|i| if i < score { '★' } else { '☆' }).collect();
             html! {
                 <>
-                    <span class="datum-stars">{ stars }</span>
+                    { view_stars(score) }
                     <span class="text-muted" style="margin-left: 0.4rem;">
                         { format!("{score}/10") }
                     </span>

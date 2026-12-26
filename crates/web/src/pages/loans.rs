@@ -7,7 +7,10 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::components::page_head::{PageHead, SectionHead};
 use crate::components::paged_list::{title_with_count, use_paged_list};
+use crate::components::states::{Empty, Message, MessageKind};
+use crate::components::toast::use_toaster;
 use crate::formats::use_formats;
 use crate::router::Route;
 
@@ -36,16 +39,19 @@ pub fn loans_page() -> Html {
         use_effect_with((), move |()| reload.emit(()));
     }
 
+    let toaster = use_toaster();
     let on_return = {
         let reload = reload.clone();
         let error = error.clone();
         Callback::from(move |loan_id: String| {
             let reload = reload.clone();
             let error = error.clone();
+            let toaster = toaster.clone();
             spawn_local(async move {
                 match api::return_loan(&loan_id).await {
                     Ok(_) => {
                         error.set(None);
+                        toaster.show("The item is back.");
                         reload.emit(());
                     }
                     Err(err) => error.set(Some(err)),
@@ -79,22 +85,18 @@ pub fn loans_page() -> Html {
     html! {
         <AppLayout title="Loans">
             <div data-testid="loans-page">
-                <div class="page-header">
-                    <h1>{"Loans"}</h1>
-                </div>
+                <PageHead title="Loans" />
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 <div class="card" style="margin-bottom: 1.25rem;" data-testid="active-loans-section">
-                    <h2 style="margin-bottom: 0.75rem;">
-                        { title_with_count("Active Loans", active.list().total()) }
-                    </h2>
+                    <SectionHead title={title_with_count("Active Loans", active.list().total())} />
                     { active.view(
                         "active loans",
                         html! {
-                            <div class="empty-state">{"No active loans."}</div>
+                            <Empty title="No active loans." />
                         },
                         |loans| html! {
                             <table class="data-table">
@@ -159,13 +161,11 @@ pub fn loans_page() -> Html {
                 </div>
 
                 <div class="card" data-testid="returned-loans-section">
-                    <h2 style="margin-bottom: 0.75rem;">
-                        { title_with_count("Returned Loans", returned.list().total()) }
-                    </h2>
+                    <SectionHead title={title_with_count("Returned Loans", returned.list().total())} />
                     { returned.view(
                         "returned loans",
                         html! {
-                            <div class="empty-state">{"No returned loans."}</div>
+                            <Empty title="No returned loans." />
                         },
                         |loans| html! {
                             <table class="data-table">
@@ -301,7 +301,7 @@ pub fn loan_form_page(props: &LoanFormProps) -> Html {
                 <h1>{ title }</h1>
                 <form onsubmit={on_submit} data-testid="loan-form">
                     if let Some(ref err) = *error {
-                        <div class="alert-error">{ err }</div>
+                        <Message kind={MessageKind::Error}>{ err }</Message>
                     }
 
                     <div class="form-group">

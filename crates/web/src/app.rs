@@ -4,6 +4,7 @@ use yew_router::prelude::*;
 use crate::auth::{AuthContext, AuthProvider};
 use crate::branding::BrandingProvider;
 use crate::components::features::FeaturePage;
+use crate::components::toast::ToastProvider;
 use crate::pages::admin::{
     AdminConfigurationPage, AdminDashboardPage, AdminErrorDetailPage, AdminErrorsPage,
     AdminUserFormPage, AdminUsersPage,
@@ -215,7 +216,9 @@ pub fn app() -> Html {
         <BrowserRouter>
             <AuthProvider>
                 <BrandingProvider>
-                    <Switch<Route> render={switch} />
+                    <ToastProvider>
+                        <Switch<Route> render={switch} />
+                    </ToastProvider>
                 </BrandingProvider>
             </AuthProvider>
         </BrowserRouter>

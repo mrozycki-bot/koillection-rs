@@ -8,6 +8,7 @@ use crate::api;
 use crate::auth::{AuthAction, AuthContext};
 use crate::branding::BrandingContext;
 use crate::components::features::{use_shared_features, IfFeature};
+use crate::components::states::{Message, MessageKind};
 use crate::i18n::t;
 use crate::router::Route;
 
@@ -406,9 +407,9 @@ pub fn app_layout(props: &LayoutProps) -> Html {
                 </header>
                 <main class="content">
                     if let Some(ref err) = *logout_error {
-                        <div class="alert-error" data-testid="logout-error">
+                        <Message kind={MessageKind::Error} test_id="logout-error">
                             { format!("Could not log out, you are still signed in. {err}") }
-                        </div>
+                        </Message>
                     }
                     { for props.children.iter() }
                 </main>

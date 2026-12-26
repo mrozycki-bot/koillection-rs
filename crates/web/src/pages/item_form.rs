@@ -17,8 +17,10 @@ use crate::components::form_state::{
     view_warnings, Edited, UNLISTED_ENTRY,
 };
 use crate::components::layout::AppLayout;
+use crate::components::marks::Chip;
 use crate::components::scrape_panel::ScrapePanel;
 use crate::components::scraped_image::{view_scraped_image, UploadChoice};
+use crate::components::states::{Message, MessageKind};
 use crate::logic::datum_draft::NewField;
 use crate::logic::item_changes::{ItemInput, SavedItem};
 use crate::logic::new_visibility::NewVisibility;
@@ -391,7 +393,7 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
             <div class="card">
                 <h1>{ heading }</h1>
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="item-form-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="item-form-error">{ err }</Message>
                 }
                 <form onsubmit={on_submit} data-testid="item-form">
                     <div class="form-group">
@@ -626,19 +628,15 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
                                         let tag = t.clone();
                                         let selected_tags = selected_tags.clone();
                                         html! {
-                                            <span class="badge" style="display:inline-flex;align-items:center;gap:0.3rem;">
+                                            <Chip
+                                                name={t.label.clone()}
+                                                on_remove={Callback::from(move |()| {
+                                                    let tag = tag.clone();
+                                                    selected_tags.edit(move |tags| tags.retain(|t| *t != tag));
+                                                })}
+                                            >
                                                 { &t.label }
-                                                <button
-                                                    type="button"
-                                                    style="background:none;border:none;cursor:pointer;font-weight:bold;padding:0;"
-                                                    onclick={Callback::from(move |_| {
-                                                        let tag = tag.clone();
-                                                        selected_tags.edit(move |tags| tags.retain(|t| *t != tag));
-                                                    })}
-                                                >
-                                                    {"×"}
-                                                </button>
-                                            </span>
+                                            </Chip>
                                         }
                                     }) }
                                 </div>
@@ -713,22 +711,18 @@ fn item_form(props: &ItemFormInnerProps) -> Html {
                                 { for selected_related.iter().enumerate().map(|(idx, r)| {
                                     let selected_related = selected_related.clone();
                                     html! {
-                                        <span class="badge" style="display:inline-flex;align-items:center;gap:0.3rem;">
+                                        <Chip
+                                            name={r.name.clone()}
+                                            on_remove={Callback::from(move |()| {
+                                                let mut next = (*selected_related).clone();
+                                                if idx < next.len() {
+                                                    next.remove(idx);
+                                                    selected_related.set(next);
+                                                }
+                                            })}
+                                        >
                                             { &r.name }
-                                            <button
-                                                type="button"
-                                                style="background:none;border:none;cursor:pointer;font-weight:bold;padding:0;"
-                                                onclick={Callback::from(move |_| {
-                                                    let mut next = (*selected_related).clone();
-                                                    if idx < next.len() {
-                                                        next.remove(idx);
-                                                        selected_related.set(next);
-                                                    }
-                                                })}
-                                            >
-                                                {"×"}
-                                            </button>
-                                        </span>
+                                        </Chip>
                                     }
                                 }) }
                             </div>

@@ -4,8 +4,12 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{ButtonKind, LinkButton};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
+use crate::components::page_head::PageHead;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::router::Route;
 
 #[function_component(ChoiceListsPage)]
@@ -39,26 +43,32 @@ pub fn choice_lists_page() -> Html {
     html! {
         <AppLayout title="Choice Lists">
             <div data-testid="choice-lists-page">
-                <div class="page-header">
-                    <h1>{"Choice Lists"}</h1>
-                    <div class="page-actions">
-                        <Link<Route> to={Route::ChoiceListAdd} classes="btn btn-primary">
-                            <span data-testid="add-choice-list-btn">{"+ Add Choice List"}</span>
-                        </Link<Route>>
-                    </div>
-                </div>
+                <PageHead
+                    title="Choice lists"
+                    lead="A choice list holds the values that a field can have."
+                >
+                    <LinkButton
+                        to={Route::ChoiceListAdd}
+                        kind={ButtonKind::Main}
+                        icon={Icon::Plus}
+                        test_id="add-choice-list-btn"
+                    >
+                        {"Add choice list"}
+                    </LinkButton>
+                </PageHead>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading choice lists..."}</div>
+                    <Skeleton outline={Outline::Table} label="Loading choice lists..." />
                 } else if lists.is_empty() {
                     if error.is_none() {
-                        <div class="empty-state" data-testid="choice-lists-empty">
-                            {"No choice lists yet."}
-                        </div>
+                        <Empty
+                            title="No choice lists yet."
+                            test_id="choice-lists-empty"
+                        />
                     }
                 } else {
                     <table class="entity-table" data-testid="choice-lists-list">

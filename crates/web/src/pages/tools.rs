@@ -6,6 +6,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::features::IfFeature;
 use crate::components::layout::AppLayout;
+use crate::components::states::{Message, MessageKind, Outline, Skeleton};
 use crate::router::Route;
 
 #[function_component(ToolsPage)]
@@ -50,7 +51,7 @@ pub fn tools_page() -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 <div class="card" style="margin-bottom: 1.5rem;">
@@ -96,7 +97,7 @@ pub fn tools_page() -> Html {
                         <h2>{"Bulk CSV Imports"}</h2>
                         <p>{"Select a collection to start a 4-step CSV + optional images ZIP import."}</p>
                         if *loading {
-                            <p>{"Loading collections..."}</p>
+                            <Skeleton outline={Outline::Grid} label="Loading collections..." />
                         } else if collections.is_empty() {
                             <p>{"Create a collection first to import items."}</p>
                         } else {
@@ -170,11 +171,11 @@ pub fn printable_list_page() -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading printable list..."}</div>
+                    <Skeleton outline={Outline::Table} label="Loading printable list..." />
                 } else if let Some(ref list) = *data {
                     <div>
                         <p class="text-muted">

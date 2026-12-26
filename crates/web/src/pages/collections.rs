@@ -7,14 +7,18 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{ButtonKind, LinkButton};
 use crate::components::collection_totals::{view_card_counter, view_counters};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::entry_table::{EntryRow, EntryTable};
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
 use crate::components::list_options::{ListOptionsFields, OptionsOf};
+use crate::components::marks::view_visibility_icon;
 use crate::components::name_filter::{use_name_filter, view_no_match};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::formats::{use_formats, Formats};
 use crate::logic::delete_texts::collection_impact_text;
 use crate::logic::display_settings::{sorted_section_patch, ListOptions, SortedSectionSettings};
@@ -222,7 +226,7 @@ pub fn collections_page() -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="collections-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="collections-error">{ err }</Message>
                 }
 
                 if *show_config && display_config.is_some() {
@@ -303,7 +307,7 @@ pub fn collections_page() -> Html {
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading collections..."}</div>
+                    <Skeleton outline={Outline::Grid} label="Loading collections..." />
                 } else {
                     if *filterable {
                         { filter.view() }
@@ -312,9 +316,19 @@ pub fn collections_page() -> Html {
                         "collections",
                         if shown_filter.is_empty() {
                             html! {
-                                <div class="empty-state" data-testid="collections-empty">
-                                    {"No collections yet. Click \"Add Collection\" to create your first one."}
-                                </div>
+                                <Empty
+                                    title="No collections yet."
+                                    text="A collection holds items, and other collections."
+                                    test_id="collections-empty"
+                                >
+                                    <LinkButton
+                                        to={Route::CollectionAdd}
+                                        kind={ButtonKind::Main}
+                                        icon={Icon::Plus}
+                                    >
+                                        {"Add collection"}
+                                    </LinkButton>
+                                </Empty>
                             }
                         } else {
                             view_no_match()
@@ -356,7 +370,6 @@ pub fn render_collections_grid(
                 let id = col.id.clone();
                 let bg_style = format!("background-color: #{};", col.color);
                 let initial = col.title.chars().next().unwrap_or('?').to_uppercase().to_string();
-                let badge_class = format!("badge badge-{}", col.final_visibility);
                 html! {
                     <Link<Route>
                         to={Route::CollectionDetail { id: id.clone() }}
@@ -372,7 +385,7 @@ pub fn render_collections_grid(
                         <div class="entity-card-body" data-testid={format!("collection-card-{id}")}>
                             <div class="entity-card-title">{ &col.title }</div>
                             <div class="entity-card-meta">
-                                <span class={badge_class}>{ &col.final_visibility }</span>
+                                { view_visibility_icon(&col.final_visibility) }
                                 { view_card_counter(col, show_items, formats) }
                             </div>
                         </div>

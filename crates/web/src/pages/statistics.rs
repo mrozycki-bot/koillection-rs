@@ -7,6 +7,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::{AppLayout, SharedLayout};
+use crate::components::states::{Message, MessageKind, Outline, Skeleton};
 use crate::formats::{use_formats, Formats};
 use crate::pages::shared::render_shared_not_found;
 use crate::router::Route;
@@ -38,11 +39,11 @@ pub fn statistics_page() -> Html {
                     <h1>{"Statistics"}</h1>
                 </div>
                 if let Some(ref err) = *error {
-                    <div class="alert alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 } else if let Some(ref data) = *stats {
                     { render_statistics_dashboard(data, &formats, None) }
                 } else {
-                    <div class="loading-inline">{"Loading statistics..."}</div>
+                    <Skeleton outline={Outline::Grid} label="Loading statistics..." />
                 }
             </div>
         </AppLayout>
@@ -88,7 +89,7 @@ pub fn shared_statistics_page(props: &SharedStatisticsProps) -> Html {
                 } else if let Some(ref data) = *stats {
                     { render_statistics_dashboard(data, &formats, Some(&props.username)) }
                 } else {
-                    <div class="loading-inline">{"Loading statistics..."}</div>
+                    <Skeleton outline={Outline::Grid} label="Loading statistics..." />
                 }
             </div>
         </SharedLayout>

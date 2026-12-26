@@ -5,6 +5,7 @@ use yew::prelude::*;
 
 use crate::api;
 use crate::components::page_task::spawn_page_task;
+use crate::components::states::{Message, MessageKind};
 use crate::logic::columns::{move_column, selectable_columns, toggle_column, unique_columns};
 use crate::logic::display_settings::ListOptions;
 
@@ -153,9 +154,9 @@ fn column_picker(props: &ColumnPickerProps) -> Html {
         <>
             <p>{"Table columns"}</p>
             if let Some(err) = &*error {
-                <div class="alert-error" role="alert">
+                <Message kind={MessageKind::Error}>
                     { format!("The list of columns could not be loaded: {err}") }
-                </div>
+                </Message>
             } else if names.is_empty() {
                 <p class="text-muted">{"No entry has fields yet."}</p>
             }

@@ -12,6 +12,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::formats::use_formats;
 use crate::router::Route;
 
@@ -79,14 +80,14 @@ pub fn inventories_page() -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading inventories..."}</div>
+                    <Skeleton outline={Outline::Table} label="Loading inventories..." />
                 } else if inventories.is_empty() {
                     if error.is_none() {
-                        <div class="empty-state">{"No inventories yet."}</div>
+                        <Empty title="No inventories yet." />
                     }
                 } else {
                     <div class="card">
@@ -212,7 +213,7 @@ pub fn inventory_form_page() -> Html {
                 <h1>{"New Inventory"}</h1>
                 <form onsubmit={on_submit} data-testid="inventory-form">
                     if let Some(ref err) = *error {
-                        <div class="alert-error">{ err }</div>
+                        <Message kind={MessageKind::Error}>{ err }</Message>
                     }
 
                     <div class="form-group">
@@ -395,11 +396,11 @@ pub fn inventory_detail_page(props: &InventoryDetailProps) -> Html {
         <AppLayout title={page_title}>
             <div data-testid="inventory-detail">
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading inventory..."}</div>
+                    <Skeleton outline={Outline::Table} label="Loading inventory..." />
                 } else if let Some(ref inv) = *inventory {
                     { render_inventory_detail_body(inv, &on_toggle_item, &on_delete) }
                 }
@@ -441,7 +442,7 @@ fn render_inventory_detail_body(
             </div>
 
             if inv.content.is_empty() {
-                <div class="empty-state">{"This inventory snapshot has no collections."}</div>
+                <Empty title="This inventory snapshot has no collections." />
             } else {
                 { for inv.content.iter().map(|col| render_collection_snapshot(col, on_toggle_item)) }
             }

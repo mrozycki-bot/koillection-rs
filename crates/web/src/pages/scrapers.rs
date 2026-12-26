@@ -8,9 +8,14 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{ButtonKind, LinkButton};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::form_state::{use_load, use_page_open};
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
+use crate::components::page_head::PageHead;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
+use crate::components::tabs::{Choice, Switch};
 use crate::logic::changes::{changed, non_blank};
 use crate::router::Route;
 
@@ -127,41 +132,47 @@ pub fn scrapers_page() -> Html {
     html! {
         <AppLayout title="Scrapers">
             <div class="page-content" data-testid="scrapers-page">
-                <div class="page-header">
-                    <h1>{"Scrapers"}</h1>
-                    <Link<Route> to={Route::ScraperAdd} classes="btn btn-primary">
-                        <span data-testid="add-scraper-btn">{"Add Scraper"}</span>
-                    </Link<Route>>
-                </div>
+                <PageHead
+                    title="Scrapers"
+                    lead="A scraper reads the fields of a web page or a file."
+                >
+                    <LinkButton
+                        to={Route::ScraperAdd}
+                        kind={ButtonKind::Main}
+                        icon={Icon::Plus}
+                        test_id="add-scraper-btn"
+                    >
+                        {"Add scraper"}
+                    </LinkButton>
+                </PageHead>
 
                 <div class="filter-bar">
-                    { for [("all", "All"), ("item", "Items"), ("collection", "Collections"), ("wish", "Wishes")].iter().map(|(val, label)| {
-                        let val_str = (*val).to_string();
-                        let active = *filter_type == val_str;
-                        let filter_type = filter_type.clone();
-                        html! {
-                            <button
-                                type="button"
-                                class={if active { "btn btn-primary btn-sm" } else { "btn btn-secondary btn-sm" }}
-                                onclick={Callback::from(move |_| filter_type.set(val_str.clone()))}
-                            >
-                                { *label }
-                            </button>
-                        }
-                    }) }
+                    <Switch<String>
+                        label="Type of scraper"
+                        choices={[("all", "All"), ("item", "Items"), ("collection", "Collections"), ("wish", "Wishes")]
+                            .map(|(value, label)| Choice {
+                                value: value.to_string(),
+                                label,
+                                icon: None,
+                                test_id: None,
+                            })
+                            .to_vec()}
+                        value={(*filter_type).clone()}
+                        onchange={Callback::from(move |value| filter_type.set(value))}
+                    />
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
                 if let Some(ref msg) = *import_status {
-                    <div class="alert alert-success">{ msg }</div>
+                    <Message kind={MessageKind::Ok}>{ msg }</Message>
                 }
 
                 if *loading {
-                    <p>{"Loading scrapers..."}</p>
+                    <Skeleton outline={Outline::Table} label="Loading scrapers..." />
                 } else if scrapers.is_empty() {
-                    <p class="empty-state">{"No scrapers configured yet."}</p>
+                    <Empty title="No scrapers configured yet." />
                 } else {
                     <table class="data-table" data-testid="scrapers-table">
                         <thead>
@@ -446,7 +457,7 @@ fn scraper_form(props: &ScraperFormInnerProps) -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 <form class="entity-form" data-testid="scraper-form" onsubmit={on_submit}>

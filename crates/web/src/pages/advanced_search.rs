@@ -23,6 +23,7 @@ use crate::components::form_state::{
 };
 use crate::components::layout::AppLayout;
 use crate::components::list_options::{ListOptionsFields, OptionsOf};
+use crate::components::states::{Empty, Message, MessageKind};
 use crate::logic::display_settings::{changed_mode_patch, ListOptions, DEFAULT_DISPLAY_MODE};
 use crate::logic::search_builder::{
     default_block, default_filter, effective_operator, loaded_blocks, offered_types, remove_block,
@@ -378,10 +379,10 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
                 if let Some(ref msg) = *notice {
-                    <div class="alert alert-success">{ msg }</div>
+                    <Message kind={MessageKind::Ok}>{ msg }</Message>
                 }
 
                 <div class="advanced-search-layout">
@@ -426,7 +427,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                         } else if let Some(ref err) = *load_error {
                             { view_load_error(err, {
                                 let load_attempt = load_attempt.clone();
-                                Callback::from(move |_: MouseEvent| load_attempt.set(*load_attempt + 1))
+                                Callback::from(move |()| load_attempt.set(*load_attempt + 1))
                             }) }
                         } else {
                         <form class="card" onsubmit={on_execute} data-testid="advanced-search-form">
@@ -501,7 +502,7 @@ pub fn advanced_search_page(props: &AdvancedSearchProps) -> Html {
                             <section class="search-results" data-testid="advanced-search-results">
                                 <h2>{ format!("Results ({})", items.len()) }</h2>
                                 if items.is_empty() {
-                                    <div class="empty-state">{"No items matched your filters."}</div>
+                                    <Empty title="No items matched your filters." />
                                 } else if display_mode == "list" {
                                     { render_items_list(
                                         items,

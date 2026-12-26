@@ -7,6 +7,7 @@ use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
 use crate::components::paged_list::{title_with_count, use_numbered_list};
+use crate::components::states::Empty;
 use crate::logic::delete_texts::unused_tags_text;
 use crate::logic::format::{format_percentage, truncate};
 use crate::logic::paging::Page;
@@ -119,9 +120,10 @@ pub fn tags_page() -> Html {
                 { tags.view(
                     "tags",
                     html! {
-                        <div class="empty-state" data-testid="tags-empty">
-                            { if search.trim().is_empty() { "No tags yet." } else { "No tags match the filter." } }
-                        </div>
+                        <Empty
+                            title={if search.trim().is_empty() { "No tags yet." } else { "No tags match the filter." }}
+                            test_id="tags-empty"
+                        />
                     },
                     view_tags,
                 ) }

@@ -13,6 +13,9 @@ use crate::branding::BrandingContext;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::form_state::{use_edited, use_load, use_page_open};
 use crate::components::layout::AppLayout;
+use crate::components::marks::{view_status, StatusKind};
+use crate::components::states::{Message, MessageKind, Outline, Skeleton};
+use crate::components::tabs::{Tab, Tabs};
 use crate::formats::use_formats;
 use crate::logic::account_changes::{
     configuration_changes, disk_space_mib, roles_with_admin, UserInput,
@@ -27,41 +30,19 @@ fn is_current_user_admin(auth: &AuthContext) -> bool {
         .is_some_and(|u| u.roles.iter().any(|r| r == "ROLE_ADMIN"))
 }
 
-#[derive(Properties, PartialEq)]
-struct AdminNavProps {
-    active: &'static str,
-}
-
-#[function_component(AdminNav)]
-fn admin_nav(props: &AdminNavProps) -> Html {
-    html! {
-        <div class="admin-tabs" data-testid="admin-tabs">
-            <Link<Route>
-                to={Route::AdminDashboard}
-                classes={if props.active == "dashboard" { "btn btn-primary btn-sm" } else { "btn btn-secondary btn-sm" }}
-            >
-                {"Dashboard"}
-            </Link<Route>>
-            <Link<Route>
-                to={Route::AdminUsers}
-                classes={if props.active == "users" { "btn btn-primary btn-sm" } else { "btn btn-secondary btn-sm" }}
-            >
-                {"Users"}
-            </Link<Route>>
-            <Link<Route>
-                to={Route::AdminConfiguration}
-                classes={if props.active == "configuration" { "btn btn-primary btn-sm" } else { "btn btn-secondary btn-sm" }}
-            >
-                {"Configuration"}
-            </Link<Route>>
-            <Link<Route>
-                to={Route::AdminErrors}
-                classes={if props.active == "errors" { "btn btn-primary btn-sm" } else { "btn btn-secondary btn-sm" }}
-            >
-                {"Errors"}
-            </Link<Route>>
-        </div>
-    }
+fn view_admin_tabs(current: Route) -> Html {
+    let tab = |to, label, test_id| Tab { to, label, test_id };
+    let tabs = vec![
+        tab(Route::AdminDashboard, "Overview", "admin-tab-overview"),
+        tab(Route::AdminUsers, "Users", "admin-tab-users"),
+        tab(
+            Route::AdminConfiguration,
+            "Configuration",
+            "admin-tab-configuration",
+        ),
+        tab(Route::AdminErrors, "Errors", "admin-tab-errors"),
+    ];
+    html! { <Tabs label="Administration" {tabs} {current} /> }
 }
 
 #[function_component(AdminDashboardPage)]
@@ -114,9 +95,9 @@ pub fn admin_dashboard_page() -> Html {
         <AppLayout title="Admin Dashboard">
             <div class="page-container" data-testid="admin-dashboard-page">
                 if !is_current_user_admin(&auth) {
-                    <div class="error-banner" data-testid="admin-forbidden">
+                    <Message kind={MessageKind::Error} test_id="admin-forbidden">
                         {"Admin access required."}
-                    </div>
+                    </Message>
                 } else {
                     <div class="page-header">
                         <h1>{"Admin Dashboard"}</h1>
@@ -140,13 +121,13 @@ pub fn admin_dashboard_page() -> Html {
                         </div>
                     </div>
 
-                    <AdminNav active="dashboard" />
+                    { view_admin_tabs(Route::AdminDashboard) }
 
                     if let Some(ref err) = *error {
-                        <div class="error-banner">{ err }</div>
+                        <Message kind={MessageKind::Error}>{ err }</Message>
                     }
                     if let Some(ref res) = *refresh_result {
-                        <div class="success-banner" data-testid="admin-refresh-caches-success">
+                        <Message kind={MessageKind::Ok} test_id="admin-refresh-caches-success">
                             { format!(
                                 "Caches refreshed for {} users ({} collections, {} wishlists, {} albums).",
                                 res.users_refreshed,
@@ -154,11 +135,11 @@ pub fn admin_dashboard_page() -> Html {
                                 res.wishlists_refreshed,
                                 res.albums_refreshed
                             ) }
-                        </div>
+                        </Message>
                     }
 
                     if *loading {
-                        <p>{"Loading dashboard..."}</p>
+                        <Skeleton outline={Outline::Table} label="Loading dashboard..." />
                     } else if let Some(ref d) = *dashboard {
                         <div class="card" style="margin-bottom: 1.25rem;" data-testid="admin-version-card">
                             <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;">
@@ -251,7 +232,7 @@ pub fn admin_users_page() -> Html {
         <AppLayout title="Admin Users">
             <div class="page-container" data-testid="admin-users-page">
                 if !is_current_user_admin(&auth) {
-                    <div class="error-banner">{"Admin access required."}</div>
+                    <Message kind={MessageKind::Error}>{"Admin access required."}</Message>
                 } else {
                     <div class="page-header">
                         <h1>{"Users"}</h1>
@@ -260,14 +241,14 @@ pub fn admin_users_page() -> Html {
                         </Link<Route>>
                     </div>
 
-                    <AdminNav active="users" />
+                    { view_admin_tabs(Route::AdminUsers) }
 
                     if let Some(ref err) = *error {
-                        <div class="error-banner">{ err }</div>
+                        <Message kind={MessageKind::Error}>{ err }</Message>
                     }
 
                     if *loading {
-                        <p>{"Loading users..."}</p>
+                        <Skeleton outline={Outline::Table} label="Loading users..." />
                     } else {
                         <div class="card">
                             <table class="data-table" data-testid="admin-users-table">
@@ -292,9 +273,11 @@ pub fn admin_users_page() -> Html {
                                                 <td>{ &u.email }</td>
                                                 <td>{ u.roles.join(", ") }</td>
                                                 <td>
-                                                    <span class="badge">
-                                                        { if u.enabled { "Enabled" } else { "Disabled" } }
-                                                    </span>
+                                                    if u.enabled {
+                                                        { view_status(StatusKind::Ok, "Enabled") }
+                                                    } else {
+                                                        { view_status(StatusKind::Bad, "Disabled") }
+                                                    }
                                                 </td>
                                                 <td>
                                                     { format!(
@@ -369,12 +352,12 @@ pub fn admin_user_form_page(props: &AdminUserFormProps) -> Html {
         <AppLayout {title}>
             <div class="page-container" data-testid="admin-user-form-page">
                 if !is_current_user_admin(&auth) {
-                    <div class="error-banner">{"Admin access required."}</div>
+                    <Message kind={MessageKind::Error}>{"Admin access required."}</Message>
                 } else {
                     <div class="page-header">
                         <h1>{ title }</h1>
                     </div>
-                    <AdminNav active="users" />
+                    { view_admin_tabs(Route::AdminUsers) }
                     { loader.view(|user| html! { <AdminUserForm user={(*user).clone()} /> }) }
                 }
             </div>
@@ -469,7 +452,7 @@ fn admin_user_form(props: &AdminUserFormInnerProps) -> Html {
     html! {
         <>
             if let Some(ref err) = *error {
-                <div class="error-banner" data-testid="admin-user-error">{ err }</div>
+                <Message kind={MessageKind::Error} test_id="admin-user-error">{ err }</Message>
             }
 
             <form class="card" data-testid="admin-user-form" onsubmit={on_submit}>
@@ -595,12 +578,12 @@ pub fn admin_configuration_page() -> Html {
         <AppLayout title="Admin Configuration">
             <div class="page-container" data-testid="admin-configuration-page">
                 if !is_current_user_admin(&auth) {
-                    <div class="error-banner">{"Admin access required."}</div>
+                    <Message kind={MessageKind::Error}>{"Admin access required."}</Message>
                 } else {
                     <div class="page-header">
                         <h1>{"Configuration & Branding"}</h1>
                     </div>
-                    <AdminNav active="configuration" />
+                    { view_admin_tabs(Route::AdminConfiguration) }
                     { loader.view(|config| html! {
                         <AdminConfigurationForm config={(*config).clone()} />
                     }) }
@@ -777,10 +760,10 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
     html! {
         <>
             if let Some(ref err) = *error {
-                <div class="error-banner" data-testid="admin-config-error">{ err }</div>
+                <Message kind={MessageKind::Error} test_id="admin-config-error">{ err }</Message>
             }
             if let Some(ref msg) = *success {
-                <div class="success-banner" data-testid="admin-config-success">{ msg }</div>
+                <Message kind={MessageKind::Ok} test_id="admin-config-success">{ msg }</Message>
             }
 
             <div class="card" style="margin-bottom: 1.25rem;">
@@ -951,9 +934,9 @@ fn admin_configuration_form(props: &AdminConfigurationFormProps) -> Html {
                     </select>
                 </div>
                 if git_servers.local != LocalGitServers::None {
-                    <div class="alert-warning" data-testid="admin-config-git-local-warning">
+                    <Message kind={MessageKind::Warning} test_id="admin-config-git-local-warning">
                         {"Users can then make this server connect to your local network. Allowed local servers can also be used over http://, which sends access tokens unencrypted."}
-                    </div>
+                    </Message>
                     <div class="form-group">
                         <label for="admin_config_git_local_list">
                             { if git_servers.local == LocalGitServers::All {
@@ -1022,19 +1005,19 @@ pub fn admin_errors_page() -> Html {
         <AppLayout title="Admin Error Log">
             <div class="page-container" data-testid="admin-errors-page">
                 if !is_current_user_admin(&auth) {
-                    <div class="error-banner">{"Admin access required."}</div>
+                    <Message kind={MessageKind::Error}>{"Admin access required."}</Message>
                 } else {
                     <div class="page-header">
                         <h1>{"Error Log"}</h1>
                     </div>
-                    <AdminNav active="errors" />
+                    { view_admin_tabs(Route::AdminErrors) }
 
                     if let Some(ref err) = *error {
-                        <div class="error-banner">{ err }</div>
+                        <Message kind={MessageKind::Error}>{ err }</Message>
                     }
 
                     if *loading {
-                        <p>{"Loading errors..."}</p>
+                        <Skeleton outline={Outline::Table} label="Loading errors..." />
                     } else if errors.is_empty() {
                         if error.is_none() {
                             <div class="card"><p>{"No server errors recorded."}</p></div>
@@ -1113,7 +1096,7 @@ pub fn admin_error_detail_page(props: &AdminErrorDetailProps) -> Html {
         <AppLayout title="Error Details">
             <div class="page-container" data-testid="admin-error-detail-page">
                 if !is_current_user_admin(&auth) {
-                    <div class="error-banner">{"Admin access required."}</div>
+                    <Message kind={MessageKind::Error}>{"Admin access required."}</Message>
                 } else {
                     <div class="page-header">
                         <h1>{"Error Details"}</h1>
@@ -1121,12 +1104,12 @@ pub fn admin_error_detail_page(props: &AdminErrorDetailProps) -> Html {
                             {"Back to Errors"}
                         </Link<Route>>
                     </div>
-                    <AdminNav active="errors" />
+                    { view_admin_tabs(Route::AdminErrors) }
 
                     if let Some(ref err) = *error {
-                        <div class="error-banner">{ err }</div>
+                        <Message kind={MessageKind::Error}>{ err }</Message>
                     } else if *loading {
-                        <p>{"Loading error details..."}</p>
+                        <Skeleton outline={Outline::Table} label="Loading error details..." />
                     } else if let Some(ref item) = *entry {
                         <div class="card">
                             <p><strong>{"Level: "}</strong>{ format!("{} ({})", item.level_name, item.level) }</p>

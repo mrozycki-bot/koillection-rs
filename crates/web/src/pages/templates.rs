@@ -4,8 +4,12 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{ButtonKind, LinkButton};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
+use crate::components::page_head::PageHead;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::router::Route;
 
 #[function_component(TemplatesPage)]
@@ -39,26 +43,33 @@ pub fn templates_page() -> Html {
     html! {
         <AppLayout title="Templates">
             <div data-testid="templates-page">
-                <div class="page-header">
-                    <h1>{"Templates"}</h1>
-                    <div class="page-actions">
-                        <Link<Route> to={Route::TemplateAdd} classes="btn btn-primary">
-                            <span data-testid="add-template-btn">{"+ Add Template"}</span>
-                        </Link<Route>>
-                    </div>
-                </div>
+                <PageHead
+                    title="Templates"
+                    lead="A template is a set of fields you can add to an item in one step."
+                >
+                    <LinkButton
+                        to={Route::TemplateAdd}
+                        kind={ButtonKind::Main}
+                        icon={Icon::Plus}
+                        test_id="add-template-btn"
+                    >
+                        {"Add template"}
+                    </LinkButton>
+                </PageHead>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading templates..."}</div>
+                    <Skeleton outline={Outline::Table} label="Loading templates..." />
                 } else if templates.is_empty() {
                     if error.is_none() {
-                        <div class="empty-state" data-testid="templates-empty">
-                            {"No templates yet. Create one to reuse metadata fields across items."}
-                        </div>
+                        <Empty
+                            title="No templates yet."
+                            text="Create one to reuse metadata fields across items."
+                            test_id="templates-empty"
+                        />
                     }
                 } else {
                     <table class="entity-table" data-testid="templates-list">

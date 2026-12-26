@@ -6,6 +6,8 @@ use web_sys::{File, HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
 
 use crate::api;
+use crate::components::states::{Message, MessageKind};
+use crate::components::tabs::{Choice, Switch};
 use crate::logic::url_pattern::url_matches_pattern;
 
 #[derive(Properties, PartialEq)]
@@ -200,18 +202,18 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
             if *expanded {
                 <div class="scrape-panel-body" data-testid="scrape-panel">
                     if let Some(ref err) = *error {
-                        <div class="alert alert-error" data-testid="scrape-error">{ err }</div>
+                        <Message kind={MessageKind::Error} test_id="scrape-error">{ err }</Message>
                     }
                     if *success {
-                        <div class="alert alert-success" data-testid="scrape-success">
+                        <Message kind={MessageKind::Ok} test_id="scrape-success">
                             {"Scraped fields applied to form."}
-                        </div>
+                        </Message>
                     }
                     { for warnings.iter().map(|warning| html! {
-                        <div class="alert-warning" role="status" data-testid="scrape-warning">{ warning }</div>
+                        <Message kind={MessageKind::Warning} test_id="scrape-warning">{ warning }</Message>
                     }) }
                     if let Some(ref address) = props.scraped_from_url {
-                        <p data-testid="scraped-from-url">
+                        <Message kind={MessageKind::Info} test_id="scraped-from-url">
                             {"Scraped from: "}
                             if is_web_address(address) {
                                 <a href={address.clone()} target="_blank" rel="noopener noreferrer">
@@ -220,7 +222,7 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
                             } else {
                                 { address }
                             }
-                        </p>
+                        </Message>
                     }
 
                     <div class="form-group">
@@ -245,28 +247,28 @@ pub fn scrape_panel(props: &ScrapePanelProps) -> Html {
                     </div>
 
                     <div class="scrape-mode-tabs">
-                        <button
-                            type="button"
-                            class={if !*mode_file { "btn btn-primary btn-sm" } else { "btn btn-secondary btn-sm" }}
-                            data-testid="scrape-mode-url"
-                            onclick={{
+                        <Switch<bool>
+                            label="Source"
+                            choices={vec![
+                                Choice {
+                                    value: false,
+                                    label: "From URL",
+                                    icon: None,
+                                    test_id: Some("scrape-mode-url"),
+                                },
+                                Choice {
+                                    value: true,
+                                    label: "From file",
+                                    icon: None,
+                                    test_id: Some("scrape-mode-file"),
+                                },
+                            ]}
+                            value={*mode_file}
+                            onchange={{
                                 let mode_file = mode_file.clone();
-                                Callback::from(move |_| mode_file.set(false))
+                                Callback::from(move |from_file| mode_file.set(from_file))
                             }}
-                        >
-                            {"From URL"}
-                        </button>
-                        <button
-                            type="button"
-                            class={if *mode_file { "btn btn-primary btn-sm" } else { "btn btn-secondary btn-sm" }}
-                            data-testid="scrape-mode-file"
-                            onclick={{
-                                let mode_file = mode_file.clone();
-                                Callback::from(move |_| mode_file.set(true))
-                            }}
-                        >
-                            {"From File"}
-                        </button>
+                        />
                     </div>
 
                     if *mode_file {

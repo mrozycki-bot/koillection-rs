@@ -2163,14 +2163,17 @@ name = "koillection-web"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "gloo-events 0.2.0",
  "gloo-net 0.6.0",
  "gloo-storage 0.3.0",
  "gloo-timers 0.3.0",
+ "gloo-utils 0.2.0",
  "js-sys",
  "koillection-shared",
  "pulldown-cmark",
  "serde",
  "serde_json",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
  "yew",

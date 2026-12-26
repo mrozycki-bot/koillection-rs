@@ -10,6 +10,7 @@ use yew::prelude::*;
 
 use crate::components::form_state::LoadState;
 use crate::components::page_task::spawn_page_task;
+use crate::components::states::{LoadError, Outline, Skeleton};
 use crate::logic::format::format_count;
 use crate::logic::paging::{last_page, page_numbers, Entry, Page, PagedList, Ticket};
 
@@ -110,13 +111,13 @@ impl<T: Entry> UsePagedList<T> {
         self.list.borrow()
     }
 
-    /// Shows the progress, an error with "Try Again", `empty`, or the entries with "Load more".
+    /// Shows the progress, an error with "Try again", `empty`, or the entries with "Load more".
     /// `name` is what the entries are called, e.g. `items`.
     pub fn view(&self, name: &str, empty: Html, entries: impl FnOnce(&[T]) -> Html) -> Html {
         let list = self.list();
         let on_load = {
             let this = self.clone();
-            Callback::from(move |_: MouseEvent| this.load_more())
+            Callback::from(move |()| this.load_more())
         };
         if list.is_known_empty() {
             return empty;
@@ -143,7 +144,7 @@ impl<T: Entry> UsePagedList<T> {
                                 data-testid={test_id(name, "load-more")}
                                 aria-label={format!("Load more {name}")}
                                 disabled={list.is_loading()}
-                                onclick={on_load}
+                                onclick={on_load.reform(|_: MouseEvent| ())}
                             >
                                 { if list.is_loading() { "Loading..." } else { "Load more" } }
                             </button>
@@ -248,14 +249,11 @@ impl<T> NumberedList<T> {
         }
     }
 
-    /// Shows the progress, an error with "Try Again", `empty`, or the entries with page numbers.
+    /// Shows the progress, an error with "Try again", `empty`, or the entries with page numbers.
     pub fn view(&self, name: &str, empty: Html, entries: impl FnOnce(&[T]) -> Html) -> Html {
         match &*self.state {
             LoadState::Loading => view_list_loading(name),
-            LoadState::Failed(err) => {
-                let on_retry = self.on_reload.reform(|_: MouseEvent| ());
-                view_list_error(name, err, Some(on_retry))
-            }
+            LoadState::Failed(err) => view_list_error(name, err, Some(self.on_reload())),
             LoadState::Ready(page) if page.total == 0 => empty,
             LoadState::Ready(page) => html! {
                 <>
@@ -314,23 +312,16 @@ fn test_id(name: &str, part: &str) -> String {
 }
 
 fn view_list_loading(name: &str) -> Html {
-    html! { <div class="empty-state">{ format!("Loading {name}...") }</div> }
+    html! { <Skeleton outline={Outline::Table} label={format!("Loading {name}...")} /> }
 }
 
-fn view_list_error(name: &str, err: &str, on_retry: Option<Callback<MouseEvent>>) -> Html {
+fn view_list_error(name: &str, err: &str, on_retry: Option<Callback<()>>) -> Html {
     html! {
-        <div class="alert-error" role="alert" data-testid={test_id(name, "load-error")}>
-            <p>{ format!("The list of {name} could not be loaded: {err}") }</p>
-            if let Some(on_retry) = on_retry {
-                <button
-                    type="button"
-                    class="btn btn-secondary btn-sm"
-                    data-testid={test_id(name, "retry")}
-                    onclick={on_retry}
-                >
-                    {"Try Again"}
-                </button>
-            }
-        </div>
+        <LoadError
+            text={format!("The list of {name} could not be loaded: {err}")}
+            {on_retry}
+            test_id={test_id(name, "load-error")}
+            retry_test_id={test_id(name, "retry")}
+        />
     }
 }

@@ -12,7 +12,9 @@ use crate::components::form_state::{list_or_warning, view_warnings};
 use crate::components::item_links::ItemLinks;
 use crate::components::layout::AppLayout;
 use crate::components::markdown::Markdown;
+use crate::components::marks::view_visibility;
 use crate::components::page_task::spawn_page_task;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -114,11 +116,11 @@ pub fn item_detail_page(props: &ItemDetailProps) -> Html {
         <AppLayout title={page_title}>
             <div data-testid="item-detail">
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading item..."}</div>
+                    <Skeleton outline={Outline::Item} label="Loading item..." />
                 } else if let Some(ref it) = *item {
                     { view_warnings(&warnings) }
                     <IfFeature feature={Feature::Tags}>{ view_warnings(&tag_warnings) }</IfFeature>
@@ -178,9 +180,7 @@ fn render_item_content(
             <div class="page-header">
                 <div>
                     <h1 data-testid="item-name">{ &it.name }</h1>
-                    <span class={format!("badge badge-{}", it.final_visibility)}>
-                        { &it.final_visibility }
-                    </span>
+                    { view_visibility(&it.final_visibility) }
                 </div>
                 <div class="page-actions">
                     <IfFeature feature={Feature::Loans}>
@@ -223,7 +223,7 @@ fn render_item_content(
                                 }}
                             />
                         } else {
-                            <div class="empty-state">{"No image"}</div>
+                            <Empty title="No image" />
                         }
                     </div>
                     <div>

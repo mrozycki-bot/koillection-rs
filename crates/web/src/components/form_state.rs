@@ -6,6 +6,7 @@ use std::future::Future;
 use std::ops::Deref;
 use std::rc::Rc;
 
+use super::states::{LoadError, Message, MessageKind, Outline, Skeleton};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
@@ -50,7 +51,7 @@ impl<T> Loader<T> {
             LoadState::Failed(err) => {
                 let state = self.state.clone();
                 let attempt = self.attempt.clone();
-                let on_retry = Callback::from(move |_: MouseEvent| {
+                let on_retry = Callback::from(move |()| {
                     state.set(LoadState::Loading);
                     attempt.set(*attempt + 1);
                 });
@@ -61,26 +62,21 @@ impl<T> Loader<T> {
 }
 
 pub fn view_loading() -> Html {
-    html! { <div class="empty-state" data-testid="form-loading">{"Loading..."}</div> }
+    html! { <Skeleton outline={Outline::Form} test_id="form-loading" /> }
 }
 
-pub fn view_load_error(err: &str, on_retry: Callback<MouseEvent>) -> Html {
+pub fn view_load_error(err: &str, on_retry: Callback<()>) -> Html {
     html! {
-        <div class="alert-error" role="alert" data-testid="form-load-error">
-            <p>{ format!("This page could not be loaded: {err}") }</p>
-            <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                data-testid="form-load-retry"
-                onclick={on_retry}
-            >
-                {"Try Again"}
-            </button>
-        </div>
+        <LoadError
+            text={format!("This page could not be loaded: {err}")}
+            {on_retry}
+            test_id="form-load-error"
+            retry_test_id="form-load-retry"
+        />
     }
 }
 
-/// Loads data when the page opens and again after "Try Again". An answer that arrives after the
+/// Loads data when the page opens and again after "Try again". An answer that arrives after the
 /// page was left is ignored.
 ///
 /// `load` does not run again when properties change, so pages for different entries need a `key`.
@@ -202,7 +198,7 @@ pub fn list_or_warning<T>(
 pub fn view_warnings(warnings: &[String]) -> Html {
     html! {
         { for warnings.iter().map(|warning| html! {
-            <div class="alert-warning" role="status" data-testid="form-warning">{ warning }</div>
+            <Message kind={MessageKind::Warning} test_id="form-warning">{ warning }</Message>
         }) }
     }
 }

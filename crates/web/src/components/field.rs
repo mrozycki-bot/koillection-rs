@@ -1,0 +1,251 @@
+//! Fields of forms, with label, help and error connected for screen readers.
+
+use web_sys::{HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
+use yew::prelude::*;
+
+use super::icon::Icon;
+
+/// Ids of the help and the error of the field `id`, for `aria-describedby`.
+fn described_by(id: &str, help: bool, error: bool) -> Option<String> {
+    match (error, help) {
+        (true, true) => Some(format!("{id}-error {id}-help")),
+        (true, false) => Some(format!("{id}-error")),
+        (false, true) => Some(format!("{id}-help")),
+        (false, false) => None,
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct FieldProps {
+    /// Id of the control inside.
+    pub id: AttrValue,
+    pub label: AttrValue,
+    /// Marks the field as optional next to its label.
+    #[prop_or_default]
+    pub optional: bool,
+    #[prop_or_default]
+    pub help: Option<AttrValue>,
+    #[prop_or_default]
+    pub error: Option<AttrValue>,
+    pub children: Html,
+}
+
+/// The frame of a field. [`TextField`] and [`SelectField`] already contain it.
+#[function_component(Field)]
+pub fn field(props: &FieldProps) -> Html {
+    let id = &props.id;
+    html! {
+        <div class="f">
+            <div class="lb">
+                <label for={id.clone()}>{ &props.label }</label>
+                if props.optional {
+                    <em>{" optional"}</em>
+                }
+            </div>
+            { props.children.clone() }
+            if let Some(ref error) = props.error {
+                <p class="err" id={format!("{id}-error")}>{ Icon::Warning }{ error }</p>
+            }
+            if let Some(ref help) = props.help {
+                <p class="help" id={format!("{id}-help")}>{ help }</p>
+            }
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct TextFieldProps {
+    pub id: AttrValue,
+    pub label: AttrValue,
+    pub value: AttrValue,
+    pub oninput: Callback<String>,
+    /// Type of the `<input>`, `textarea` for several lines.
+    #[prop_or(AttrValue::Static("text"))]
+    pub kind: AttrValue,
+    #[prop_or_default]
+    pub required: bool,
+    #[prop_or_default]
+    pub optional: bool,
+    #[prop_or_default]
+    pub placeholder: Option<AttrValue>,
+    #[prop_or_default]
+    pub autocomplete: Option<AttrValue>,
+    #[prop_or_default]
+    pub help: Option<AttrValue>,
+    #[prop_or_default]
+    pub error: Option<AttrValue>,
+    #[prop_or_default]
+    pub test_id: Option<AttrValue>,
+}
+
+#[function_component(TextField)]
+pub fn text_field(props: &TextFieldProps) -> Html {
+    let describedby = described_by(&props.id, props.help.is_some(), props.error.is_some());
+    let invalid = props.error.is_some().then_some("true");
+    let control = if props.kind == "textarea" {
+        html! {
+            <textarea
+                id={props.id.clone()}
+                required={props.required}
+                placeholder={props.placeholder.clone()}
+                aria-describedby={describedby}
+                aria-invalid={invalid}
+                data-testid={props.test_id.clone()}
+                value={props.value.clone()}
+                oninput={props.oninput.reform(|e: InputEvent| {
+                    e.target_unchecked_into::<HtmlTextAreaElement>().value()
+                })}
+            />
+        }
+    } else {
+        html! {
+            <input
+                id={props.id.clone()}
+                type={props.kind.clone()}
+                required={props.required}
+                placeholder={props.placeholder.clone()}
+                autocomplete={props.autocomplete.clone()}
+                aria-describedby={describedby}
+                aria-invalid={invalid}
+                data-testid={props.test_id.clone()}
+                value={props.value.clone()}
+                oninput={props.oninput.reform(|e: InputEvent| {
+                    e.target_unchecked_into::<HtmlInputElement>().value()
+                })}
+            />
+        }
+    };
+    html! {
+        <Field
+            id={props.id.clone()}
+            label={props.label.clone()}
+            optional={props.optional}
+            help={props.help.clone()}
+            error={props.error.clone()}
+        >
+            { control }
+        </Field>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SelectFieldProps {
+    pub id: AttrValue,
+    pub label: AttrValue,
+    pub value: AttrValue,
+    pub onchange: Callback<String>,
+    /// The `<option>` elements. The current one needs `selected`, because the browser ignores a
+    /// value that is set before its options exist.
+    pub children: Html,
+    #[prop_or_default]
+    pub optional: bool,
+    #[prop_or_default]
+    pub help: Option<AttrValue>,
+    #[prop_or_default]
+    pub error: Option<AttrValue>,
+    #[prop_or_default]
+    pub test_id: Option<AttrValue>,
+}
+
+#[function_component(SelectField)]
+pub fn select_field(props: &SelectFieldProps) -> Html {
+    html! {
+        <Field
+            id={props.id.clone()}
+            label={props.label.clone()}
+            optional={props.optional}
+            help={props.help.clone()}
+            error={props.error.clone()}
+        >
+            <select
+                id={props.id.clone()}
+                aria-describedby={described_by(&props.id, props.help.is_some(), props.error.is_some())}
+                aria-invalid={props.error.is_some().then_some("true")}
+                data-testid={props.test_id.clone()}
+                value={props.value.clone()}
+                onchange={props.onchange.reform(|e: Event| {
+                    e.target_unchecked_into::<HtmlSelectElement>().value()
+                })}
+            >
+                { props.children.clone() }
+            </select>
+        </Field>
+    }
+}
+
+/// The options of a visibility field.
+pub fn visibility_options(current: &str) -> Html {
+    [
+        ("public", "Public"),
+        ("internal", "Internal, only signed-in users"),
+        ("private", "Private, only you"),
+    ]
+    .into_iter()
+    .map(|(value, label)| {
+        html! { <option {value} selected={value == current}>{ label }</option> }
+    })
+    .collect()
+}
+
+#[derive(Properties, PartialEq)]
+pub struct CheckboxProps {
+    pub label: AttrValue,
+    pub checked: bool,
+    pub onchange: Callback<bool>,
+    #[prop_or_default]
+    pub help: Option<AttrValue>,
+    #[prop_or_default]
+    pub disabled: bool,
+    #[prop_or_default]
+    pub test_id: Option<AttrValue>,
+}
+
+#[function_component(Checkbox)]
+pub fn checkbox(props: &CheckboxProps) -> Html {
+    html! {
+        <label class="ck">
+            <input
+                type="checkbox"
+                checked={props.checked}
+                disabled={props.disabled}
+                data-testid={props.test_id.clone()}
+                onchange={props.onchange.reform(|e: Event| {
+                    e.target_unchecked_into::<HtmlInputElement>().checked()
+                })}
+            />
+            <span>
+                { &props.label }
+                if let Some(ref help) = props.help {
+                    <small>{ help }</small>
+                }
+            </span>
+        </label>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SaveBarProps {
+    pub children: Html,
+}
+
+/// The buttons of a form. They stay at the lower edge of the window while the form scrolls.
+#[function_component(SaveBar)]
+pub fn save_bar(props: &SaveBarProps) -> Html {
+    html! { <div class="save">{ props.children.clone() }</div> }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_is_described_by_its_error_first() {
+        assert_eq!(described_by("name", false, false), None);
+        assert_eq!(described_by("name", true, false).unwrap(), "name-help");
+        assert_eq!(described_by("name", false, true).unwrap(), "name-error");
+        assert_eq!(
+            described_by("name", true, true).unwrap(),
+            "name-error name-help"
+        );
+    }
+}

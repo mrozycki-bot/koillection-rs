@@ -11,8 +11,10 @@ use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::form_state::{list_or_warning, view_warnings};
 use crate::components::layout::AppLayout;
+use crate::components::marks::view_visibility_icon;
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::formats::use_formats;
 use crate::logic::delete_texts::wishlist_impact_text;
 use crate::router::Route;
@@ -198,11 +200,11 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                 }
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="wishlist-detail-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="wishlist-detail-error">{ err }</Message>
                 }
 
                 if *loading {
-                    <p>{"Loading wishlist..."}</p>
+                    <Skeleton outline={Outline::Grid} label="Loading wishlist..." />
                 } else if let Some(ref wl) = *wishlist {
                     <div class="page-header">
                         <h1 data-testid="wishlist-name">{ &wl.name }</h1>
@@ -244,7 +246,7 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                                                     }
                                                     <div class="card-body">
                                                         <div class="card-title">{ &child.name }</div>
-                                                        <span class="badge">{ &child.final_visibility }</span>
+                                                        { view_visibility_icon(&child.final_visibility) }
                                                     </div>
                                                 </div>
                                             </Link<Route>>
@@ -315,13 +317,11 @@ pub fn wishlist_detail_page(props: &WishlistDetailProps) -> Html {
                     <section class="section">
                         <h2>{"Wishes"}</h2>
                         if let Some(ref err) = *wishes_error {
-                            <div class="alert-error" role="alert" data-testid="wishes-load-error">
+                            <Message kind={MessageKind::Error} test_id="wishes-load-error">
                                 { format!("The list of wishes could not be loaded: {err}") }
-                            </div>
+                            </Message>
                         } else if wishes.is_empty() {
-                            <div class="empty-state" data-testid="wishes-empty">
-                                <p>{"No wishes in this wishlist yet."}</p>
-                            </div>
+                            <Empty title="No wishes in this wishlist yet." test_id="wishes-empty" />
                         } else {
                             <div class="wishes-list" data-testid="wishes-list">
                                 { for wishes.iter().enumerate().map(|(idx, wish)| {

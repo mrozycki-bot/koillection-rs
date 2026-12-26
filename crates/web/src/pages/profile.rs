@@ -5,9 +5,12 @@ use yew::prelude::*;
 
 use crate::api;
 use crate::auth::{AuthAction, AuthContext};
+use crate::components::button::{Button, ButtonKind};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::form_state::{unlisted_option, use_edited, use_load, Edited};
 use crate::components::layout::AppLayout;
+use crate::components::marks::view_progress;
+use crate::components::states::{Message, MessageKind};
 use crate::logic::account_changes::me_changes;
 use crate::logic::format::{format_bytes, format_day};
 
@@ -212,10 +215,10 @@ fn profile_form(props: &ProfileFormProps) -> Html {
     html! {
         <>
             if let Some(ref err) = *error {
-                <div class="error-banner" data-testid="profile-error">{ err }</div>
+                <Message kind={MessageKind::Error} test_id="profile-error">{ err }</Message>
             }
             if let Some(ref msg) = *success {
-                <div class="success-banner" data-testid="profile-success">{ msg }</div>
+                <Message kind={MessageKind::Ok} test_id="profile-success">{ msg }</Message>
             }
 
             <div class="card" style="margin-bottom: 1.5rem;">
@@ -239,14 +242,14 @@ fn profile_form(props: &ProfileFormProps) -> Html {
                             onchange={on_avatar_change}
                         />
                         if saved.avatar.is_some() {
-                            <button
-                                type="button"
-                                class="btn btn-danger btn-sm"
-                                data-testid="profile-avatar-delete"
+                            <Button
+                                kind={ButtonKind::Text}
+                                small=true
                                 onclick={on_avatar_delete}
+                                test_id="profile-avatar-delete"
                             >
-                                {"Remove Avatar"}
-                            </button>
+                                {"Remove avatar"}
+                            </Button>
                         }
                         <p style="margin-top: 0.5rem; color: var(--text-muted); font-size: 0.875rem;">
                             { format!(
@@ -255,6 +258,11 @@ fn profile_form(props: &ProfileFormProps) -> Html {
                                 format_bytes(saved.disk_space_allowed.max(0) as u64)
                             ) }
                         </p>
+                        { view_progress(
+                            "Disk space used",
+                            saved.used_disk_space as f64,
+                            saved.disk_space_allowed.max(0) as f64,
+                        ) }
                     </div>
                 </div>
             </div>

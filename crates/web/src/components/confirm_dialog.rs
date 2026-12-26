@@ -4,8 +4,11 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlDialogElement, HtmlElement};
 use yew::prelude::*;
+
+use super::button::{Button, ButtonKind};
+use super::dialog::{is_repeated_click, Dialog};
+use super::states::{Message, MessageKind};
 
 type ResultFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>>>>;
 
@@ -82,7 +85,6 @@ pub struct ConfirmDialogProps {
 /// Modal question before an action that cannot be undone.
 #[function_component(ConfirmDialog)]
 pub fn confirm_dialog(props: &ConfirmDialogProps) -> Html {
-    let dialog_ref = use_node_ref();
     let cancel_ref = use_node_ref();
     let running = use_state(|| false);
     // Unlike `running`, this changes at once, so a second click before the next render sees it.
@@ -91,25 +93,12 @@ pub fn confirm_dialog(props: &ConfirmDialogProps) -> Html {
     let count = use_state(|| None::<Result<String, String>>);
 
     {
-        let dialog_ref = dialog_ref.clone();
-        let cancel_ref = cancel_ref.clone();
         let error = error.clone();
         let count = count.clone();
         use_effect_with((*props.request).clone(), move |request| {
             error.set(None);
             count.set(None);
             let outdated = Rc::new(Cell::new(false));
-            if let Some(dialog) = dialog_ref.cast::<HtmlDialogElement>() {
-                if request.is_none() {
-                    // Closing, unlike removing the element, gives the focus back to the button.
-                    dialog.close();
-                } else if !dialog.open() {
-                    let _ = dialog.show_modal();
-                    if let Some(cancel) = cancel_ref.cast::<HtmlElement>() {
-                        let _ = cancel.focus();
-                    }
-                }
-            }
             if let Some(load) = request.as_ref().and_then(|r| r.count.clone()) {
                 let outdated = outdated.clone();
                 spawn_local(async move {
@@ -129,45 +118,6 @@ pub fn confirm_dialog(props: &ConfirmDialogProps) -> Html {
         Callback::from(move |()| {
             if !*running_now.borrow() {
                 request.set(None);
-            }
-        })
-    };
-
-    let on_escape = {
-        let dismiss = dismiss.clone();
-        Callback::from(move |e: Event| {
-            e.prevent_default();
-            dismiss.emit(());
-        })
-    };
-
-    // Browsers may close the dialog on a repeated Escape even if `cancel` was prevented.
-    let on_close = {
-        let request = props.request.clone();
-        let running_now = running_now.clone();
-        let dialog_ref = dialog_ref.clone();
-        Callback::from(move |_: Event| {
-            let Some(dialog) = dialog_ref.cast::<HtmlDialogElement>() else {
-                return;
-            };
-            if request.is_none() || dialog.open() {
-                return;
-            }
-            if *running_now.borrow() {
-                let _ = dialog.show_modal();
-            } else {
-                request.set(None);
-            }
-        })
-    };
-
-    // The content fills the whole dialog, so only clicks outside have the dialog as their target.
-    let on_dialog_click = {
-        let dismiss = dismiss.clone();
-        Callback::from(move |e: MouseEvent| {
-            let outside = e.target_dyn_into::<HtmlDialogElement>().is_some();
-            if outside && !is_repeated_click(&e) {
-                dismiss.emit(());
             }
         })
     };
@@ -201,64 +151,54 @@ pub fn confirm_dialog(props: &ConfirmDialogProps) -> Html {
         })
     };
 
+    let title = props.request.as_ref().map(|request| request.title.clone());
     html! {
-        <dialog
-            ref={dialog_ref}
-            class="confirm-dialog"
-            aria-labelledby="confirm-dialog-title"
-            aria-describedby="confirm-dialog-message"
-            data-testid="confirm-dialog"
-            oncancel={on_escape}
-            onclose={on_close}
-            onclick={on_dialog_click}
+        <Dialog
+            id="confirm-dialog"
+            open={props.request.is_some()}
+            title={title.unwrap_or_default()}
+            on_close={dismiss.clone()}
+            locked={*running}
+            focus={cancel_ref.clone()}
+            describedby="confirm-dialog-message"
+            test_id="confirm-dialog"
         >
             if let Some(ref request) = *props.request {
-                <div class="confirm-dialog-body">
-                    <h2 id="confirm-dialog-title">{ &request.title }</h2>
-                    <div id="confirm-dialog-message" data-testid="confirm-dialog-message">
-                        if let Some(Ok(ref text)) = *count {
-                            <p>{ text }</p>
-                        } else if !request.warning.is_empty() {
-                            <p>{ &request.warning }</p>
-                        }
-                        if let Some(Err(_)) = *count {
-                            <p>{"The contents could not be counted."}</p>
-                        }
-                        <p>{"This cannot be undone."}</p>
-                    </div>
-                    if let Some(ref err) = *error {
-                        <div class="alert-error" role="alert" data-testid="confirm-dialog-error">{ err }</div>
+                <div id="confirm-dialog-message" data-testid="confirm-dialog-message">
+                    if let Some(Ok(ref text)) = *count {
+                        <p>{ text }</p>
+                    } else if !request.warning.is_empty() {
+                        <p>{ &request.warning }</p>
                     }
-                    <div class="form-actions">
-                        <button
-                            ref={cancel_ref}
-                            type="button"
-                            class="btn btn-secondary"
-                            disabled={*running}
-                            data-testid="confirm-dialog-cancel"
-                            onclick={dismiss.reform(|_: MouseEvent| ())}
-                        >
-                            {"Cancel"}
-                        </button>
-                        <button
-                            type="button"
-                            class="btn btn-danger"
-                            disabled={*running}
-                            data-testid="confirm-dialog-confirm"
-                            onclick={on_confirm}
-                        >
-                            { if *running { "Please wait..." } else { request.confirm_label } }
-                        </button>
-                    </div>
+                    if let Some(Err(_)) = *count {
+                        <p>{"The contents could not be counted."}</p>
+                    }
+                    <p>{"This cannot be undone."}</p>
+                </div>
+                if let Some(ref err) = *error {
+                    <Message kind={MessageKind::Error} test_id="confirm-dialog-error">{ err }</Message>
+                }
+                <div class="act">
+                    <Button
+                        node_ref={cancel_ref}
+                        disabled={*running}
+                        onclick={dismiss.reform(|_: MouseEvent| ())}
+                        test_id="confirm-dialog-cancel"
+                    >
+                        {"Cancel"}
+                    </Button>
+                    <Button
+                        kind={ButtonKind::Delete}
+                        busy={*running}
+                        onclick={on_confirm}
+                        test_id="confirm-dialog-confirm"
+                    >
+                        { if *running { "Please wait..." } else { request.confirm_label } }
+                    </Button>
                 </div>
             }
-        </dialog>
+        </Dialog>
     }
-}
-
-/// True for the second click of a double click, for example on the button that opened the dialog.
-fn is_repeated_click(e: &MouseEvent) -> bool {
-    e.detail() > 1
 }
 
 #[cfg(test)]

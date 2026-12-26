@@ -15,6 +15,7 @@ use crate::components::form_state::{
 use crate::components::scraped_image::{
     apply_scraped_image, scraped_image, view_scraped_image, ScrapedImage, UploadChoice,
 };
+use crate::components::states::{Message, MessageKind};
 use crate::logic::changes::{linked_id, non_blank};
 use crate::logic::datum_draft::{self, NewField};
 use crate::logic::datum_value::{choice_options, toggle_choice};
@@ -165,7 +166,7 @@ pub fn datum_editor(props: &DatumEditorProps) -> Html {
                 { view_warnings(&lists.warnings) }
             }
             { for errors.iter().map(|err| html! {
-                <div class="alert-error" role="alert" data-testid="datum-editor-error">{ err }</div>
+                <Message kind={MessageKind::Error} test_id="datum-editor-error">{ err }</Message>
             }) }
 
             <div class="datum-toolbar">

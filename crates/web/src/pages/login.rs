@@ -1,10 +1,12 @@
 use koillection_shared::LoginRequest;
-use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
 use crate::auth::{AuthAction, AuthContext};
+use crate::components::button::{Button, ButtonKind};
+use crate::components::field::{Checkbox, TextField};
+use crate::components::states::{Message, MessageKind};
 use crate::router::Route;
 
 #[function_component(LoginPage)]
@@ -27,30 +29,6 @@ pub fn login_page() -> Html {
     if auth.user.is_some() {
         return html! { <Redirect<Route> to={Route::Collections} /> };
     }
-
-    let on_login_input = {
-        let login = login.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            login.set(input.value());
-        })
-    };
-
-    let on_password_input = {
-        let password = password.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            password.set(input.value());
-        })
-    };
-
-    let on_stay_signed_in_change = {
-        let stay_signed_in = stay_signed_in.clone();
-        Callback::from(move |e: Event| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            stay_signed_in.set(input.checked());
-        })
-    };
 
     let on_submit = {
         let login = login.clone();
@@ -98,51 +76,44 @@ pub fn login_page() -> Html {
                 <p class="subtitle">{"Sign in with your username or email."}</p>
 
                 if let Some(ref msg) = *error {
-                    <div class="alert-error" data-testid="login-error">{ msg }</div>
+                    <Message kind={MessageKind::Error} test_id="login-error">{ msg }</Message>
                 }
 
                 <form onsubmit={on_submit} data-testid="login-form">
-                    <div class="form-group">
-                        <label for="login-identifier">{"Username or email"}</label>
-                        <input
-                            id="login-identifier"
-                            type="text"
-                            required=true
-                            value={(*login).clone()}
-                            oninput={on_login_input}
-                            data-testid="login-identifier"
-                        />
-                    </div>
-                    <div class="form-group">
-                        <label for="login-password">{"Password"}</label>
-                        <input
-                            id="login-password"
-                            type="password"
-                            required=true
-                            value={(*password).clone()}
-                            oninput={on_password_input}
-                            data-testid="login-password"
-                        />
-                    </div>
-                    <div class="form-group">
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={*stay_signed_in}
-                                onchange={on_stay_signed_in_change}
-                                data-testid="login-stay-signed-in"
-                            />
-                            {"Stay signed in"}
-                        </label>
-                    </div>
-                    <button
-                        type="submit"
-                        class="btn btn-primary"
-                        disabled={*submitting}
-                        data-testid="login-submit"
+                    <TextField
+                        id="login-identifier"
+                        label="Username or email"
+                        kind="text"
+                        required=true
+                        autocomplete="username"
+                        value={(*login).clone()}
+                        oninput={Callback::from(move |text| login.set(text))}
+                        test_id="login-identifier"
+                    />
+                    <TextField
+                        id="login-password"
+                        label="Password"
+                        kind="password"
+                        required=true
+                        autocomplete="current-password"
+                        value={(*password).clone()}
+                        oninput={Callback::from(move |text| password.set(text))}
+                        test_id="login-password"
+                    />
+                    <Checkbox
+                        label="Stay signed in"
+                        checked={*stay_signed_in}
+                        onchange={Callback::from(move |on| stay_signed_in.set(on))}
+                        test_id="login-stay-signed-in"
+                    />
+                    <Button
+                        kind={ButtonKind::Main}
+                        submit=true
+                        busy={*submitting}
+                        test_id="login-submit"
                     >
                         { if *submitting { "Signing in..." } else { "Sign in" } }
-                    </button>
+                    </Button>
                 </form>
             </div>
         </div>

@@ -6,6 +6,8 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::components::marks::Chip;
+use crate::components::states::{Message, MessageKind};
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -151,7 +153,7 @@ pub fn batch_tagging_page(props: &BatchTaggingProps) -> Html {
                 </p>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="batch-tagging-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="batch-tagging-error">{ err }</Message>
                 }
 
                 <form onsubmit={on_submit} data-testid="batch-tagging-form">
@@ -212,22 +214,18 @@ pub fn batch_tagging_page(props: &BatchTaggingProps) -> Html {
                             { for selected_tags.iter().enumerate().map(|(idx, lbl)| {
                                 let selected_tags = selected_tags.clone();
                                 html! {
-                                    <span class="badge" style="display:inline-flex;align-items:center;gap:0.35rem;">
+                                    <Chip
+                                        name={lbl.clone()}
+                                        on_remove={Callback::from(move |()| {
+                                            let mut next = (*selected_tags).clone();
+                                            if idx < next.len() {
+                                                next.remove(idx);
+                                                selected_tags.set(next);
+                                            }
+                                        })}
+                                    >
                                         { lbl }
-                                        <button
-                                            type="button"
-                                            style="background:none;border:none;cursor:pointer;font-weight:bold;padding:0;"
-                                            onclick={Callback::from(move |_| {
-                                                let mut next = (*selected_tags).clone();
-                                                if idx < next.len() {
-                                                    next.remove(idx);
-                                                    selected_tags.set(next);
-                                                }
-                                            })}
-                                        >
-                                            {"×"}
-                                        </button>
-                                    </span>
+                                    </Chip>
                                 }
                             }) }
                         </div>

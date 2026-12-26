@@ -12,6 +12,7 @@ use crate::components::form_state::{image_error, use_edited, use_load, use_page_
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
 use crate::components::scraped_image::{apply_scraped_image, view_scraped_image, UploadChoice};
+use crate::components::states::{Message, MessageKind};
 use crate::logic::changes::{changed, changed_source, changed_text, linked_id, non_blank};
 use crate::router::Route;
 
@@ -241,7 +242,7 @@ fn wish_form(props: &WishFormInnerProps) -> Html {
                 <h1>{ heading }</h1>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="wish-form-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="wish-form-error">{ err }</Message>
                 }
 
                 <form onsubmit={on_submit} data-testid="wish-form">

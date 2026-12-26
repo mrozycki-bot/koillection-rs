@@ -5,6 +5,7 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::layout::AppLayout;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::router::Route;
 
 #[function_component(SignaturesPage)]
@@ -41,16 +42,18 @@ pub fn signatures_page() -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading signatures..."}</div>
+                    <Skeleton outline={Outline::Grid} label="Loading signatures..." />
                 } else if signatures.is_empty() {
                     if error.is_none() {
-                        <div class="empty-state" data-testid="signatures-empty">
-                            {"No signatures yet. Add a Signature datum to an item to see it here."}
-                        </div>
+                        <Empty
+                            title="No signatures yet."
+                            text="Add a Signature datum to an item to see it here."
+                            test_id="signatures-empty"
+                        />
                     }
                 } else {
                     <div class="entity-grid" data-testid="signatures-grid">
@@ -62,7 +65,7 @@ pub fn signatures_page() -> Html {
                                     to={Route::ItemDetail { id: item_id }}
                                     classes="entity-card"
                                 >
-                                    <div class="entity-card-cover" style="background-color: var(--soft);">
+                                    <div class="entity-card-cover" style="background-color: var(--soft); color: var(--mute);">
                                         if let Some(img) = thumb {
                                             <img loading="lazy" src={format!("/{img}")} alt={sig.item_name.clone()} />
                                         } else {

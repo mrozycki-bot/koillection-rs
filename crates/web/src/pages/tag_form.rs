@@ -12,6 +12,7 @@ use crate::components::form_state::{
     UNLISTED_ENTRY,
 };
 use crate::components::layout::AppLayout;
+use crate::components::states::{Message, MessageKind};
 use crate::logic::changes::{changed, changed_link, changed_text, link, linked_id, non_blank};
 use crate::router::Route;
 
@@ -176,7 +177,7 @@ fn tag_form(props: &TagFormInnerProps) -> Html {
             <div class="card">
                 <h1>{ heading }</h1>
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="tag-form-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="tag-form-error">{ err }</Message>
                 }
                 <form onsubmit={on_submit} data-testid="tag-form">
                     <div class="form-group">

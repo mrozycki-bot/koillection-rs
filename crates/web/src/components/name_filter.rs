@@ -65,8 +65,8 @@ impl NameFilter {
 
 pub fn view_no_match() -> Html {
     html! {
-        <div class="empty-state" role="status" data-testid="name-filter-empty">
+        <p class="no-match" role="status" data-testid="name-filter-empty">
             {"No entries match the filter."}
-        </div>
+        </p>
     }
 }

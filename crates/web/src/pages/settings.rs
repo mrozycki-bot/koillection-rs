@@ -7,6 +7,7 @@ use crate::api;
 use crate::auth::{AuthAction, AuthContext};
 use crate::components::form_state::{unlisted_option, use_edited, use_load};
 use crate::components::layout::AppLayout;
+use crate::components::states::{Message, MessageKind};
 use crate::i18n::SUPPORTED_LOCALES;
 use crate::logic::account_changes::me_changes;
 
@@ -93,10 +94,10 @@ fn settings_form(props: &SettingsFormProps) -> Html {
     html! {
         <>
             if let Some(ref err) = *error {
-                <div class="error-banner" data-testid="settings-error">{ err }</div>
+                <Message kind={MessageKind::Error} test_id="settings-error">{ err }</Message>
             }
             if let Some(ref msg) = *success {
-                <div class="success-banner" data-testid="settings-success">{ msg }</div>
+                <Message kind={MessageKind::Ok} test_id="settings-success">{ msg }</Message>
             }
 
             <form class="card" data-testid="settings-form" onsubmit={on_submit}>

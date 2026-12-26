@@ -13,6 +13,8 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::datum_display::view_field_value;
 use crate::components::layout::AppLayout;
+use crate::components::marks::{view_status, StatusKind};
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::formats::use_formats;
 use crate::logic::import_messages::import_messages;
 use crate::router::Route;
@@ -100,7 +102,7 @@ pub fn import_upload_page(props: &CollectionImportProps) -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="import-upload-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="import-upload-error">{ err }</Message>
                 }
 
                 <form class="card" onsubmit={on_submit} data-testid="import-upload-form">
@@ -286,11 +288,11 @@ pub fn import_mapping_page(props: &CollectionImportDraftProps) -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading draft..."}</div>
+                    <Skeleton outline={Outline::Form} label="Loading draft..." />
                 } else if let Some(ref d) = *draft {
                     <form class="card" onsubmit={on_submit} data-testid="import-mapping-form">
                         <p>
@@ -510,11 +512,11 @@ pub fn import_preview_page(props: &CollectionImportDraftProps) -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Validating and building preview..."}</div>
+                    <Skeleton outline={Outline::Table} label="Validating and building preview..." />
                 } else if let Some(ref p) = *preview {
                     if !p.errors.is_empty() {
                         <div class="card" data-testid="import-validation-errors">
@@ -635,6 +637,15 @@ pub fn import_preview_page(props: &CollectionImportDraftProps) -> Html {
     }
 }
 
+fn view_job_status(status: &str) -> Html {
+    let kind = match status {
+        "done" => StatusKind::Ok,
+        "failed" => StatusKind::Bad,
+        _ => StatusKind::Waiting,
+    };
+    view_status(kind, status)
+}
+
 /// Step 4: Import jobs status tracker with automatic polling while any job is pending/processing.
 #[function_component(ImportsPage)]
 pub fn imports_page() -> Html {
@@ -700,14 +711,14 @@ pub fn imports_page() -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading imports..."}</div>
+                    <Skeleton outline={Outline::Table} label="Loading imports..." />
                 } else if jobs.is_empty() {
                     if error.is_none() {
-                        <div class="empty-state">{"No imports have been run yet."}</div>
+                        <Empty title="No imports have been run yet." />
                     }
                 } else {
                     <table class="data-table" data-testid="imports-table">
@@ -738,8 +749,8 @@ pub fn imports_page() -> Html {
                                             }
                                         </td>
                                         <td>
-                                            <span class={format!("badge badge-{}", job.status)} data-testid="import-job-status">
-                                                { &job.status }
+                                            <span data-testid="import-job-status">
+                                                { view_job_status(&job.status) }
                                             </span>
                                         </td>
                                         <td>{ format!("{} / {}", job.processed_rows, job.total_rows) }</td>

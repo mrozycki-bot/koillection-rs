@@ -12,6 +12,7 @@ use crate::components::form_state::{
     UNLISTED_ENTRY,
 };
 use crate::components::layout::AppLayout;
+use crate::components::states::{Message, MessageKind};
 use crate::logic::changes::changed;
 use crate::logic::template_changes::{DraftField, DraftFields};
 use crate::router::Route;
@@ -194,7 +195,7 @@ fn template_form(props: &TemplateFormInnerProps) -> Html {
             <div class="card">
                 <h1>{ heading }</h1>
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="template-form-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="template-form-error">{ err }</Message>
                 }
                 <form onsubmit={on_submit} data-testid="template-form">
                     <div class="form-group">

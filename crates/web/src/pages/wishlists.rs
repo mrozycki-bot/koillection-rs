@@ -5,9 +5,13 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{ButtonKind, LinkButton};
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
+use crate::components::marks::{view_visibility, view_visibility_icon};
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::logic::display_settings::{sorted_section_patch, SortedSectionSettings};
 use crate::router::Route;
 
@@ -142,7 +146,7 @@ pub fn wishlists_page() -> Html {
                 </div>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="wishlists-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="wishlists-error">{ err }</Message>
                 }
 
                 if *show_config && display_config.is_some() {
@@ -217,14 +221,24 @@ pub fn wishlists_page() -> Html {
                 }
 
                 if *loading {
-                    <div class="empty-state">{"Loading wishlists..."}</div>
+                    <Skeleton outline={Outline::Grid} label="Loading wishlists..." />
                 } else {
                     { wishlists.view(
                         "wishlists",
                         html! {
-                            <div class="empty-state" data-testid="wishlists-empty">
-                                <p>{"No wishlists yet. Create your first wishlist!"}</p>
-                            </div>
+                            <Empty
+                                title="No wishlists yet."
+                                text="A wishlist holds things you would like to have."
+                                test_id="wishlists-empty"
+                            >
+                                <LinkButton
+                                    to={Route::WishlistAdd}
+                                    kind={ButtonKind::Main}
+                                    icon={Icon::Plus}
+                                >
+                                    {"Add wishlist"}
+                                </LinkButton>
+                            </Empty>
                         },
                         |wishlists| if mode == "list" { html! {
                             <table class="data-table" data-testid="wishlists-list">
@@ -242,7 +256,7 @@ pub fn wishlists_page() -> Html {
                                                 <td>
                                                     <Link<Route> to={Route::WishlistDetail { id }}>{ &wl.name }</Link<Route>>
                                                 </td>
-                                                <td><span class="badge">{ &wl.final_visibility }</span></td>
+                                                <td>{ view_visibility(&wl.final_visibility) }</td>
                                             </tr>
                                         }
                                     }) }
@@ -265,7 +279,7 @@ pub fn wishlists_page() -> Html {
                                                         }
                                                         <div class="card-body">
                                                             <div class="card-title">{ &wl.name }</div>
-                                                            <span class="badge">{ &wl.final_visibility }</span>
+                                                            { view_visibility_icon(&wl.final_visibility) }
                                                         </div>
                                                     </div>
                                                 </Link<Route>>

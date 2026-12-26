@@ -132,16 +132,16 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
 
     await expect(heads(items)).toHaveText(['Name', 'Pages', 'Author', 'Visibility', 'Actions']);
     await expect(cells(page, `item-row-${first}`)).toHaveText([
-      'Dune', '412', 'Frank Herbert', 'public', /Edit\s*Delete/,
+      'Dune', '412', 'Frank Herbert', 'Public', /Edit\s*Delete/,
     ]);
     await expect(cells(page, `item-row-${second}`)).toHaveText([
-      'Emma', '', '', 'public', /Edit\s*Delete/,
+      'Emma', '', '', 'Public', /Edit\s*Delete/,
     ]);
     await expect(heads(page.getByTestId('collections-list'))).toHaveText([
       'Title', 'Room', 'Lamp', 'Visibility', 'Actions',
     ]);
     await expect(cells(page, `collection-row-${child}`)).toHaveText([
-      'Shelf', 'Attic', 'Yes ✓', 'public', /Edit\s*Delete/,
+      'Shelf', 'Attic', 'Yes ✓', 'Public', /Edit\s*Delete/,
     ]);
 
     const { rows } = await getPool().query(
@@ -212,7 +212,7 @@ test.describe('@ui-list-columns Tables show the chosen columns', () => {
     await logIn(page, alice);
     await page.goto('/collections');
     await expect(cells(page, `collection-row-${root}`)).toHaveText([
-      'Books', 'Cellar', 'public', /Edit\s*Delete/,
+      'Books', 'Cellar', 'Public', /Edit\s*Delete/,
     ]);
     await expect(page.getByRole('link', { name: 'Edit Books' })).toHaveAttribute(
       'href',

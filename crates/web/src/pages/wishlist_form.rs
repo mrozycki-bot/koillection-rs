@@ -1,15 +1,20 @@
 use koillection_shared::{wishlist_iri, WishlistCreateRequest, WishlistDto, WishlistUpdateRequest};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{File, HtmlInputElement, HtmlSelectElement};
+use web_sys::File;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{Button, ButtonKind, LinkButton};
+use crate::components::drop_area::DropArea;
+use crate::components::field::{visibility_options, Checkbox, SaveBar, SelectField, TextField};
 use crate::components::form_state::{
     image_error, list_or_warning, unlisted_option, use_load, use_page_open, view_warnings,
     UNLISTED_ENTRY,
 };
 use crate::components::layout::AppLayout;
+use crate::components::page_head::PageHead;
+use crate::components::states::{Message, MessageKind};
 use crate::logic::changes::{changed, changed_color, changed_link, link, linked_id, non_blank};
 use crate::router::Route;
 
@@ -167,153 +172,98 @@ fn wishlist_form(props: &WishlistFormInnerProps) -> Html {
     html! {
         <>
             { view_warnings(&data.warnings) }
-            <div class="form-container">
-                <h1>{ heading }</h1>
+            <PageHead title={heading} />
+            if let Some(ref err) = *error {
+                <Message kind={MessageKind::Error} test_id="wishlist-form-error">{ err }</Message>
+            }
 
-                if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="wishlist-form-error">{ err }</div>
-                }
-
-                <form onsubmit={on_submit} data-testid="wishlist-form">
-                    <div class="form-group">
-                        <label for="wishlist-name">{"Name"}</label>
-                        <input
-                            id="wishlist-name"
-                            type="text"
-                            required=true
-                            data-testid="wishlist-name-input"
-                            value={(*name).clone()}
-                            oninput={{
-                                let name = name.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    name.set(input.value());
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div class="form-group">
-                        <label for="wishlist-parent">{"Parent Wishlist"}</label>
-                        <select
-                            id="wishlist-parent"
-                            data-testid="wishlist-parent-select"
-                            value={(*parent_id).clone()}
-                            onchange={{
-                                let parent_id = parent_id.clone();
-                                Callback::from(move |e: Event| {
-                                    let sel: HtmlSelectElement = e.target_unchecked_into();
-                                    parent_id.set(sel.value());
-                                })
-                            }}
-                        >
-                            <option value="" selected={parent_id.is_empty()}>{"(None — Root)"}</option>
-                            { unlisted_option(
-                                parent_id.as_str(),
-                                data.wishlists.iter().map(|entry| entry.id.as_str()),
-                                UNLISTED_ENTRY,
-                            ) }
-                            { for data.wishlists.iter().filter(|w| saved_id != Some(w.id.as_str())).map(|w| {
-                                html! {
-                                    <option value={w.id.clone()} selected={*parent_id == w.id}>
-                                        { &w.name }
-                                    </option>
-                                }
-                            }) }
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="wishlist-visibility">{"Visibility"}</label>
-                        <select
-                            id="wishlist-visibility"
-                            data-testid="wishlist-visibility-select"
-                            value={(*visibility).clone()}
-                            onchange={{
-                                let visibility = visibility.clone();
-                                Callback::from(move |e: Event| {
-                                    let sel: HtmlSelectElement = e.target_unchecked_into();
-                                    visibility.set(sel.value());
-                                })
-                            }}
-                        >
-                            <option value="public" selected={*visibility == "public"}>{"Public"}</option>
-                            <option value="internal" selected={*visibility == "internal"}>{"Internal"}</option>
-                            <option value="private" selected={*visibility == "private"}>{"Private"}</option>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="wishlist-color">{"Color (6-char hex, optional)"}</label>
-                        <input
-                            id="wishlist-color"
-                            type="text"
-                            placeholder="e.g. 3366ff"
-                            data-testid="wishlist-color-input"
-                            value={(*color).clone()}
-                            oninput={{
-                                let color = color.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    color.set(input.value());
-                                })
-                            }}
-                        />
-                    </div>
-
-                    <div class="form-group">
-                        <label for="wishlist-image">{"Cover Image"}</label>
-                        if let Some(img) = existing_image {
-                            <div class="existing-image-preview">
-                                <img src={format!("/{img}")} alt="Current cover" class="thumb-preview" />
-                                <label class="checkbox-inline">
-                                    <input
-                                        type="checkbox"
-                                        checked={*delete_image}
-                                        data-testid="wishlist-delete-image"
-                                        onchange={{
-                                            let delete_image = delete_image.clone();
-                                            Callback::from(move |e: Event| {
-                                                let input: HtmlInputElement = e.target_unchecked_into();
-                                                delete_image.set(input.checked());
-                                            })
-                                        }}
-                                    />
-                                    {" Delete current image"}
-                                </label>
-                            </div>
+            <form class="form" onsubmit={on_submit} data-testid="wishlist-form">
+                <TextField
+                    id="wishlist-name"
+                    label="Name"
+                    required=true
+                    value={(*name).clone()}
+                    oninput={Callback::from(move |text| name.set(text))}
+                    test_id="wishlist-name-input"
+                />
+                <SelectField
+                    id="wishlist-parent"
+                    label="Parent wishlist"
+                    optional=true
+                    value={(*parent_id).clone()}
+                    onchange={{
+                        let parent_id = parent_id.clone();
+                        Callback::from(move |id| parent_id.set(id))
+                    }}
+                    test_id="wishlist-parent-select"
+                >
+                    <option value="" selected={parent_id.is_empty()}>{"None"}</option>
+                    { unlisted_option(
+                        parent_id.as_str(),
+                        data.wishlists.iter().map(|entry| entry.id.as_str()),
+                        UNLISTED_ENTRY,
+                    ) }
+                    { for data.wishlists.iter().filter(|w| saved_id != Some(w.id.as_str())).map(|w| {
+                        html! {
+                            <option value={w.id.clone()} selected={*parent_id == w.id}>
+                                { &w.name }
+                            </option>
                         }
-                        <input
-                            id="wishlist-image"
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp,image/avif"
-                            data-testid="wishlist-image-input"
-                            onchange={{
-                                let selected_file = selected_file.clone();
-                                Callback::from(move |e: Event| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    let file = input.files().and_then(|fl| fl.get(0));
-                                    selected_file.set(file);
-                                })
-                            }}
+                    }) }
+                </SelectField>
+                <SelectField
+                    id="wishlist-visibility"
+                    label="Visibility"
+                    value={(*visibility).clone()}
+                    onchange={{
+                        let visibility = visibility.clone();
+                        Callback::from(move |value| visibility.set(value))
+                    }}
+                    test_id="wishlist-visibility-select"
+                >
+                    { visibility_options(&visibility) }
+                </SelectField>
+                <TextField
+                    id="wishlist-color"
+                    label="Color"
+                    optional=true
+                    placeholder="3366ff"
+                    help="Six digits from 0 to f, for example 3366ff. It is shown while the wishlist has no image."
+                    value={(*color).clone()}
+                    oninput={Callback::from(move |text| color.set(text))}
+                    test_id="wishlist-color-input"
+                />
+                <DropArea
+                    id="wishlist-image"
+                    label="Cover image"
+                    accept="image/png,image/jpeg,image/webp,image/avif"
+                    formats="JPEG, PNG, WebP or AVIF"
+                    current={existing_image.map(|image| format!("/{image}"))}
+                    onfile={Callback::from(move |file| selected_file.set(file))}
+                    test_id="wishlist-image-input"
+                >
+                    if existing_image.is_some() {
+                        <Checkbox
+                            label="Delete current image"
+                            checked={*delete_image}
+                            onchange={Callback::from(move |on| delete_image.set(on))}
+                            test_id="wishlist-delete-image"
                         />
-                    </div>
+                    }
+                </DropArea>
 
-                    <div class="form-actions">
-                        <button
-                            type="submit"
-                            class="btn btn-primary"
-                            disabled={*submitting}
-                            data-testid="wishlist-submit"
-                        >
-                            { if *submitting { "Saving..." } else { "Save Wishlist" } }
-                        </button>
-                        <Link<Route> to={Route::Wishlists} classes="btn btn-secondary">
-                            {"Cancel"}
-                        </Link<Route>>
-                    </div>
-                </form>
-            </div>
+                <SaveBar>
+                    <Button
+                        kind={ButtonKind::Main}
+                        submit=true
+                        busy={*submitting}
+                        test_id="wishlist-submit"
+                    >
+                        { if *submitting { "Saving..." } else { "Save wishlist" } }
+                    </Button>
+                    <LinkButton to={Route::Wishlists}>{"Cancel"}</LinkButton>
+                </SaveBar>
+            </form>
         </>
     }
 }

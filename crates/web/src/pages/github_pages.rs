@@ -20,6 +20,8 @@ use crate::components::form_state::{
 };
 use crate::components::host_key_card::{HostKeyCard, UnconfirmedHostKey};
 use crate::components::layout::AppLayout;
+use crate::components::marks::view_visibility;
+use crate::components::states::{Message, MessageKind};
 use crate::formats::use_formats;
 use crate::logic::format::format_bytes;
 use crate::logic::github_pages_labels::{sends_token_unencrypted, status_label, warning_label};
@@ -573,18 +575,18 @@ pub fn github_pages_export_page() -> Html {
                 </p>
 
                 if !git_available {
-                    <div class="alert-error" style="margin-bottom: 1rem;">
+                    <Message kind={MessageKind::Error}>
                         {"The git CLI binary was not found on the server PATH. Install git (and openssh-client for SSH deploy keys) to enable pushing to GitHub."}
-                    </div>
+                    </Message>
                 }
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error" style="margin-bottom: 1rem;">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
                 if let Some(ref msg) = *notice {
-                    <div class="alert-success" style="margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: 6px; background: var(--tint);">
+                    <Message kind={MessageKind::Ok}>
                         { msg }
-                    </div>
+                    </Message>
                 }
 
                 if needs_confirmation && pending_confirm_msg.is_none() {
@@ -641,7 +643,7 @@ pub fn github_pages_export_page() -> Html {
                 } else if let Some(ref err) = *load_error {
                     { view_load_error(err, {
                         let load_attempt = load_attempt.clone();
-                        Callback::from(move |_: MouseEvent| load_attempt.set(*load_attempt + 1))
+                        Callback::from(move |()| load_attempt.set(*load_attempt + 1))
                     }) }
                 } else {
                     { view_warnings(&load_warnings) }
@@ -688,9 +690,9 @@ pub fn github_pages_export_page() -> Html {
                                     }
                                 />
                                 if sends_token_unencrypted(&repo_url, &auth_method) {
-                                    <div class="alert-warning" data-testid="gh-unencrypted-token">
+                                    <Message kind={MessageKind::Warning} test_id="gh-unencrypted-token">
                                         {"This address starts with http://, so your access token is sent unencrypted and others on the network can read it. Use https:// or an SSH key if the server supports it. Such addresses work only for local servers that an admin has allowed."}
-                                    </div>
+                                    </Message>
                                 }
                             </div>
 
@@ -1051,9 +1053,7 @@ pub fn github_pages_export_page() -> Html {
                                                             <input type="checkbox" {checked} {onchange} />
                                                             <span>{ &col.title }</span>
                                                         </span>
-                                                        <span class="badge" style={visibility_badge_style(&col.final_visibility)}>
-                                                            { &col.final_visibility }
-                                                        </span>
+                                                        { view_visibility(&col.final_visibility) }
                                                     </label>
                                                 }
                                             }) }
@@ -1099,9 +1099,7 @@ pub fn github_pages_export_page() -> Html {
                                                                 <input type="checkbox" {checked} {onchange} />
                                                                 <span>{ &wl.name }</span>
                                                             </span>
-                                                            <span class="badge" style={visibility_badge_style(&wl.final_visibility)}>
-                                                                { &wl.final_visibility }
-                                                            </span>
+                                                            { view_visibility(&wl.final_visibility) }
                                                         </label>
                                                     }
                                                 }) }
@@ -1148,9 +1146,7 @@ pub fn github_pages_export_page() -> Html {
                                                                 <input type="checkbox" {checked} {onchange} />
                                                                 <span>{ &alb.title }</span>
                                                             </span>
-                                                            <span class="badge" style={visibility_badge_style(&alb.final_visibility)}>
-                                                                { &alb.final_visibility }
-                                                            </span>
+                                                            { view_visibility(&alb.final_visibility) }
                                                         </label>
                                                     }
                                                 }) }
@@ -1407,13 +1403,5 @@ pub fn github_pages_export_page() -> Html {
                 <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
-    }
-}
-
-fn visibility_badge_style(vis: &str) -> &'static str {
-    match vis {
-        "public" => "background:var(--tint);font-size:0.75rem;padding:0.1rem 0.45rem;border-radius:999px;",
-        "internal" => "background:var(--warn-soft);font-size:0.75rem;padding:0.1rem 0.45rem;border-radius:999px;",
-        _ => "background:var(--danger-soft);font-size:0.75rem;padding:0.1rem 0.45rem;border-radius:999px;",
     }
 }

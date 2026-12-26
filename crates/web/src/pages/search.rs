@@ -13,6 +13,7 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::layout::{AppLayout, SharedLayout};
 use crate::components::paged_list::{title_with_count, use_paged_list, UsePagedList};
+use crate::components::states::{Empty, Message, MessageKind};
 use crate::logic::paging::{Entry, Page};
 use crate::router::Route;
 
@@ -113,7 +114,7 @@ pub fn search_page() -> Html {
                 </form>
 
                 if let Some(err) = search.error() {
-                    <div class="alert alert-error">{ err }</div>
+                    <Message kind={MessageKind::Error}>{ err }</Message>
                 }
 
                 { search.view() }
@@ -188,7 +189,7 @@ pub fn shared_search_page(props: &SharedSearchProps) -> Html {
                 </form>
 
                 if let Some(err) = search.error() {
-                    <div class="alert alert-error" data-testid="shared-not-found">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="shared-not-found">{ err }</Message>
                 }
 
                 { search.view() }
@@ -353,7 +354,7 @@ impl UseSearch {
         html! {
             <div class="search-results" data-testid="search-results">
                 if sections.iter().all(Option::is_none) {
-                    <div class="empty-state">{ format!("No results found for \"{term}\".") }</div>
+                    <Empty title={format!("No results found for \"{term}\".")} />
                 }
                 { for sections.into_iter().flatten() }
             </div>

@@ -10,6 +10,7 @@ use crate::components::form_state::{
     UNLISTED_ENTRY,
 };
 use crate::components::layout::AppLayout;
+use crate::components::states::{Message, MessageKind};
 use crate::logic::changes::{changed, changed_color, changed_link, link, linked_id, non_blank};
 use crate::router::Route;
 
@@ -167,7 +168,7 @@ fn album_form(props: &AlbumFormInnerProps) -> Html {
                 <h1>{ heading }</h1>
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="album-form-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="album-form-error">{ err }</Message>
                 }
 
                 <form onsubmit={on_submit} data-testid="album-form">

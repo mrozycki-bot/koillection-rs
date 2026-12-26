@@ -21,6 +21,7 @@ use crate::components::form_state::{
 use crate::components::layout::AppLayout;
 use crate::components::scrape_panel::ScrapePanel;
 use crate::components::scraped_image::{view_scraped_image, UploadChoice};
+use crate::components::states::{Message, MessageKind};
 use crate::logic::changes::{
     changed, changed_color, changed_link, changed_source, link, linked_id, non_blank,
 };
@@ -297,7 +298,7 @@ fn collection_form(props: &CollectionFormInnerProps) -> Html {
             <div class="card">
                 <h1>{ heading }</h1>
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="collection-form-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="collection-form-error">{ err }</Message>
                 }
                 <form onsubmit={on_submit} data-testid="collection-form">
                     <div class="form-group">

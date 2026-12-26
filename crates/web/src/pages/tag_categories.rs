@@ -2,9 +2,13 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{ButtonKind, LinkButton};
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
+use crate::components::page_head::PageHead;
 use crate::components::paged_list::use_numbered_list;
+use crate::components::states::Empty;
 use crate::router::Route;
 
 /// Formats a stored hex color (`rrggbb` or `#rrggbb`) as a valid CSS `#rrggbb` color.
@@ -30,21 +34,24 @@ pub fn tag_categories_page() -> Html {
     html! {
         <AppLayout title="Tag Categories">
             <div data-testid="tag-categories-page">
-                <div class="page-header">
-                    <h1>{"Tag Categories"}</h1>
-                    <div class="page-actions">
-                        <Link<Route> to={Route::TagCategoryAdd} classes="btn btn-primary">
-                            <span data-testid="add-tag-category-btn">{"+ Add Tag Category"}</span>
-                        </Link<Route>>
-                    </div>
-                </div>
+                <PageHead title="Tag categories" lead="A category gives its tags a color.">
+                    <LinkButton
+                        to={Route::TagCategoryAdd}
+                        kind={ButtonKind::Main}
+                        icon={Icon::Plus}
+                        test_id="add-tag-category-btn"
+                    >
+                        {"Add tag category"}
+                    </LinkButton>
+                </PageHead>
 
                 { categories.view(
                     "tag categories",
                     html! {
-                        <div class="empty-state" data-testid="tag-categories-empty">
-                            {"No tag categories yet."}
-                        </div>
+                        <Empty
+                            title="No tag categories yet."
+                            test_id="tag-categories-empty"
+                        />
                     },
                     |entries| html! {
                         <table class="entity-table" data-testid="tag-categories-list">

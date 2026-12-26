@@ -5,8 +5,10 @@ use yew_router::prelude::*;
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::layout::AppLayout;
+use crate::components::marks::view_visibility_icon;
 use crate::components::page_task::spawn_page_task;
 use crate::components::paged_list::use_paged_list;
+use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::formats::use_formats;
 use crate::logic::delete_texts::album_impact_text;
 use crate::router::Route;
@@ -137,11 +139,11 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                 }
 
                 if let Some(ref err) = *error {
-                    <div class="alert-error" data-testid="album-detail-error">{ err }</div>
+                    <Message kind={MessageKind::Error} test_id="album-detail-error">{ err }</Message>
                 }
 
                 if *loading {
-                    <p>{"Loading album..."}</p>
+                    <Skeleton outline={Outline::Grid} label="Loading album..." />
                 } else if let Some(ref alb) = *album {
                     <div class="page-header">
                         <h1 data-testid="album-title">{ &alb.title }</h1>
@@ -183,7 +185,7 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                                                     }
                                                     <div class="card-body">
                                                         <div class="card-title">{ &child.title }</div>
-                                                        <span class="badge">{ &child.final_visibility }</span>
+                                                        { view_visibility_icon(&child.final_visibility) }
                                                     </div>
                                                 </div>
                                             </Link<Route>>
@@ -199,9 +201,10 @@ pub fn album_detail_page(props: &AlbumDetailProps) -> Html {
                         { photos.view(
                             "photos",
                             html! {
-                                <div class="empty-state" data-testid="photos-empty">
-                                    <p>{"No photos in this album yet."}</p>
-                                </div>
+                                <Empty
+                                    title="No photos in this album yet."
+                                    test_id="photos-empty"
+                                />
                             },
                             |photos| html! {
                                 <div class="card-grid" data-testid="photos-grid">

@@ -15,6 +15,7 @@ use crate::components::item_links::ItemLinks;
 use crate::components::layout::SharedLayout;
 use crate::components::markdown::Markdown;
 use crate::components::name_filter::{use_name_filter, view_no_match};
+use crate::components::states::{Empty, Outline, Skeleton};
 use crate::formats::use_formats;
 use crate::logic::name_filter::filter_by_name;
 use crate::pages::collection_detail::render_items_list;
@@ -97,7 +98,7 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title={format!("{}'s Collections", props.username)}>
             if *loading {
-                <div class="empty-state">{"Loading profile..."}</div>
+                <Skeleton outline={Outline::Grid} label="Loading profile..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else if let Some(ref prof) = *profile {
@@ -122,7 +123,7 @@ pub fn shared_profile_page(props: &SharedUsernameProps) -> Html {
                     }
 
                     if prof.collections.is_empty() {
-                        <div class="empty-state">{"No visible collections."}</div>
+                        <Empty title="No visible collections." />
                     } else if collections.is_empty() {
                         { view_no_match() }
                     } else if prof.collections_display_configuration.display_mode == "list" {
@@ -219,7 +220,7 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title={page_title}>
             if *loading {
-                <div class="empty-state">{"Loading collection..."}</div>
+                <Skeleton outline={Outline::Grid} label="Loading collection..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else if let Some(ref d) = *detail {
@@ -304,7 +305,7 @@ pub fn shared_collection_detail_page(props: &SharedResourceProps) -> Html {
                                 .unwrap_or("Items") }
                         </h2>
                         if items.is_empty() {
-                            <div class="empty-state">{"No visible items in this collection."}</div>
+                            <Empty title="No visible items in this collection." />
                         } else if d.collection.items_display_configuration.display_mode == "list" {
                             { render_items_list(
                                 &items,
@@ -377,7 +378,7 @@ pub fn shared_collection_items_page(props: &SharedResourceProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title="Items">
             if *loading {
-                <div class="empty-state">{"Loading items..."}</div>
+                <Skeleton outline={Outline::Grid} label="Loading items..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else {
@@ -446,7 +447,7 @@ fn render_shared_item_body(
                         if let Some(img) = display_img {
                             <img src={format!("/{img}")} alt={d.item.name.clone()} class="item-detail-image" />
                         } else {
-                            <div class="empty-state">{"No image"}</div>
+                            <Empty title="No image" />
                         }
                     </div>
                     <div>
@@ -560,7 +561,7 @@ pub fn shared_item_detail_page(props: &SharedResourceProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title={page_title}>
             if *loading {
-                <div class="empty-state">{"Loading item..."}</div>
+                <Skeleton outline={Outline::Item} label="Loading item..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else if let Some(ref d) = *detail {
@@ -602,7 +603,7 @@ pub fn shared_tags_page(props: &SharedUsernameProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title="Tags">
             if *loading {
-                <div class="empty-state">{"Loading tags..."}</div>
+                <Skeleton outline={Outline::Table} label="Loading tags..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else {
@@ -611,7 +612,7 @@ pub fn shared_tags_page(props: &SharedUsernameProps) -> Html {
                         <h1>{"Tags"}</h1>
                     </div>
                     if tags.is_empty() {
-                        <div class="empty-state">{"No visible tags."}</div>
+                        <Empty title="No visible tags." />
                     } else {
                         <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
                             { for tags.iter().map(|t| {
@@ -676,7 +677,7 @@ pub fn shared_tag_detail_page(props: &SharedResourceProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title={page_title}>
             if *loading {
-                <div class="empty-state">{"Loading tag..."}</div>
+                <Skeleton outline={Outline::Table} label="Loading tag..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else if let Some(ref d) = *detail {
@@ -691,7 +692,7 @@ pub fn shared_tag_detail_page(props: &SharedResourceProps) -> Html {
                         { chosen_label(&d.items_label).unwrap_or("Items") }
                     </h2>
                     if d.items.is_empty() {
-                        <div class="empty-state">{"No visible items with this tag."}</div>
+                        <Empty title="No visible items with this tag." />
                     } else {
                         <div class="grid-cards">
                             { for d.items.iter().map(|it| {
@@ -771,7 +772,7 @@ pub fn shared_tag_item_detail_page(props: &SharedTagItemProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title={page_title}>
             if *loading {
-                <div class="empty-state">{"Loading item..."}</div>
+                <Skeleton outline={Outline::Item} label="Loading item..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else if let Some(ref d) = *detail {
@@ -813,7 +814,7 @@ pub fn shared_wishlists_page(props: &SharedUsernameProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title="Wishlists">
             if *loading {
-                <div class="empty-state">{"Loading wishlists..."}</div>
+                <Skeleton outline={Outline::Grid} label="Loading wishlists..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else {
@@ -822,7 +823,7 @@ pub fn shared_wishlists_page(props: &SharedUsernameProps) -> Html {
                         <h1>{"Wishlists"}</h1>
                     </div>
                     if wishlists.is_empty() {
-                        <div class="empty-state">{"No visible wishlists."}</div>
+                        <Empty title="No visible wishlists." />
                     } else {
                         <div class="grid-cards">
                             { for wishlists.iter().map(|wl| {
@@ -893,7 +894,7 @@ pub fn shared_wishlist_detail_page(props: &SharedResourceProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title={page_title}>
             if *loading {
-                <div class="empty-state">{"Loading wishlist..."}</div>
+                <Skeleton outline={Outline::Grid} label="Loading wishlist..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else if let Some(ref d) = *detail {
@@ -920,7 +921,7 @@ pub fn shared_wishlist_detail_page(props: &SharedResourceProps) -> Html {
                         </div>
                     }
                     if d.wishes.is_empty() {
-                        <div class="empty-state">{"No visible wishes."}</div>
+                        <Empty title="No visible wishes." />
                     } else {
                         <div class="card">
                             <table class="data-table">
@@ -986,7 +987,7 @@ pub fn shared_albums_page(props: &SharedUsernameProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title="Albums">
             if *loading {
-                <div class="empty-state">{"Loading albums..."}</div>
+                <Skeleton outline={Outline::Grid} label="Loading albums..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else {
@@ -995,7 +996,7 @@ pub fn shared_albums_page(props: &SharedUsernameProps) -> Html {
                         <h1>{"Albums"}</h1>
                     </div>
                     if albums.is_empty() {
-                        <div class="empty-state">{"No visible albums."}</div>
+                        <Empty title="No visible albums." />
                     } else {
                         <div class="grid-cards">
                             { for albums.iter().map(|a| {
@@ -1065,7 +1066,7 @@ pub fn shared_album_detail_page(props: &SharedResourceProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title={page_title}>
             if *loading {
-                <div class="empty-state">{"Loading album..."}</div>
+                <Skeleton outline={Outline::Grid} label="Loading album..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else if let Some(ref d) = *detail {
@@ -1092,7 +1093,7 @@ pub fn shared_album_detail_page(props: &SharedResourceProps) -> Html {
                         </div>
                     }
                     if d.photos.is_empty() {
-                        <div class="empty-state">{"No visible photos."}</div>
+                        <Empty title="No visible photos." />
                     } else {
                         <div class="grid-cards">
                             { for d.photos.iter().map(|p| {
@@ -1146,7 +1147,7 @@ pub fn shared_signatures_page(props: &SharedUsernameProps) -> Html {
     html! {
         <SharedLayout username={props.username.clone()} title="Signatures">
             if *loading {
-                <div class="empty-state">{"Loading signatures..."}</div>
+                <Skeleton outline={Outline::Grid} label="Loading signatures..." />
             } else if let Some(ref err) = *error {
                 { render_shared_not_found(err) }
             } else {
@@ -1155,7 +1156,7 @@ pub fn shared_signatures_page(props: &SharedUsernameProps) -> Html {
                         <h1>{"Signatures"}</h1>
                     </div>
                     if signatures.is_empty() {
-                        <div class="empty-state">{"No visible signatures."}</div>
+                        <Empty title="No visible signatures." />
                     } else {
                         <div class="grid-cards">
                             { for signatures.iter().map(|sig| {
