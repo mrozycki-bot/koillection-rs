@@ -10,6 +10,7 @@ mod image_metadata;
 mod mp4_metadata;
 mod page_time;
 pub mod site_builder;
+mod site_pages;
 mod site_sync;
 mod submodules;
 #[cfg(test)]

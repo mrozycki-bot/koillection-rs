@@ -35,6 +35,8 @@ RUN mkdir crates/web/src && echo "fn main() {}" > crates/web/src/main.rs
 COPY migrations ./migrations
 COPY crates/shared crates/shared
 COPY crates/server crates/server
+# Also part of the published website of the Git export
+COPY crates/web/fonts crates/web/fonts
 
 FROM toolchain AS web-src
 

@@ -63,6 +63,7 @@
               || (lib.hasPrefix "crates/web/fonts/" relPath)
               || (lib.hasSuffix ".html" relPath)
               || (lib.hasSuffix ".css" relPath)
+              || (lib.hasSuffix "/github_pages/site/app.js" relPath)
               || (lib.hasSuffix "Trunk.toml" relPath);
           };
 

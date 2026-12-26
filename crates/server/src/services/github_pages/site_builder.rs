@@ -5,15 +5,19 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
-use koillection_shared::{
-    shown_list_entries, GitHubPagesExportStatsDto, GitHubPagesSkippedFileDto,
-};
+use koillection_shared::{GitHubPagesExportStatsDto, GitHubPagesSkippedFileDto};
 use serde::Serialize;
 
 use crate::services::github_pages::image_metadata::{detect, remove_metadata, DETECT_BYTES};
-use crate::services::github_pages::page_time::time_element;
+use crate::services::github_pages::site_pages::{
+    count_of, esc, esc_lines, host_of, is_web_address, render_cover, render_facts, render_fields,
+    render_filter, render_head, render_item_grid, render_nothing, render_round_grid,
+    render_section, render_tags, Card, Enlargeable, Frame, Page, Section, FONTS, STATIC_CSS,
+    STATIC_JS,
+};
 use crate::services::github_pages::site_sync::list_files;
 use crate::services::github_pages::video_metadata;
+use crate::services::upload::read_exif_orientation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageMode {
@@ -168,15 +172,18 @@ struct SearchEntry {
     subtitle: String,
     url: String,
     tags: Vec<String>,
+    image: Option<String>,
 }
 
 /// How much larger than the maximum an image may be before its metadata is removed. Larger ones are
 /// not read into memory, because they are most likely too large without it as well.
 const METADATA_ALLOWANCE: u64 = 32 * 1024 * 1024;
 
+const MOST_TAGS_IN_LISTS: usize = 4;
+
 const TOO_LARGE: &str = "The file is larger than the maximum file size of the export";
 
-struct AssetCopier<'a> {
+pub(super) struct AssetCopier<'a> {
     uploads_dir: &'a Path,
     out_dir: &'a Path,
     /// The published path of each file, or why the file was skipped.
@@ -202,12 +209,12 @@ impl<'a> AssetCopier<'a> {
     /// Images and videos are published without their metadata. A file for which that fails, or which is missing
     /// or too large, is skipped, and reported to the user as part of `owner`, the name of what it
     /// belongs to.
-    fn copy_path(&mut self, db_path: &str, owner: &str) -> Option<String> {
+    pub(super) fn copy_path(&mut self, db_path: &str, owner: &str) -> Option<String> {
         self.copy_upload(db_path, owner, false)
     }
 
     /// Like [`Self::copy_path`], for a file that is not published if it is not a video.
-    fn copy_video(&mut self, db_path: &str, owner: &str) -> Option<String> {
+    pub(super) fn copy_video(&mut self, db_path: &str, owner: &str) -> Option<String> {
         self.copy_upload(db_path, owner, true)
     }
 
@@ -257,7 +264,7 @@ impl<'a> AssetCopier<'a> {
 
     /// The note to show if nothing of a file was published. `paths` are the file and its thumbnails.
     /// Empty if there is no file.
-    fn skipped_note(&self, paths: &[Option<&str>]) -> String {
+    pub(super) fn skipped_note(&self, paths: &[Option<&str>]) -> String {
         paths
             .iter()
             .flatten()
@@ -276,7 +283,7 @@ impl<'a> AssetCopier<'a> {
     }
 
     /// Picks `(thumb_path, full_path)` respecting `image_mode`.
-    fn copy_image_pair(
+    pub(super) fn copy_image_pair(
         &mut self,
         full: Option<&str>,
         large_thumb: Option<&str>,
@@ -400,18 +407,22 @@ pub fn build_static_site(
         if !cleaned.is_empty() {
             write_file_counted(
                 out_dir.join("CNAME"),
-                &format!("{cleaned}\n"),
+                format!("{cleaned}\n"),
                 &mut files_written,
             )?;
         }
     }
 
-    // Write CSS
+    // Write CSS and fonts
     write_file_counted(
         out_dir.join("assets/style.css"),
         STATIC_CSS,
         &mut files_written,
     )?;
+    for (name, content) in FONTS {
+        let path = out_dir.join("assets/fonts").join(name);
+        write_file_counted(path, content, &mut files_written)?;
+    }
 
     // Build lookup maps
     let col_map: HashMap<&str, &ExportCollection> = dataset
@@ -419,8 +430,6 @@ pub fn build_static_site(
         .iter()
         .map(|c| (c.id.as_str(), c))
         .collect();
-    let item_map: HashMap<&str, &ExportItem> =
-        dataset.items.iter().map(|i| (i.id.as_str(), i)).collect();
     let wl_map: HashMap<&str, &ExportWishlist> = dataset
         .wishlists
         .iter()
@@ -483,23 +492,27 @@ pub fn build_static_site(
             .push(photo);
     }
 
-    let has_collections = !dataset.collections.is_empty();
-    let has_wishlists = !dataset.wishlists.is_empty();
-    let has_albums = !dataset.albums.is_empty();
-
     let site_title = if options.site_title.trim().is_empty() {
         format!("{}'s Collection", options.username)
     } else {
         options.site_title.trim().to_string()
     };
-
-    let nav_ctx = NavContext {
+    let frame = Frame {
         site_title: &site_title,
-        has_collections,
-        has_wishlists,
-        has_albums,
+        sections: [
+            (Section::Collections, dataset.collections.len()),
+            (Section::Wishlists, dataset.wishlists.len()),
+            (Section::Albums, dataset.albums.len()),
+        ]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(section, _)| section)
+        .collect(),
         interactive_js: options.interactive_js,
         generated_at: options.generated_at,
+    };
+    let mut write_page = |path: &str, page: &Page<'_>| {
+        write_file_counted(out_dir.join(path), frame.render(page), &mut files_written)
     };
 
     let mut search_entries: Vec<SearchEntry> = Vec::new();
@@ -571,12 +584,10 @@ pub fn build_static_site(
         search_entries.push(SearchEntry {
             kind: "Collection".to_string(),
             title: c.title.clone(),
-            subtitle: format!(
-                "{} items",
-                items_by_col.get(&c.id).map(|v| v.len()).unwrap_or(0)
-            ),
+            subtitle: count_of(count_in(&items_by_col, &c.id), "item", "items"),
             url: format!("collections/{}/index.html", c.id),
             tags: vec![],
+            image: col_covers.get(&c.id).cloned().flatten(),
         });
     }
     for item in &dataset.items {
@@ -590,18 +601,19 @@ pub fn build_static_site(
             subtitle: col_title,
             url: format!("items/{}/index.html", item.id),
             tags: item.tags.iter().map(|t| t.label.clone()).collect(),
+            image: item_images
+                .get(&item.id)
+                .and_then(|(thumb, _)| thumb.clone()),
         });
     }
     for w in &dataset.wishlists {
         search_entries.push(SearchEntry {
             kind: "Wishlist".to_string(),
             title: w.name.clone(),
-            subtitle: format!(
-                "{} wishes",
-                wishes_by_wl.get(&w.id).map(|v| v.len()).unwrap_or(0)
-            ),
+            subtitle: count_of(count_in(&wishes_by_wl, &w.id), "wish", "wishes"),
             url: format!("wishlists/{}/index.html", w.id),
             tags: vec![],
+            image: wl_covers.get(&w.id).cloned().flatten(),
         });
     }
     for wish in &dataset.wishes {
@@ -615,18 +627,19 @@ pub fn build_static_site(
             subtitle: wl_name,
             url: format!("wishlists/{}/index.html#wish-{}", wish.wishlist_id, wish.id),
             tags: vec![],
+            image: wish_images
+                .get(&wish.id)
+                .and_then(|(thumb, _)| thumb.clone()),
         });
     }
     for a in &dataset.albums {
         search_entries.push(SearchEntry {
             kind: "Album".to_string(),
             title: a.title.clone(),
-            subtitle: format!(
-                "{} photos",
-                photos_by_album.get(&a.id).map(|v| v.len()).unwrap_or(0)
-            ),
+            subtitle: count_of(count_in(&photos_by_album, &a.id), "photo", "photos"),
             url: format!("albums/{}/index.html", a.id),
             tags: vec![],
+            image: album_covers.get(&a.id).cloned().flatten(),
         });
     }
     for photo in &dataset.photos {
@@ -640,643 +653,379 @@ pub fn build_static_site(
             subtitle: album_title,
             url: format!("albums/{}/index.html#photo-{}", photo.album_id, photo.id),
             tags: vec![],
+            image: photo_images
+                .get(&photo.id)
+                .and_then(|(thumb, _)| thumb.clone()),
         });
     }
 
-    // 1. Home page (`index.html`)
-    {
-        let mut body = String::new();
-        body.push_str(&format!(
-            "<section class=\"hero\"><h1>{}</h1>\
-             <div class=\"stats-bar\">\
-             <div class=\"stat\"><span class=\"stat-num\">{}</span><span class=\"stat-label\">Collections</span></div>\
-             <div class=\"stat\"><span class=\"stat-num\">{}</span><span class=\"stat-label\">Items</span></div>\
-             <div class=\"stat\"><span class=\"stat-num\">{}</span><span class=\"stat-label\">Wishlists</span></div>\
-             <div class=\"stat\"><span class=\"stat-num\">{}</span><span class=\"stat-label\">Albums</span></div>\
-             </div></section>",
-            esc(&site_title),
-            dataset.collections.len(),
-            dataset.items.len(),
-            dataset.wishlists.len(),
-            dataset.albums.len()
+    // Links to all collections, wishlists and albums
+    let collection_cards: HashMap<&str, Card<'_>> = dataset
+        .collections
+        .iter()
+        .map(|c| {
+            let card = Card {
+                path: entry_path(Section::Collections, &c.id),
+                name: &c.title,
+                color: Some(&c.color),
+                image: cover_of(&col_covers, &c.id),
+                details: vec![count_of(count_in(&items_by_col, &c.id), "item", "items")],
+                tags: vec![],
+            };
+            (c.id.as_str(), card)
+        })
+        .collect();
+    let wishlist_cards: HashMap<&str, Card<'_>> = dataset
+        .wishlists
+        .iter()
+        .map(|w| {
+            let card = Card {
+                path: entry_path(Section::Wishlists, &w.id),
+                name: &w.name,
+                color: Some(&w.color),
+                image: cover_of(&wl_covers, &w.id),
+                details: vec![count_of(count_in(&wishes_by_wl, &w.id), "wish", "wishes")],
+                tags: vec![],
+            };
+            (w.id.as_str(), card)
+        })
+        .collect();
+    let album_cards: HashMap<&str, Card<'_>> = dataset
+        .albums
+        .iter()
+        .map(|a| {
+            let card = Card {
+                path: entry_path(Section::Albums, &a.id),
+                name: &a.title,
+                color: Some(&a.color),
+                image: cover_of(&album_covers, &a.id),
+                details: vec![count_of(
+                    count_in(&photos_by_album, &a.id),
+                    "photo",
+                    "photos",
+                )],
+                tags: vec![],
+            };
+            (a.id.as_str(), card)
+        })
+        .collect();
+
+    // 1. Home page and the overviews of the sections
+    let mut home = String::new();
+    for section in &frame.sections {
+        let (root_ids, cards) = match section {
+            Section::Collections => (&dataset.root_collection_ids, &collection_cards),
+            Section::Wishlists => (&dataset.root_wishlist_ids, &wishlist_cards),
+            Section::Albums => (&dataset.root_album_ids, &album_cards),
+        };
+        let roots = || root_ids.iter().filter_map(|id| cards.get(id.as_str()));
+        let path = format!("{}/index.html", section.folder());
+        let link_text = format!("All {}", section.folder());
+        home.push_str(&render_section(
+            section.title(),
+            Some((&path, &link_text)),
+            &render_round_grid(roots(), ""),
         ));
-
-        if has_collections {
-            body.push_str("<section class=\"section\"><div class=\"section-header\"><h2>Collections</h2><a href=\"collections/index.html\" class=\"link-more\">View all &rarr;</a></div><div class=\"card-grid\">");
-            let roots: Vec<&ExportCollection> = dataset
-                .root_collection_ids
-                .iter()
-                .filter_map(|id| col_map.get(id.as_str()).copied())
-                .collect();
-            for c in roots {
-                let count = items_by_col.get(&c.id).map(|v| v.len()).unwrap_or(0);
-                let cover = col_covers.get(&c.id).and_then(|o| o.as_deref());
-                body.push_str(&render_entity_card(
-                    &format!("collections/{}/index.html", c.id),
-                    &c.title,
-                    &format!("{count} item{}", if count == 1 { "" } else { "s" }),
-                    &c.color,
-                    cover,
-                    "",
-                ));
-            }
-            body.push_str("</div></section>");
-        }
-
-        if has_wishlists {
-            body.push_str("<section class=\"section\"><div class=\"section-header\"><h2>Wishlists</h2><a href=\"wishlists/index.html\" class=\"link-more\">View all &rarr;</a></div><div class=\"card-grid\">");
-            let roots: Vec<&ExportWishlist> = dataset
-                .root_wishlist_ids
-                .iter()
-                .filter_map(|id| wl_map.get(id.as_str()).copied())
-                .collect();
-            for w in roots {
-                let count = wishes_by_wl.get(&w.id).map(|v| v.len()).unwrap_or(0);
-                let cover = wl_covers.get(&w.id).and_then(|o| o.as_deref());
-                body.push_str(&render_entity_card(
-                    &format!("wishlists/{}/index.html", w.id),
-                    &w.name,
-                    &format!("{count} wish{}", if count == 1 { "" } else { "es" }),
-                    &w.color,
-                    cover,
-                    "",
-                ));
-            }
-            body.push_str("</div></section>");
-        }
-
-        if has_albums {
-            body.push_str("<section class=\"section\"><div class=\"section-header\"><h2>Albums</h2><a href=\"albums/index.html\" class=\"link-more\">View all &rarr;</a></div><div class=\"card-grid\">");
-            let roots: Vec<&ExportAlbum> = dataset
-                .root_album_ids
-                .iter()
-                .filter_map(|id| album_map.get(id.as_str()).copied())
-                .collect();
-            for a in roots {
-                let count = photos_by_album.get(&a.id).map(|v| v.len()).unwrap_or(0);
-                let cover = album_covers.get(&a.id).and_then(|o| o.as_deref());
-                body.push_str(&render_entity_card(
-                    &format!("albums/{}/index.html", a.id),
-                    &a.title,
-                    &format!("{count} photo{}", if count == 1 { "" } else { "s" }),
-                    &a.color,
-                    cover,
-                    "",
-                ));
-            }
-            body.push_str("</div></section>");
-        }
-
-        if !has_collections && !has_wishlists && !has_albums {
-            body.push_str("<div class=\"empty-state\"><p>No collections, wishlists, or albums were selected for export.</p></div>");
-        }
-
-        let html = render_page(&nav_ctx, &site_title, "", "home", &body);
-        write_file_counted(out_dir.join("index.html"), &html, &mut files_written)?;
+        let page = Page {
+            title: section.title(),
+            root: "../",
+            section: Some(*section),
+            is_overview: true,
+            above: vec![],
+            body: render_head("", section.title(), &[]) + &render_round_grid(roots(), "../"),
+        };
+        write_page(&path, &page)?;
     }
-
-    // 2. Collections index & detail pages
-    if has_collections {
-        let mut idx_body = String::from("<h1>Collections</h1><div class=\"card-grid\">");
-        for id in &dataset.root_collection_ids {
-            if let Some(c) = col_map.get(id.as_str()) {
-                let count = items_by_col.get(&c.id).map(|v| v.len()).unwrap_or(0);
-                let cover = col_covers.get(&c.id).and_then(|o| o.as_deref());
-                idx_body.push_str(&render_entity_card(
-                    &format!("{}/index.html", c.id),
-                    &c.title,
-                    &format!("{count} item{}", if count == 1 { "" } else { "s" }),
-                    &c.color,
-                    cover,
-                    "../",
-                ));
-            }
-        }
-        idx_body.push_str("</div>");
-        let html = render_page(&nav_ctx, "Collections", "../", "collections", &idx_body);
-        write_file_counted(
-            out_dir.join("collections/index.html"),
-            &html,
-            &mut files_written,
-        )?;
-
-        for col in &dataset.collections {
-            let prefix = "../../";
-            let mut body = String::new();
-
-            // Breadcrumbs
-            let mut chain = Vec::new();
-            let mut cursor = col.parent_id.as_deref();
-            let mut seen = HashSet::new();
-            seen.insert(col.id.as_str());
-            while let Some(pid) = cursor {
-                if !seen.insert(pid) {
-                    break;
-                }
-                if let Some(parent) = col_map.get(pid) {
-                    chain.push(*parent);
-                    cursor = parent.parent_id.as_deref();
-                } else {
-                    break;
-                }
-            }
-            chain.reverse();
-
-            body.push_str("<nav class=\"breadcrumbs\"><a href=\"../../index.html\">Home</a> &rsaquo; <a href=\"../index.html\">Collections</a>");
-            for ancestor in &chain {
-                body.push_str(&format!(
-                    " &rsaquo; <a href=\"../{}/index.html\">{}</a>",
-                    ancestor.id,
-                    esc(&ancestor.title)
-                ));
-            }
-            body.push_str(&format!(" &rsaquo; <span>{}</span></nav>", esc(&col.title)));
-
-            // Header
-            body.push_str("<div class=\"detail-header\">");
-            if let Some(Some(ref cover)) = col_covers.get(&col.id) {
-                body.push_str(&format!(
-                    "<img class=\"detail-cover\" src=\"{prefix}{}\" alt=\"{}\" loading=\"lazy\">",
-                    esc(cover),
-                    esc(&col.title)
-                ));
-            }
-            body.push_str(&format!("<div><h1>{}</h1></div></div>", esc(&col.title)));
-
-            // Collection custom data
-            if !col.data.is_empty() {
-                body.push_str(&render_data_table(&col.data, prefix, &mut assets));
-            }
-
-            // Sub-collections
-            if let Some(children) = child_collections.get(&col.id) {
-                if !children.is_empty() {
-                    body.push_str("<section class=\"section\"><h2>Sub-collections</h2><div class=\"card-grid\">");
-                    for child in children {
-                        let count = items_by_col.get(&child.id).map(|v| v.len()).unwrap_or(0);
-                        let cover = col_covers.get(&child.id).and_then(|o| o.as_deref());
-                        body.push_str(&render_entity_card(
-                            &format!("../{}/index.html", child.id),
-                            &child.title,
-                            &format!("{count} item{}", if count == 1 { "" } else { "s" }),
-                            &child.color,
-                            cover,
-                            prefix,
-                        ));
-                    }
-                    body.push_str("</div></section>");
-                }
-            }
-
-            // Items in this collection
-            if let Some(items) = items_by_col.get(&col.id) {
-                if !items.is_empty() {
-                    body.push_str(&format!(
-                        "<section class=\"section\"><h2>Items ({})</h2>",
-                        items.len()
-                    ));
-
-                    // Tag filter bar when interactive_js is enabled
-                    if options.interactive_js {
-                        let used: HashSet<&str> = items
-                            .iter()
-                            .flat_map(|i| i.tags.iter().map(|t| t.label.as_str()))
-                            .collect();
-                        let tag_labels: Vec<&String> = dataset
-                            .tag_labels
-                            .iter()
-                            .filter(|label| used.contains(label.as_str()))
-                            .collect();
-                        if !tag_labels.is_empty() {
-                            body.push_str("<div class=\"tag-filter-bar\" data-tag-filter-bar><button type=\"button\" class=\"tag-chip active\" data-tag-filter=\"\">All</button>");
-                            for label in tag_labels {
-                                body.push_str(&format!(
-                                    "<button type=\"button\" class=\"tag-chip\" data-tag-filter=\"{}\">{}</button>",
-                                    esc(label),
-                                    esc(label)
-                                ));
-                            }
-                            body.push_str("</div>");
-                        }
-                    }
-
-                    body.push_str("<div class=\"card-grid\" data-filterable-grid>");
-                    for item in items {
-                        let thumb = item_images.get(&item.id).and_then(|(t, _)| t.as_deref());
-                        let tag_attr = item
-                            .tags
-                            .iter()
-                            .map(|t| t.label.as_str())
-                            .collect::<Vec<_>>()
-                            .join("|");
-                        body.push_str(&format!(
-                            "<a class=\"card\" href=\"../../items/{}/index.html\" data-tags=\"{}\">",
-                            item.id,
-                            esc(&tag_attr)
-                        ));
-                        if let Some(t) = thumb {
-                            body.push_str(&format!(
-                                "<div class=\"card-thumb\"><img src=\"{prefix}{}\" alt=\"{}\" loading=\"lazy\"></div>",
-                                esc(t),
-                                esc(&item.name)
-                            ));
-                        } else {
-                            body.push_str("<div class=\"card-thumb card-thumb-placeholder\"><span>No image</span></div>");
-                        }
-                        body.push_str(&format!(
-                            "<div class=\"card-body\"><div class=\"card-title\">{}</div>",
-                            esc(&item.name)
-                        ));
-                        if item.quantity > 1 {
-                            body.push_str(&format!(
-                                "<div class=\"card-meta\">Qty: {}</div>",
-                                item.quantity
-                            ));
-                        }
-                        if !item.tags.is_empty() {
-                            body.push_str("<div class=\"card-tags\">");
-                            for t in item.tags.iter().take(4) {
-                                body.push_str(&format!(
-                                    "<span class=\"badge\">{}</span>",
-                                    esc(&t.label)
-                                ));
-                            }
-                            body.push_str("</div>");
-                        }
-                        body.push_str("</div></a>");
-                    }
-                    body.push_str("</div></section>");
-                }
-            }
-
-            let html = render_page(&nav_ctx, &col.title, prefix, "collections", &body);
-            write_file_counted(
-                out_dir.join(format!("collections/{}/index.html", col.id)),
-                &html,
-                &mut files_written,
-            )?;
-        }
+    if frame.sections.is_empty() {
+        home = render_nothing("No collections, wishlists, or albums were selected for export.");
     }
+    let facts: Vec<String> = [
+        (dataset.collections.len(), "collection", "collections"),
+        (dataset.items.len(), "item", "items"),
+        (dataset.wishlists.len(), "wishlist", "wishlists"),
+        (dataset.albums.len(), "album", "albums"),
+    ]
+    .into_iter()
+    .filter(|(count, ..)| *count > 0)
+    .map(|(count, one, many)| count_of(count, one, many))
+    .collect();
+    let page = Page {
+        title: &site_title,
+        root: "",
+        section: None,
+        is_overview: false,
+        above: vec![],
+        body: render_head("", &site_title, &facts) + &home,
+    };
+    write_page("index.html", &page)?;
 
-    // 3. Item detail pages
+    // All other pages are two folders below the root
+    let root = "../../";
+
+    let mut item_cards: HashMap<&str, Card<'_>> = HashMap::new();
     for item in &dataset.items {
-        let prefix = "../../";
-        let mut body = String::new();
-
-        body.push_str("<nav class=\"breadcrumbs\"><a href=\"../../index.html\">Home</a> &rsaquo; <a href=\"../../collections/index.html\">Collections</a>");
-        if let Some(col) = col_map.get(item.collection_id.as_str()) {
-            body.push_str(&format!(
-                " &rsaquo; <a href=\"../../collections/{}/index.html\">{}</a>",
-                col.id,
-                esc(&col.title)
-            ));
+        let mut details = Vec::new();
+        if item.quantity > 1 {
+            details.push(copies_of(item));
         }
-        body.push_str(&format!(" &rsaquo; <span>{}</span></nav>", esc(&item.name)));
+        let tags: Vec<&str> = item.tags.iter().map(|tag| tag.label.as_str()).collect();
+        if !tags.is_empty() {
+            details.push(tags[..tags.len().min(MOST_TAGS_IN_LISTS)].join(", "));
+        }
+        let card = Card {
+            path: format!("items/{}/index.html", item.id),
+            name: &item.name,
+            color: None,
+            image: item_images
+                .get(&item.id)
+                .and_then(|(thumb, _)| thumb.as_deref()),
+            details,
+            tags,
+        };
+        item_cards.insert(&item.id, card);
+    }
 
-        body.push_str("<div class=\"item-detail\">");
-        if let Some((thumb, full)) = item_images.get(&item.id) {
-            let display = full.as_deref().or(thumb.as_deref());
-            if let Some(img_rel) = display {
-                let lb_attr = if options.interactive_js {
-                    format!(" data-lightbox=\"{prefix}{}\"", esc(img_rel))
-                } else {
-                    String::new()
-                };
-                body.push_str(&format!(
-                    "<div class=\"item-image-wrap\"><a href=\"{prefix}{}\" target=\"_blank\" rel=\"noopener\"{lb_attr}><img src=\"{prefix}{}\" alt=\"{}\" class=\"item-main-image\"></a></div>",
-                    esc(img_rel),
-                    esc(img_rel),
-                    esc(&item.name)
-                ));
-            } else {
-                body.push_str(&assets.skipped_note(&[
+    // 2. Collections
+    for col in &dataset.collections {
+        let no_items = Vec::new();
+        let items = items_by_col.get(&col.id).unwrap_or(&no_items);
+        let children = child_collections
+            .get(&col.id)
+            .map_or(&[][..], Vec::as_slice);
+        let mut facts = vec![count_of(items.len(), "item", "items")];
+        if !children.is_empty() {
+            facts.push(count_of(children.len(), "subcollection", "subcollections"));
+        }
+        let cover = render_cover(
+            root,
+            cover_of(&col_covers, &col.id),
+            &col.title,
+            Some(&col.color),
+        );
+        let mut body = render_head(&cover, &col.title, &facts);
+        body.push_str(&render_fields(&col.data, root, &mut assets));
+        if !children.is_empty() {
+            let cards = children.iter().map(|c| &collection_cards[c.id.as_str()]);
+            let grid = render_round_grid(cards, root);
+            body.push_str(&render_section("Subcollections", None, &grid));
+        }
+        if !items.is_empty() {
+            let used: HashSet<&str> = items
+                .iter()
+                .flat_map(|item| item.tags.iter().map(|tag| tag.label.as_str()))
+                .collect();
+            let labels: Vec<&str> = dataset
+                .tag_labels
+                .iter()
+                .map(String::as_str)
+                .filter(|label| used.contains(label))
+                .collect();
+            let with_filter = options.interactive_js && !labels.is_empty();
+            let mut content = String::new();
+            if with_filter {
+                content.push_str(&render_filter(&labels));
+            }
+            let cards = items.iter().map(|item| &item_cards[item.id.as_str()]);
+            content.push_str(&render_item_grid(cards, root, with_filter));
+            body.push_str(&render_section("Items", None, &content));
+        } else if children.is_empty() {
+            body.push_str(&render_nothing("There are no items in this collection."));
+        }
+
+        let above = ancestors(&col_map, &col.id, col.parent_id.as_deref(), |c| {
+            c.parent_id.as_deref()
+        });
+        let page = Page {
+            title: &col.title,
+            root,
+            section: Some(Section::Collections),
+            is_overview: false,
+            above: above
+                .iter()
+                .map(|c| (entry_path(Section::Collections, &c.id), c.title.as_str()))
+                .collect(),
+            body,
+        };
+        write_page(&entry_path(Section::Collections, &col.id), &page)?;
+    }
+
+    // 3. Items
+    for item in &dataset.items {
+        let image = item_images
+            .get(&item.id)
+            .and_then(|(thumb, full)| full.as_deref().or(thumb.as_deref()));
+        let cover = if let Some(image) = image {
+            let picture = Enlargeable {
+                class: "cover",
+                root,
+                file: image,
+                title: &item.name,
+                about: "",
+            };
+            picture.render(&format!(
+                "<img src=\"{root}{}\" alt=\"{}\">",
+                esc(image),
+                esc(&item.name)
+            ))
+        } else {
+            format!(
+                "<div class=\"cover\">{}{}</div>",
+                render_cover(root, None, &item.name, None),
+                assets.skipped_note(&[
                     item.image.as_deref(),
                     item.image_large_thumbnail.as_deref(),
                     item.image_small_thumbnail.as_deref(),
-                ]));
-            }
-        }
-
-        body.push_str("<div class=\"item-info\">");
-        body.push_str(&format!("<h1>{}</h1>", esc(&item.name)));
-        body.push_str(&format!(
-            "<p class=\"item-meta\">Quantity: <strong>{}</strong></p>",
-            item.quantity
-        ));
-
-        if !item.tags.is_empty() {
-            body.push_str("<div class=\"tag-list\">");
-            for tag in &item.tags {
-                let style = tag
-                    .color
-                    .as_deref()
-                    .filter(|c| !c.is_empty())
-                    .map(|c| format!(" style=\"border-left: 3px solid {}\"", esc(c)))
-                    .unwrap_or_default();
-                body.push_str(&format!(
-                    "<span class=\"badge\"{style}>{}</span>",
-                    esc(&tag.label)
-                ));
-            }
-            body.push_str("</div>");
-        }
-
-        if let Some(ref desc) = item.description {
-            if !desc.trim().is_empty() {
-                body.push_str(&format!(
-                    "<div class=\"item-description\">{}</div>",
-                    esc(desc).replace('\n', "<br>")
-                ));
-            }
-        }
-
-        if !item.data.is_empty() {
-            body.push_str(&render_data_table(&item.data, prefix, &mut assets));
-        }
-        body.push_str("</div></div>");
-
-        // Related items (only those included in the exported dataset)
-        let exported_related: Vec<&ExportItem> = item
+                ])
+            )
+        };
+        let description = item
+            .description
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| format!("<p class=\"about-text\">{}</p>", esc_lines(text)))
+            .unwrap_or_default();
+        let mut body = format!(
+            "<div class=\"entry-page\">{cover}<div class=\"about\"><h1>{}</h1>{}{description}{}{}\
+             </div></div>",
+            esc(&item.name),
+            render_facts(&[copies_of(item)]),
+            render_tags(&item.tags),
+            render_fields(&item.data, root, &mut assets)
+        );
+        // Only those that are published as well
+        let related: Vec<&Card<'_>> = item
             .related_item_ids
             .iter()
-            .filter_map(|rid| item_map.get(rid.as_str()).copied())
+            .filter_map(|id| item_cards.get(id.as_str()))
             .collect();
-        if !exported_related.is_empty() {
-            body.push_str(
-                "<section class=\"section\"><h2>Related Items</h2><div class=\"card-grid\">",
-            );
-            for rel in exported_related {
-                let thumb = item_images.get(&rel.id).and_then(|(t, _)| t.as_deref());
-                body.push_str(&render_entity_card(
-                    &format!("../{}/index.html", rel.id),
-                    &rel.name,
-                    "",
-                    "6366f1",
-                    thumb,
-                    prefix,
-                ));
-            }
-            body.push_str("</div></section>");
+        if !related.is_empty() {
+            let grid = render_item_grid(related, root, false);
+            body.push_str(&render_section("Related items", None, &grid));
         }
 
-        let html = render_page(&nav_ctx, &item.name, prefix, "collections", &body);
-        write_file_counted(
-            out_dir.join(format!("items/{}/index.html", item.id)),
-            &html,
-            &mut files_written,
-        )?;
+        let collection = col_map.get(item.collection_id.as_str()).copied();
+        let above = ancestors(&col_map, &item.id, collection.map(|c| c.id.as_str()), |c| {
+            c.parent_id.as_deref()
+        });
+        let page = Page {
+            title: &item.name,
+            root,
+            section: Some(Section::Collections),
+            is_overview: false,
+            above: above
+                .iter()
+                .map(|c| (entry_path(Section::Collections, &c.id), c.title.as_str()))
+                .collect(),
+            body,
+        };
+        write_page(&format!("items/{}/index.html", item.id), &page)?;
     }
 
-    // 4. Wishlists index & detail pages
-    if has_wishlists {
-        let mut idx_body = String::from("<h1>Wishlists</h1><div class=\"card-grid\">");
-        for id in &dataset.root_wishlist_ids {
-            if let Some(w) = wl_map.get(id.as_str()) {
-                let count = wishes_by_wl.get(&w.id).map(|v| v.len()).unwrap_or(0);
-                let cover = wl_covers.get(&w.id).and_then(|o| o.as_deref());
-                idx_body.push_str(&render_entity_card(
-                    &format!("{}/index.html", w.id),
-                    &w.name,
-                    &format!("{count} wish{}", if count == 1 { "" } else { "es" }),
-                    &w.color,
-                    cover,
-                    "../",
-                ));
-            }
+    // 4. Wishlists
+    for wl in &dataset.wishlists {
+        let no_wishes = Vec::new();
+        let wishes = wishes_by_wl.get(&wl.id).unwrap_or(&no_wishes);
+        let children = child_wishlists.get(&wl.id).map_or(&[][..], Vec::as_slice);
+        let cover = render_cover(
+            root,
+            cover_of(&wl_covers, &wl.id),
+            &wl.name,
+            Some(&wl.color),
+        );
+        let facts = [count_of(wishes.len(), "wish", "wishes")];
+        let mut body = render_head(&cover, &wl.name, &facts);
+        if !children.is_empty() {
+            let cards = children.iter().map(|w| &wishlist_cards[w.id.as_str()]);
+            let grid = render_round_grid(cards, root);
+            body.push_str(&render_section("Sub-wishlists", None, &grid));
         }
-        idx_body.push_str("</div>");
-        let html = render_page(&nav_ctx, "Wishlists", "../", "wishlists", &idx_body);
-        write_file_counted(
-            out_dir.join("wishlists/index.html"),
-            &html,
-            &mut files_written,
-        )?;
-
-        for wl in &dataset.wishlists {
-            let prefix = "../../";
-            let mut body = String::new();
-            body.push_str(&format!(
-                "<nav class=\"breadcrumbs\"><a href=\"../../index.html\">Home</a> &rsaquo; <a href=\"../index.html\">Wishlists</a> &rsaquo; <span>{}</span></nav>",
-                esc(&wl.name)
-            ));
-            body.push_str(&format!("<h1>{}</h1>", esc(&wl.name)));
-
-            if let Some(children) = child_wishlists.get(&wl.id) {
-                if !children.is_empty() {
-                    body.push_str("<section class=\"section\"><h2>Sub-wishlists</h2><div class=\"card-grid\">");
-                    for child in children {
-                        let count = wishes_by_wl.get(&child.id).map(|v| v.len()).unwrap_or(0);
-                        let cover = wl_covers.get(&child.id).and_then(|o| o.as_deref());
-                        body.push_str(&render_entity_card(
-                            &format!("../{}/index.html", child.id),
-                            &child.name,
-                            &format!("{count} wish{}", if count == 1 { "" } else { "es" }),
-                            &child.color,
-                            cover,
-                            prefix,
-                        ));
-                    }
-                    body.push_str("</div></section>");
-                }
+        let wishes_html: String = wishes
+            .iter()
+            .map(|wish| {
+                let image = wish_images.get(&wish.id);
+                render_wish(wish, image, root, &assets)
+            })
+            .collect();
+        let list = format!("<ul>{wishes_html}</ul>");
+        if wishes.is_empty() {
+            if children.is_empty() {
+                body.push_str(&render_nothing("There are no wishes in this wishlist."));
             }
-
-            if let Some(wishes) = wishes_by_wl.get(&wl.id) {
-                if !wishes.is_empty() {
-                    body.push_str(&format!(
-                        "<section class=\"section\"><h2>Wishes ({})</h2><div class=\"wish-list\">",
-                        wishes.len()
-                    ));
-                    for wish in wishes {
-                        body.push_str(&format!(
-                            "<article class=\"wish-card\" id=\"wish-{}\">",
-                            wish.id
-                        ));
-                        if let Some((thumb, full)) = wish_images.get(&wish.id) {
-                            if let Some(img) = thumb.as_deref().or(full.as_deref()) {
-                                let target = full.as_deref().unwrap_or(img);
-                                let lb_attr = if options.interactive_js {
-                                    format!(" data-lightbox=\"{prefix}{}\"", esc(target))
-                                } else {
-                                    String::new()
-                                };
-                                body.push_str(&format!(
-                                    "<a class=\"wish-thumb\" href=\"{prefix}{}\" target=\"_blank\" rel=\"noopener\"{lb_attr}><img src=\"{prefix}{}\" alt=\"{}\" loading=\"lazy\"></a>",
-                                    esc(target),
-                                    esc(img),
-                                    esc(&wish.name)
-                                ));
-                            } else {
-                                body.push_str(&assets.skipped_note(&[
-                                    wish.image.as_deref(),
-                                    wish.image_small_thumbnail.as_deref(),
-                                ]));
-                            }
-                        }
-                        body.push_str("<div class=\"wish-body\">");
-                        body.push_str(&format!("<h3>{}</h3>", esc(&wish.name)));
-                        if let Some(ref price) = wish.price {
-                            if !price.trim().is_empty() {
-                                let cur = wish.currency.as_deref().unwrap_or("");
-                                body.push_str(&format!(
-                                    "<div class=\"wish-price\">{} {}</div>",
-                                    esc(price),
-                                    esc(cur)
-                                ));
-                            }
-                        }
-                        if let Some(ref comment) = wish.comment {
-                            if !comment.trim().is_empty() {
-                                body.push_str(&format!(
-                                    "<p class=\"wish-comment\">{}</p>",
-                                    esc(comment).replace('\n', "<br>")
-                                ));
-                            }
-                        }
-                        if let Some(ref url) = wish.url {
-                            let trimmed = url.trim();
-                            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-                                body.push_str(&format!(
-                                    "<a class=\"btn-link\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">Open link &nearr;</a>",
-                                    esc(trimmed)
-                                ));
-                            }
-                        }
-                        body.push_str("</div></article>");
-                    }
-                    body.push_str("</div></section>");
-                }
-            }
-
-            let html = render_page(&nav_ctx, &wl.name, prefix, "wishlists", &body);
-            write_file_counted(
-                out_dir.join(format!("wishlists/{}/index.html", wl.id)),
-                &html,
-                &mut files_written,
-            )?;
+        } else if children.is_empty() {
+            body.push_str(&list);
+        } else {
+            body.push_str(&render_section("Wishes", None, &list));
         }
+
+        let above = ancestors(&wl_map, &wl.id, wl.parent_id.as_deref(), |w| {
+            w.parent_id.as_deref()
+        });
+        let page = Page {
+            title: &wl.name,
+            root,
+            section: Some(Section::Wishlists),
+            is_overview: false,
+            above: above
+                .iter()
+                .map(|w| (entry_path(Section::Wishlists, &w.id), w.name.as_str()))
+                .collect(),
+            body,
+        };
+        write_page(&entry_path(Section::Wishlists, &wl.id), &page)?;
     }
 
-    // 5. Albums index & detail pages
-    if has_albums {
-        let mut idx_body = String::from("<h1>Albums</h1><div class=\"card-grid\">");
-        for id in &dataset.root_album_ids {
-            if let Some(a) = album_map.get(id.as_str()) {
-                let count = photos_by_album.get(&a.id).map(|v| v.len()).unwrap_or(0);
-                let cover = album_covers.get(&a.id).and_then(|o| o.as_deref());
-                idx_body.push_str(&render_entity_card(
-                    &format!("{}/index.html", a.id),
-                    &a.title,
-                    &format!("{count} photo{}", if count == 1 { "" } else { "s" }),
-                    &a.color,
-                    cover,
-                    "../",
-                ));
-            }
+    // 5. Albums
+    for album in &dataset.albums {
+        let no_photos = Vec::new();
+        let photos = photos_by_album.get(&album.id).unwrap_or(&no_photos);
+        let children = child_albums.get(&album.id).map_or(&[][..], Vec::as_slice);
+        let cover = render_cover(
+            root,
+            cover_of(&album_covers, &album.id),
+            &album.title,
+            Some(&album.color),
+        );
+        let facts = [count_of(photos.len(), "photo", "photos")];
+        let mut body = render_head(&cover, &album.title, &facts);
+        if !children.is_empty() {
+            let cards = children.iter().map(|a| &album_cards[a.id.as_str()]);
+            let grid = render_round_grid(cards, root);
+            body.push_str(&render_section("Sub-albums", None, &grid));
         }
-        idx_body.push_str("</div>");
-        let html = render_page(&nav_ctx, "Albums", "../", "albums", &idx_body);
-        write_file_counted(out_dir.join("albums/index.html"), &html, &mut files_written)?;
-
-        for album in &dataset.albums {
-            let prefix = "../../";
-            let mut body = String::new();
-            body.push_str(&format!(
-                "<nav class=\"breadcrumbs\"><a href=\"../../index.html\">Home</a> &rsaquo; <a href=\"../index.html\">Albums</a> &rsaquo; <span>{}</span></nav>",
-                esc(&album.title)
-            ));
-            body.push_str(&format!("<h1>{}</h1>", esc(&album.title)));
-
-            if let Some(children) = child_albums.get(&album.id) {
-                if !children.is_empty() {
-                    body.push_str(
-                        "<section class=\"section\"><h2>Sub-albums</h2><div class=\"card-grid\">",
-                    );
-                    for child in children {
-                        let count = photos_by_album.get(&child.id).map(|v| v.len()).unwrap_or(0);
-                        let cover = album_covers.get(&child.id).and_then(|o| o.as_deref());
-                        body.push_str(&render_entity_card(
-                            &format!("../{}/index.html", child.id),
-                            &child.title,
-                            &format!("{count} photo{}", if count == 1 { "" } else { "s" }),
-                            &child.color,
-                            cover,
-                            prefix,
-                        ));
-                    }
-                    body.push_str("</div></section>");
-                }
+        let photos_html: String = photos
+            .iter()
+            .map(|photo| {
+                let image = photo_images.get(&photo.id);
+                render_photo(photo, image, root, &assets)
+            })
+            .collect();
+        let list = format!("<ul class=\"photos\">{photos_html}</ul>");
+        if photos.is_empty() {
+            if children.is_empty() {
+                body.push_str(&render_nothing("There are no photos in this album."));
             }
-
-            if let Some(photos) = photos_by_album.get(&album.id) {
-                if !photos.is_empty() {
-                    body.push_str(&format!(
-                        "<section class=\"section\"><h2>Photos ({})</h2><div class=\"photo-grid\">",
-                        photos.len()
-                    ));
-                    for photo in photos {
-                        body.push_str(&format!(
-                            "<figure class=\"photo-card\" id=\"photo-{}\">",
-                            photo.id
-                        ));
-                        if let Some((thumb, full)) = photo_images.get(&photo.id) {
-                            if let Some(img) = thumb.as_deref().or(full.as_deref()) {
-                                let target = full.as_deref().unwrap_or(img);
-                                let lb_attr = if options.interactive_js {
-                                    format!(" data-lightbox=\"{prefix}{}\"", esc(target))
-                                } else {
-                                    String::new()
-                                };
-                                body.push_str(&format!(
-                                    "<a href=\"{prefix}{}\" target=\"_blank\" rel=\"noopener\"{lb_attr}><img src=\"{prefix}{}\" alt=\"{}\" loading=\"lazy\"></a>",
-                                    esc(target),
-                                    esc(img),
-                                    esc(&photo.title)
-                                ));
-                            } else {
-                                body.push_str(&assets.skipped_note(&[
-                                    photo.image.as_deref(),
-                                    photo.image_small_thumbnail.as_deref(),
-                                ]));
-                            }
-                        }
-                        body.push_str("<figcaption>");
-                        body.push_str(&format!("<strong>{}</strong>", esc(&photo.title)));
-                        let mut meta = Vec::new();
-                        if let Some(ref place) = photo.place {
-                            if !place.trim().is_empty() {
-                                meta.push(esc(place));
-                            }
-                        }
-                        if let Some(taken) = photo.taken_at {
-                            meta.push(taken.format("%Y-%m-%d").to_string());
-                        }
-                        if !meta.is_empty() {
-                            body.push_str(&format!(
-                                "<div class=\"photo-meta\">{}</div>",
-                                meta.join(" &middot; ")
-                            ));
-                        }
-                        if let Some(ref comment) = photo.comment {
-                            if !comment.trim().is_empty() {
-                                body.push_str(&format!(
-                                    "<p class=\"photo-comment\">{}</p>",
-                                    esc(comment)
-                                ));
-                            }
-                        }
-                        body.push_str("</figcaption></figure>");
-                    }
-                    body.push_str("</div></section>");
-                }
-            }
-
-            let html = render_page(&nav_ctx, &album.title, prefix, "albums", &body);
-            write_file_counted(
-                out_dir.join(format!("albums/{}/index.html", album.id)),
-                &html,
-                &mut files_written,
-            )?;
+        } else if children.is_empty() {
+            body.push_str(&list);
+        } else {
+            body.push_str(&render_section("Photos", None, &list));
         }
+        body.push_str(&render_photo_comments(photos));
+
+        let above = ancestors(&album_map, &album.id, album.parent_id.as_deref(), |a| {
+            a.parent_id.as_deref()
+        });
+        let page = Page {
+            title: &album.title,
+            root,
+            section: Some(Section::Albums),
+            is_overview: false,
+            above: above
+                .iter()
+                .map(|a| (entry_path(Section::Albums, &a.id), a.title.as_str()))
+                .collect(),
+            body,
+        };
+        write_page(&entry_path(Section::Albums, &album.id), &page)?;
     }
 
     // 6. Optional lightweight JS & search index
@@ -1315,283 +1064,217 @@ fn site_size(out_dir: &Path) -> Result<u64, String> {
         .map_err(|e| format!("Failed to read the size of the site: {e}"))
 }
 
-struct NavContext<'a> {
-    site_title: &'a str,
-    has_collections: bool,
-    has_wishlists: bool,
-    has_albums: bool,
-    interactive_js: bool,
-    generated_at: DateTime<Utc>,
+/// Address of the page of a collection, wishlist or album from the root of the site.
+fn entry_path(section: Section, id: &str) -> String {
+    format!("{}/{id}/index.html", section.folder())
 }
 
-fn render_page(
-    nav: &NavContext<'_>,
-    page_title: &str,
-    root_prefix: &str,
-    active_section: &str,
-    body_html: &str,
+fn cover_of<'a>(covers: &'a HashMap<String, Option<String>>, id: &str) -> Option<&'a str> {
+    covers.get(id).and_then(Option::as_deref)
+}
+
+fn count_in<T>(entries: &HashMap<String, Vec<T>>, id: &str) -> usize {
+    entries.get(id).map_or(0, Vec::len)
+}
+
+fn copies_of(item: &ExportItem) -> String {
+    let copies = usize::try_from(item.quantity).unwrap_or(0);
+    count_of(copies, "copy", "copies")
+}
+
+/// The published entries above the one with the ID `of`, from the top down to its `parent`.
+fn ancestors<'a, T>(
+    entries: &HashMap<&str, &'a T>,
+    of: &'a str,
+    parent: Option<&'a str>,
+    parent_of: impl Fn(&'a T) -> Option<&'a str>,
+) -> Vec<&'a T> {
+    let mut found = Vec::new();
+    let mut seen = HashSet::from([of]);
+    let mut next = parent;
+    while let Some(id) = next.filter(|id| seen.insert(*id)) {
+        let Some(entry) = entries.get(id) else { break };
+        found.push(*entry);
+        next = parent_of(entry);
+    }
+    found.reverse();
+    found
+}
+
+type PublishedImage = (Option<String>, Option<String>);
+
+fn render_wish(
+    wish: &ExportWish,
+    image: Option<&PublishedImage>,
+    root: &str,
+    assets: &AssetCopier<'_>,
 ) -> String {
-    let full_title = if page_title == nav.site_title {
-        esc(nav.site_title)
-    } else {
-        format!("{} — {}", esc(page_title), esc(nav.site_title))
+    let (thumb, full) = image.map_or((None, None), |(t, f)| (t.as_deref(), f.as_deref()));
+    let cover = render_cover(root, thumb.or(full), &wish.name, None);
+    let cover = match full.or(thumb) {
+        Some(file) => Enlargeable {
+            class: "enlarge",
+            root,
+            file,
+            title: &wish.name,
+            about: "",
+        }
+        .render(&format!(
+            "{cover}<span class=\"sr\">Enlarge {}</span>",
+            esc(&wish.name)
+        )),
+        None => cover,
     };
-
-    let mut links = String::new();
-    if nav.has_collections {
-        let cls = if active_section == "collections" {
-            " class=\"active\""
-        } else {
-            ""
-        };
-        links.push_str(&format!(
-            "<a href=\"{root_prefix}collections/index.html\"{cls}>Collections</a>"
-        ));
-    }
-    if nav.has_wishlists {
-        let cls = if active_section == "wishlists" {
-            " class=\"active\""
-        } else {
-            ""
-        };
-        links.push_str(&format!(
-            "<a href=\"{root_prefix}wishlists/index.html\"{cls}>Wishlists</a>"
-        ));
-    }
-    if nav.has_albums {
-        let cls = if active_section == "albums" {
-            " class=\"active\""
-        } else {
-            ""
-        };
-        links.push_str(&format!(
-            "<a href=\"{root_prefix}albums/index.html\"{cls}>Albums</a>"
-        ));
-    }
-
-    let search_box = if nav.interactive_js {
-        format!(
-            "<div class=\"search-wrap\">\
-             <input type=\"search\" id=\"site-search\" placeholder=\"Search...\" aria-label=\"Search\" data-root=\"{root_prefix}\">\
-             <div id=\"site-search-results\" class=\"search-results\" hidden></div>\
-             </div>"
-        )
-    } else {
+    let price = wish
+        .price
+        .as_deref()
+        .filter(|price| !price.trim().is_empty())
+        .map(|price| {
+            let currency = wish.currency.as_deref().unwrap_or("");
+            esc(format!("{price} {currency}").trim_end())
+        });
+    let comment = wish
+        .comment
+        .as_deref()
+        .filter(|comment| !comment.trim().is_empty())
+        .map(esc_lines);
+    let about: Vec<String> = price.into_iter().chain(comment).collect();
+    let about = if about.is_empty() {
         String::new()
-    };
-
-    let script_tag = if nav.interactive_js {
-        format!(
-            "<div id=\"lightbox\" class=\"lightbox\" hidden><button type=\"button\" id=\"lightbox-close\" aria-label=\"Close\">&times;</button><img id=\"lightbox-img\" src=\"\" alt=\"\"></div>\
-             <script src=\"{root_prefix}assets/app.js\" defer></script>"
-        )
     } else {
-        String::new()
+        format!("<p>{}</p>", about.join(" · "))
     };
-
+    let link = wish
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| is_web_address(url))
+        .map(|url| {
+            format!(
+                "<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a>",
+                esc(url),
+                esc(host_of(url))
+            )
+        })
+        .unwrap_or_default();
+    let note = if thumb.or(full).is_some() {
+        String::new()
+    } else {
+        assets.skipped_note(&[wish.image.as_deref(), wish.image_small_thumbnail.as_deref()])
+    };
     format!(
-        "<!DOCTYPE html>\n\
-         <html lang=\"en\">\n\
-         <head>\n\
-         <meta charset=\"utf-8\">\n\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>{full_title}</title>\n\
-         <link rel=\"stylesheet\" href=\"{root_prefix}assets/style.css\">\n\
-         </head>\n\
-         <body>\n\
-         <header class=\"topbar\">\n\
-           <div class=\"topbar-inner\">\n\
-             <a class=\"brand\" href=\"{root_prefix}index.html\">{}</a>\n\
-             <nav class=\"nav-links\">{links}</nav>\n\
-             {search_box}\n\
-           </div>\n\
-         </header>\n\
-         <main class=\"container\">{body_html}</main>\n\
-         <footer class=\"footer\">Generated by Koillection &middot; {}</footer>\n\
-         {script_tag}\n\
-         </body>\n\
-         </html>\n",
-        esc(nav.site_title),
-        time_element(nav.generated_at)
+        "<li class=\"wish\" id=\"wish-{}\">{cover}<div><h3>{}</h3>{about}{link}{note}</div></li>",
+        wish.id,
+        esc(&wish.name)
     )
 }
 
-fn render_entity_card(
-    href: &str,
-    title: &str,
-    subtitle: &str,
-    color_hex: &str,
-    cover_rel: Option<&str>,
-    root_prefix: &str,
+fn render_photo(
+    photo: &ExportPhoto,
+    image: Option<&PublishedImage>,
+    root: &str,
+    assets: &AssetCopier<'_>,
 ) -> String {
-    let safe_color = sanitize_hex_color(color_hex);
-    let mut s = format!("<a class=\"card\" href=\"{href}\">");
-    if let Some(cover) = cover_rel {
-        s.push_str(&format!(
-            "<div class=\"card-thumb\"><img src=\"{root_prefix}{}\" alt=\"{}\" loading=\"lazy\"></div>",
-            esc(cover),
-            esc(title)
-        ));
-    } else {
-        let initial = title
-            .chars()
-            .next()
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_else(|| "?".to_string());
-        s.push_str(&format!(
-            "<div class=\"card-thumb card-thumb-color\" style=\"background:#{safe_color}\"><span>{}</span></div>",
-            esc(&initial)
-        ));
-    }
-    s.push_str(&format!(
-        "<div class=\"card-body\"><div class=\"card-title\">{}</div>",
-        esc(title)
-    ));
-    if !subtitle.is_empty() {
-        s.push_str(&format!("<div class=\"card-meta\">{}</div>", esc(subtitle)));
-    }
-    s.push_str("</div></a>");
-    s
-}
-
-fn render_data_table(
-    data: &[ExportDatum],
-    root_prefix: &str,
-    assets: &mut AssetCopier<'_>,
-) -> String {
-    let mut s =
-        String::from("<section class=\"datum-section\"><h2>Details</h2><dl class=\"datum-list\">");
-    for d in data {
-        let label = d.label.as_deref().unwrap_or(&d.datum_type);
-        s.push_str(&format!(
-            "<div class=\"datum-row\"><dt>{}</dt><dd>",
-            esc(label)
-        ));
-        match d.datum_type.as_str() {
-            "image" | "sign" => {
-                let (thumb, full) = assets.copy_image_pair(
-                    d.image.as_deref(),
-                    d.image_large_thumbnail.as_deref(),
-                    d.image_small_thumbnail.as_deref(),
-                    label,
-                );
-                if let Some(img) = thumb.as_deref().or(full.as_deref()) {
-                    let target = full.as_deref().unwrap_or(img);
-                    s.push_str(&format!(
-                        "<a href=\"{root_prefix}{}\" target=\"_blank\" rel=\"noopener\"><img class=\"datum-img\" src=\"{root_prefix}{}\" alt=\"{}\" loading=\"lazy\"></a>",
-                        esc(target),
-                        esc(img),
-                        esc(label)
-                    ));
-                } else {
-                    s.push_str(&assets.skipped_note(&[
-                        d.image.as_deref(),
-                        d.image_large_thumbnail.as_deref(),
-                        d.image_small_thumbnail.as_deref(),
-                    ]));
-                }
-            }
-            "file" => {
-                if let Some(ref f) = d.file {
-                    let owner = d.original_filename.as_deref().unwrap_or(label);
-                    if let Some(rel) = assets.copy_path(f, owner) {
-                        let name = d.original_filename.as_deref().unwrap_or("Download file");
-                        s.push_str(&format!(
-                            "<a href=\"{root_prefix}{}\" download>{}</a>",
-                            esc(&rel),
-                            esc(name)
-                        ));
-                    } else {
-                        s.push_str(&assets.skipped_note(&[Some(f)]));
-                    }
-                }
-            }
-            "video" => {
-                if let Some(ref video) = d.video {
-                    if let Some(rel) = assets.copy_video(video, label) {
-                        s.push_str(&format!(
-                            "<video class=\"datum-video\" src=\"{root_prefix}{}\" controls preload=\"metadata\"></video>",
-                            esc(&rel)
-                        ));
-                    } else {
-                        s.push_str(&assets.skipped_note(&[Some(video)]));
-                    }
-                }
-            }
-            "link" => {
-                if let Some(ref val) = d.value {
-                    let trimmed = val.trim();
-                    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-                        s.push_str(&format!(
-                            "<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a>",
-                            esc(trimmed),
-                            esc(trimmed)
-                        ));
-                    } else {
-                        s.push_str(&esc(trimmed));
-                    }
-                }
-            }
-            "price" => {
-                let val = d.value.as_deref().unwrap_or("");
-                let cur = d.currency.as_deref().unwrap_or("");
-                s.push_str(&format!("{} {}", esc(val), esc(cur)));
-            }
-            "checkbox" => {
-                let checked = matches!(
-                    d.value
-                        .as_deref()
-                        .map(|v| v.to_ascii_lowercase())
-                        .as_deref(),
-                    Some("1" | "true" | "yes")
-                );
-                s.push_str(if checked { "Yes" } else { "No" });
-            }
-            "rating" => {
-                let val = d.value.as_deref().unwrap_or("0");
-                s.push_str(&format!("{} / 10", esc(val)));
-            }
-            "list" | "choice-list" => s.push_str(&render_list(d.value.as_deref().unwrap_or(""))),
-            _ => s.push_str(&esc_lines(d.value.as_deref().unwrap_or(""))),
-        }
-        s.push_str("</dd></div>");
-    }
-    s.push_str("</dl></section>");
-    s
-}
-
-/// Several entries as a list and a single one as plain text, like Legacy PHP.
-fn render_list(value: &str) -> String {
-    let entries = shown_list_entries(value);
-    match entries.as_slice() {
-        [] => String::new(),
-        [entry] => esc_lines(entry),
-        _ => {
-            let entries: String = entries
-                .iter()
-                .map(|entry| format!("<li>{}</li>", esc_lines(entry)))
-                .collect();
-            format!("<ul class=\"datum-entries\">{entries}</ul>")
-        }
-    }
-}
-
-fn sanitize_hex_color(raw: &str) -> String {
-    let hex: String = raw
-        .trim()
-        .trim_start_matches('#')
-        .chars()
-        .filter(|c| c.is_ascii_hexdigit())
-        .take(6)
+    let (thumb, full) = image.map_or((None, None), |(t, f)| (t.as_deref(), f.as_deref()));
+    let place = photo.place.as_deref().filter(|p| !p.trim().is_empty());
+    let place_and_date: Vec<String> = place
+        .map(str::to_string)
+        .into_iter()
+        .chain(photo.taken_at.map(|t| t.format("%Y-%m-%d").to_string()))
         .collect();
-    if hex.len() == 6 || hex.len() == 3 {
-        hex
+    let place_and_date = place_and_date.join(" · ");
+    let small = if place_and_date.is_empty() {
+        String::new()
     } else {
-        "4f46e5".to_string()
-    }
+        format!("<small>{}</small>", esc(&place_and_date))
+    };
+    let title = esc(&photo.title);
+    let id = &photo.id;
+    let Some(file) = full.or(thumb) else {
+        let note = assets.skipped_note(&[
+            photo.image.as_deref(),
+            photo.image_small_thumbnail.as_deref(),
+        ]);
+        return format!(
+            "<li class=\"missing\" id=\"photo-{id}\"><div class=\"open\">{}\
+             <div class=\"name\"><b>{title}</b>{small}{note}</div></div></li>",
+            render_cover(root, None, &photo.title, None)
+        );
+    };
+    let shown = thumb.unwrap_or(file);
+    let style = photo_shape(&assets.out_dir.join(shown))
+        .map(|shape| format!(" style=\"--shape:{shape:.2}\""))
+        .unwrap_or_default();
+    let about: Vec<&str> = [Some(place_and_date.as_str()), comment_of(photo)]
+        .into_iter()
+        .flatten()
+        .filter(|text| !text.is_empty())
+        .collect();
+    let picture = Enlargeable {
+        class: "open",
+        root,
+        file,
+        title: &photo.title,
+        about: &about.join("\n"),
+    };
+    let link = picture.render(&format!(
+        "<img src=\"{root}{}\" alt=\"\" loading=\"lazy\">\
+         <span class=\"name\"><b>{title}</b>{small}</span>",
+        esc(shown)
+    ));
+    format!("<li id=\"photo-{id}\"{style}>{link}</li>")
 }
 
-fn write_file_counted(path: PathBuf, content: &str, count: &mut usize) -> Result<(), String> {
+fn comment_of(photo: &ExportPhoto) -> Option<&str> {
+    photo.comment.as_deref().filter(|c| !c.trim().is_empty())
+}
+
+/// The comments of all photos as text. The script hides it, as it shows them with the enlarged
+/// photos.
+fn render_photo_comments(photos: &[&ExportPhoto]) -> String {
+    let comments: String = photos
+        .iter()
+        .filter_map(|photo| {
+            Some(format!(
+                "<div><dt><a href=\"#photo-{}\">{}</a></dt><dd>{}</dd></div>",
+                photo.id,
+                esc(&photo.title),
+                esc_lines(comment_of(photo)?)
+            ))
+        })
+        .collect();
+    if comments.is_empty() {
+        return String::new();
+    }
+    format!(
+        "<section data-without-js><div class=\"sh\"><h2>Comments</h2></div>\
+         <dl class=\"fields\">{comments}</dl></section>"
+    )
+}
+
+/// Width divided by height of a published image, as a browser shows it. Within limits, so that
+/// panoramas do not fill a page.
+fn photo_shape(path: &Path) -> Option<f64> {
+    let (width, height) = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    let is_turned = fs::read(path).is_ok_and(|bytes| read_exif_orientation(&bytes) >= 5);
+    let (width, height) = if is_turned {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    (width > 0 && height > 0).then(|| (f64::from(width) / f64::from(height)).clamp(0.5, 3.0))
+}
+
+fn write_file_counted(
+    path: PathBuf,
+    content: impl AsRef<[u8]>,
+    count: &mut usize,
+) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create parent dir: {e}"))?;
     }
@@ -1600,423 +1283,13 @@ fn write_file_counted(path: PathBuf, content: &str, count: &mut usize) -> Result
     Ok(())
 }
 
-fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-/// Escaped text that keeps its line breaks.
-fn esc_lines(s: &str) -> String {
-    esc(s).replace('\n', "<br>")
-}
-
-const STATIC_CSS: &str = r#":root {
-  --bg: #f8fafc;
-  --surface: #ffffff;
-  --text: #0f172a;
-  --muted: #64748b;
-  --border: #e2e8f0;
-  --accent: #4f46e5;
-  --accent-soft: #eef2ff;
-  --radius: 10px;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0f172a;
-    --surface: #1e293b;
-    --text: #f1f5f9;
-    --muted: #94a3b8;
-    --border: #334155;
-    --accent: #818cf8;
-    --accent-soft: #1e1b4b;
-  }
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: var(--bg);
-  color: var(--text);
-  line-height: 1.5;
-}
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
-.topbar {
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  position: sticky;
-  top: 0;
-  z-index: 20;
-}
-.topbar-inner {
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 0.75rem 1.25rem;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 1rem;
-}
-.brand {
-  font-weight: 700;
-  font-size: 1.15rem;
-  color: var(--text);
-}
-.nav-links {
-  display: flex;
-  gap: 1rem;
-  margin-right: auto;
-}
-.nav-links a {
-  color: var(--muted);
-  font-weight: 500;
-}
-.nav-links a.active, .nav-links a:hover {
-  color: var(--accent);
-  text-decoration: none;
-}
-.search-wrap { position: relative; min-width: 220px; }
-.search-wrap input {
-  width: 100%;
-  padding: 0.45rem 0.75rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-}
-.search-results {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  width: 320px;
-  max-height: 360px;
-  overflow-y: auto;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: 0 12px 30px rgba(0,0,0,0.18);
-  z-index: 40;
-}
-.search-result-item {
-  display: block;
-  padding: 0.6rem 0.85rem;
-  border-bottom: 1px solid var(--border);
-  color: var(--text);
-}
-.search-result-item:hover { background: var(--accent-soft); text-decoration: none; }
-.search-result-kind { font-size: 0.72rem; text-transform: uppercase; color: var(--muted); }
-.container {
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 1.5rem 1.25rem 3rem;
-}
-.hero {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 1.75rem;
-  margin-bottom: 2rem;
-}
-.hero h1 { margin: 0 0 1rem; font-size: 1.85rem; }
-.stats-bar { display: flex; flex-wrap: wrap; gap: 1.5rem; }
-.stat { display: flex; flex-direction: column; }
-.stat-num { font-size: 1.5rem; font-weight: 700; color: var(--accent); }
-.stat-label { font-size: 0.85rem; color: var(--muted); }
-.section { margin-bottom: 2.25rem; }
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 1rem;
-}
-.breadcrumbs { font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem; }
-.card-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 1.1rem;
-}
-.card {
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-  color: var(--text);
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
-}
-.card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(0,0,0,0.08);
-  text-decoration: none;
-}
-.card-thumb {
-  aspect-ratio: 4 / 3;
-  background: var(--bg);
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.card-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.card-thumb-color { color: #fff; font-size: 2.2rem; font-weight: 700; }
-.card-thumb-placeholder { color: var(--muted); font-size: 0.85rem; }
-.card-body { padding: 0.8rem 0.9rem; }
-.card-title { font-weight: 600; margin-bottom: 0.2rem; }
-.card-meta { font-size: 0.85rem; color: var(--muted); }
-.card-tags, .tag-list { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.5rem; }
-.badge {
-  display: inline-block;
-  font-size: 0.76rem;
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.tag-filter-bar { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 1rem; }
-.tag-chip {
-  cursor: pointer;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  padding: 0.3rem 0.7rem;
-  border-radius: 999px;
-  font-size: 0.85rem;
-}
-.tag-chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-.detail-header { display: flex; align-items: center; gap: 1.25rem; margin-bottom: 1.5rem; }
-.detail-cover { width: 88px; height: 88px; object-fit: cover; border-radius: var(--radius); border: 1px solid var(--border); }
-.item-detail {
-  display: grid;
-  grid-template-columns: minmax(260px, 380px) 1fr;
-  gap: 2rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 1.5rem;
-  margin-bottom: 2rem;
-}
-@media (max-width: 760px) { .item-detail { grid-template-columns: 1fr; } }
-.item-main-image { width: 100%; border-radius: var(--radius); border: 1px solid var(--border); display: block; }
-.item-description { margin: 1rem 0; }
-.datum-section { margin-top: 1.5rem; }
-.datum-list { margin: 0; border-top: 1px solid var(--border); }
-.datum-row {
-  display: grid;
-  grid-template-columns: 180px 1fr;
-  gap: 1rem;
-  padding: 0.6rem 0;
-  border-bottom: 1px solid var(--border);
-}
-.datum-row dt { font-weight: 600; color: var(--muted); }
-.datum-row dd { margin: 0; }
-.datum-entries { margin: 0; padding-left: 1.25rem; }
-.datum-img { max-width: 240px; max-height: 180px; border-radius: 6px; border: 1px solid var(--border); }
-.datum-video { max-width: 100%; max-height: 360px; border-radius: 6px; }
-.skipped-file { margin: 0; color: var(--muted); font-style: italic; }
-.photo-card .skipped-file { padding: 0.75rem 0.75rem 0; }
-.wish-list { display: flex; flex-direction: column; gap: 1rem; }
-.wish-card {
-  display: flex;
-  gap: 1rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 1rem;
-}
-.wish-thumb img { width: 110px; height: 110px; object-fit: cover; border-radius: 8px; }
-.wish-body h3 { margin: 0 0 0.35rem; }
-.wish-price { font-weight: 600; color: var(--accent); margin-bottom: 0.35rem; }
-.photo-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 1.1rem;
-}
-.photo-card {
-  margin: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-.photo-card img { width: 100%; aspect-ratio: 4/3; object-fit: cover; display: block; }
-.photo-card figcaption { padding: 0.75rem; }
-.photo-meta { font-size: 0.8rem; color: var(--muted); margin-top: 0.2rem; }
-.empty-state {
-  text-align: center;
-  padding: 3rem 1rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  color: var(--muted);
-}
-.footer {
-  text-align: center;
-  padding: 1.5rem;
-  color: var(--muted);
-  font-size: 0.85rem;
-  border-top: 1px solid var(--border);
-}
-.lightbox {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.88);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 100;
-  padding: 2rem;
-}
-.lightbox[hidden] { display: none; }
-.lightbox img { max-width: 92vw; max-height: 90vh; border-radius: 8px; }
-#lightbox-close {
-  position: absolute;
-  top: 1rem;
-  right: 1.5rem;
-  background: transparent;
-  border: none;
-  color: #fff;
-  font-size: 2.2rem;
-  cursor: pointer;
-}
-"#;
-
-const STATIC_JS: &str = r#"(function () {
-  // 1. Client-side search
-  const input = document.getElementById("site-search");
-  const results = document.getElementById("site-search-results");
-  if (input && results) {
-    let index = null;
-    const root = input.getAttribute("data-root") || "";
-    async function loadIndex() {
-      if (index) return index;
-      try {
-        const res = await fetch(root + "assets/search-index.json");
-        index = await res.json();
-      } catch (_) {
-        index = [];
-      }
-      return index;
-    }
-    input.addEventListener("input", async function () {
-      const q = input.value.trim().toLowerCase();
-      if (!q) {
-        results.hidden = true;
-        results.innerHTML = "";
-        return;
-      }
-      const data = await loadIndex();
-      const matches = data
-        .filter((e) =>
-          (e.title && e.title.toLowerCase().includes(q)) ||
-          (e.subtitle && e.subtitle.toLowerCase().includes(q)) ||
-          (e.tags && e.tags.some((t) => t.toLowerCase().includes(q)))
-        )
-        .slice(0, 15);
-      if (matches.length === 0) {
-        results.innerHTML = '<div class="search-result-item">No results</div>';
-      } else {
-        results.innerHTML = matches
-          .map(
-            (m) =>
-              '<a class="search-result-item" href="' +
-              root +
-              m.url +
-              '"><div class="search-result-kind">' +
-              m.kind +
-              "</div><div><strong>" +
-              escapeHtml(m.title) +
-              "</strong></div>" +
-              (m.subtitle
-                ? '<div class="card-meta">' + escapeHtml(m.subtitle) + "</div>"
-                : "") +
-              "</a>"
-          )
-          .join("");
-      }
-      results.hidden = false;
-    });
-    document.addEventListener("click", function (ev) {
-      if (!results.contains(ev.target) && ev.target !== input) {
-        results.hidden = true;
-      }
-    });
-  }
-
-  // 2. Tag filter chips on collection pages
-  const bar = document.querySelector("[data-tag-filter-bar]");
-  const grid = document.querySelector("[data-filterable-grid]");
-  if (bar && grid) {
-    bar.addEventListener("click", function (ev) {
-      const btn = ev.target.closest("[data-tag-filter]");
-      if (!btn) return;
-      const tag = btn.getAttribute("data-tag-filter");
-      bar.querySelectorAll("[data-tag-filter]").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      grid.querySelectorAll(".card").forEach((card) => {
-        if (!tag) {
-          card.style.display = "";
-        } else {
-          const tags = (card.getAttribute("data-tags") || "").split("|");
-          card.style.display = tags.includes(tag) ? "" : "none";
-        }
-      });
-    });
-  }
-
-  // 3. Lightbox
-  const lb = document.getElementById("lightbox");
-  const lbImg = document.getElementById("lightbox-img");
-  const lbClose = document.getElementById("lightbox-close");
-  if (lb && lbImg && lbClose) {
-    document.addEventListener("click", function (ev) {
-      const trigger = ev.target.closest("[data-lightbox]");
-      if (!trigger) return;
-      ev.preventDefault();
-      lbImg.src = trigger.getAttribute("data-lightbox");
-      lb.hidden = false;
-    });
-    const closeLb = () => {
-      lb.hidden = true;
-      lbImg.src = "";
-    };
-    lbClose.addEventListener("click", closeLb);
-    lb.addEventListener("click", function (ev) {
-      if (ev.target === lb) closeLb();
-    });
-    document.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape" && !lb.hidden) closeLb();
-    });
-  }
-
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-})();
-"#;
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::github_pages::image_metadata::test_images;
+    use crate::services::github_pages::site_pages::render_list;
     use crate::services::github_pages::test_videos;
-    use crate::services::upload::{
-        read_exif_orientation, save_image_with_small_thumbnail, save_raw_file,
-    };
+    use crate::services::upload::{save_image_with_small_thumbnail, save_raw_file};
 
     const MIB: u64 = 1024 * 1024;
 
@@ -2716,6 +1989,103 @@ mod tests {
         assert_eq!(site.skipped(), [("Clip (item.mp4)", TOO_LARGE)]);
         let site = Site::build(uploads.path(), ImageMode::Full, video_size);
         assert_eq!(site.skipped(), []);
+    }
+
+    #[test]
+    fn photos_keep_their_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let shape = |name: &str, content: Vec<u8>| {
+            let path = dir.path().join(name);
+            fs::write(&path, content).unwrap();
+            photo_shape(&path)
+        };
+        let png = |width, height| {
+            let mut content = io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgb8(width, height)
+                .write_to(&mut content, image::ImageFormat::Png)
+                .unwrap();
+            content.into_inner()
+        };
+        assert_eq!(shape("wide.png", png(30, 20)), Some(1.5));
+        assert_eq!(shape("panorama.png", png(100, 10)), Some(3.0));
+        assert_eq!(shape("tower.png", png(10, 100)), Some(0.5));
+        assert_eq!(shape("text.png", b"text".to_vec()), None);
+        assert_eq!(photo_shape(&dir.path().join("missing.png")), None);
+        // A browser turns this one by the orientation in its metadata
+        let upright = shape("upright.jpg", test_images::jpeg(1)).unwrap();
+        let turned = shape("turned.jpg", test_images::jpeg(6)).unwrap();
+        assert!(upright != 1.0 && (upright * turned - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn texts_of_users_are_escaped_everywhere() {
+        const EVIL: &str = "<b x=\"'&";
+        let evil = || Some(EVIL.to_string());
+        let uploads = tempfile::tempdir().unwrap();
+        let mut dataset = dataset_with_files();
+        dataset.tag_labels = vec![EVIL.to_string()];
+        for c in &mut dataset.collections {
+            c.title = EVIL.to_string();
+            c.color = EVIL.to_string();
+        }
+        for item in &mut dataset.items {
+            item.name = EVIL.to_string();
+            item.description = evil();
+            for tag in &mut item.tags {
+                tag.label = EVIL.to_string();
+                tag.color = evil();
+            }
+            for datum in &mut item.data {
+                datum.label = evil();
+                datum.value = evil();
+                datum.currency = evil();
+            }
+        }
+        for w in &mut dataset.wishlists {
+            w.name = EVIL.to_string();
+            w.color = EVIL.to_string();
+        }
+        for wish in &mut dataset.wishes {
+            wish.name = EVIL.to_string();
+            wish.price = evil();
+            wish.currency = evil();
+            wish.comment = evil();
+            wish.url = Some(format!("https://{EVIL}/{EVIL}"));
+        }
+        for a in &mut dataset.albums {
+            a.title = EVIL.to_string();
+            a.color = EVIL.to_string();
+        }
+        for photo in &mut dataset.photos {
+            photo.title = EVIL.to_string();
+            photo.comment = evil();
+            photo.place = evil();
+        }
+        for interactive_js in [true, false] {
+            let out = tempfile::tempdir().unwrap();
+            let options = SiteBuildOptions {
+                site_title: EVIL.to_string(),
+                username: "alice".to_string(),
+                custom_domain: None,
+                image_mode: ImageMode::Full,
+                interactive_js,
+                max_file_size: MIB,
+                skipped_non_public: 0,
+                generated_at: Utc::now(),
+            };
+            build_static_site(&dataset, uploads.path(), out.path(), &options).unwrap();
+            let pages: Vec<_> = list_files(out.path())
+                .unwrap()
+                .into_iter()
+                .filter(|file| file.ends_with(".html"))
+                .collect();
+            assert_eq!(pages.len(), 8);
+            for page in pages {
+                let html = fs::read_to_string(out.path().join(&page)).unwrap();
+                assert!(html.contains("&lt;b x=&quot;&#39;&amp;"), "{page}");
+                assert!(!html.contains("<b x") && !html.contains("x=\"'"), "{page}");
+            }
+        }
     }
 
     #[test]

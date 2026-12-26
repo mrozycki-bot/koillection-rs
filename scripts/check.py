@@ -71,6 +71,9 @@ RULES = [
      r"crates/server/src/(main|config|db|state|cli/mod|cli/migrate_from_mysql)\.rs",
      {"unit", "e2e", "drop-in", "mysql"}),
     ("server code", r"crates/server/src/.*\.rs", {"unit", "e2e", "drop-in"}),
+    ("published website", r"crates/server/src/.*\.(css|js)", {"unit", "e2e", "drop-in"}),
+    # Part of the web app and of the server
+    ("fonts", r"crates/web/fonts/.*", {"unit", "e2e", "drop-in"}),
     ("shared code", r"crates/shared/.*\.rs", {"unit", "e2e", "drop-in"}),
     ("web code", r"crates/web/.*\.(rs|css)", {"unit-web", "e2e"}),
     ("E2E test file", r"e2e/tests/.*\.spec\.ts", {"typecheck", "e2e-files"}),

@@ -15,6 +15,8 @@ const GIT_SERVER_URL = process.env.GIT_SERVER_URL ?? '';
 const BRANCH = 'gh-pages';
 const API = '/api/exports/github-pages';
 const ADMIN_CONFIG = '/api/admin/configuration';
+// Runs code if a page takes it as markup
+const EVIL_NAME = `<img src=x onerror="document.title='broken'"> & 'Co'`;
 const ONLY_PUBLIC = { public: 'all', publicList: [], local: 'none', localList: [] };
 
 interface ExportResult {
@@ -125,21 +127,35 @@ async function playVideo(page: Page): Promise<{ width: number; time: number }> {
   });
 }
 
-/** Serves the exported site at http://site.test. */
-async function serveSite(page: Page, repo: RemoteRepo): Promise<void> {
+/**
+ * Serves the exported site at http://site.test. The returned list gets the addresses of other hosts
+ * that a page asks for.
+ */
+async function serveSite(page: Page, repo: RemoteRepo): Promise<string[]> {
   const contentTypes = new Map([
     ['.html', 'text/html'],
     ['.css', 'text/css'],
+    ['.js', 'text/javascript'],
+    ['.json', 'application/json'],
+    ['.png', 'image/png'],
+    ['.woff2', 'font/woff2'],
     ['.webm', 'video/webm'],
     ['.mp4', 'video/mp4'],
   ]);
-  await page.route('http://site.test/**', (route) => {
-    const file = new URL(route.request().url()).pathname.slice(1);
+  const others: string[] = [];
+  await page.route('**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.host !== 'site.test') {
+      others.push(url.href);
+      return route.abort();
+    }
+    const file = url.pathname.slice(1);
     const contentType = contentTypes.get(path.extname(file));
     return repo.files().has(file)
       ? route.fulfill({ body: repo.file(file), contentType })
       : route.fulfill({ status: 404 });
   });
+  return others;
 }
 
 test.afterAll(async () => {
@@ -1354,5 +1370,175 @@ test.describe('@api-github-export GitHub Pages export', () => {
     // The same video always gives the same file
     const again = await runExport();
     expect(again.lastExportCommit).toBe(result.lastExportCommit);
+  });
+
+  /** Fills the collection and adds an album and a wishlist. Texts try to break out of the markup. */
+  async function addSiteContent(): Promise<{ albums: string[]; wishlists: string[] }> {
+    const visibility = 'public';
+    const add = async (path: string, data: Record<string, unknown>) =>
+      (await created(client.post(path, { visibility, ...data }))).id;
+    const upload = async (path: string, field: string, width: number, height: number) => {
+      const png = createTestPng(width, height);
+      await created(client.uploadMultipart(path, field, 'picture.png', 'image/png', png));
+    };
+    const collection = `/api/collections/${collectionId}`;
+    const tags = [`/api/tags/${await add('/api/tags', { label: `"><b>'x'|y` })}`];
+    const child = await add('/api/collections', { title: 'Novels', parent: collection });
+    const second = await add('/api/items', { name: EVIL_NAME, collection, tags, quantity: 2 });
+    await add('/api/items', { name: 'Deep', collection: `/api/collections/${child}` });
+    await upload(`/api/items/${second}/image`, 'file', 60, 60);
+    const wishlist = await add('/api/wishlists', { name: 'To find' });
+    await add('/api/wishes', {
+      name: 'Lamp',
+      wishlist: `/api/wishlists/${wishlist}`,
+      url: 'https://shop.example.test/lamp?a=1&b=2',
+      comment: '<i>Green</i>',
+    });
+    const album = await add('/api/albums', { title: 'Autumn' });
+    for (const [title, width, comment] of [
+      ['Fog', 300, 'At <noon>'],
+      ['Boats', 100, null],
+      ['Hills', 200, null],
+    ] as const) {
+      const data = { title, comment, place: 'Coast', album: `/api/albums/${album}` };
+      await upload(`/api/photos/${await add('/api/photos', data)}/image`, 'file', width, 100);
+    }
+    return { albums: [album], wishlists: [wishlist] };
+  }
+
+  for (const folder of ['', 'docs']) {
+    test(`the site works ${folder ? 'in a folder' : 'at the root'} with JavaScript @api-github-export`, async ({
+      page,
+    }) => {
+      const { albums, wishlists } = await addSiteContent();
+      const repo = new RemoteRepo('site');
+      allowKey(await generateKey());
+      await configure(repo, { albums, wishlists, targetSubdir: folder });
+      expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
+      const others = await serveSite(page, repo);
+      const base = `http://site.test/${folder && `${folder}/`}`;
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+
+      await page.goto(`${base}index.html`);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Export');
+      await expect(page.locator('.facts span')).toHaveText([
+        '2 collections',
+        '3 items',
+        '1 wishlist',
+        '1 album',
+      ]);
+      const fonts = () =>
+        page.evaluate(async () => {
+          await document.fonts.ready;
+          return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family);
+        });
+      expect((await fonts()).sort()).toEqual(['Cooper Hewitt', 'Figtree']);
+
+      // Search with the keyboard
+      const search = page.getByRole('combobox', { name: 'Search' });
+      const options = page.getByRole('option');
+      await search.fill('autumn');
+      await expect(options).toHaveCount(4);
+      await expect(options.filter({ hasText: 'Fog' })).toContainText('Photo · Autumn');
+      await search.fill('onerror');
+      await expect(options.locator('b')).toHaveText([EVIL_NAME]);
+      await search.press('Escape');
+      await expect(options).toHaveCount(0);
+      await search.fill('nowhere');
+      await expect(page.getByText('Nothing found for “nowhere”.')).toBeVisible();
+      await search.fill('o');
+      await search.press('ArrowUp');
+      const last = options.last();
+      await expect(last).toHaveAttribute('aria-selected', 'true');
+      await expect(search).toHaveAttribute('aria-activedescendant', (await last.getAttribute('id'))!);
+      await search.fill('deep');
+      await expect(options).toHaveCount(1);
+      await search.press('ArrowDown');
+      await search.press('Enter');
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Deep');
+      const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
+      await expect(crumbs.getByRole('listitem')).toHaveText([
+        'Home',
+        'Collections',
+        'Shelf',
+        'Novels',
+        'Deep',
+      ]);
+
+      // Filter by tag
+      await crumbs.getByRole('link', { name: 'Shelf' }).click();
+      const items = page.locator('.items b');
+      await expect(items).toHaveCount(2);
+      const filter = page.getByRole('group', { name: 'Show items with the tag' });
+      await filter.getByRole('button', { name: `"><b>'x'|y` }).click();
+      await expect(items.filter({ visible: true })).toHaveText([EVIL_NAME]);
+      await filter.getByRole('button', { name: 'All' }).click();
+      await expect(items.filter({ visible: true })).toHaveCount(2);
+      await page.getByRole('link', { name: EVIL_NAME }).click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(EVIL_NAME);
+      await expect(page.getByText('2 copies')).toBeVisible();
+      expect(await page.title()).toBe(`${EVIL_NAME} — Export`);
+
+      // Enlarge photos
+      await page.goto(`${base}albums/${albums[0]}/index.html`);
+      await expect(page.getByText('At <noon>')).toBeHidden();
+      await page.locator('.photos').getByRole('link', { name: 'Fog' }).click();
+      const viewer = page.getByRole('dialog');
+      const position = viewer.locator('[aria-live]');
+      await expect(viewer.getByRole('heading')).toHaveText('Fog');
+      await expect(viewer).toContainText('At <noon>');
+      const first = (await position.textContent())!;
+      await page.keyboard.press('ArrowRight');
+      await expect(viewer.getByRole('heading')).not.toHaveText('Fog');
+      await viewer.getByRole('button', { name: 'Previous' }).click();
+      await expect(position).toHaveText(first);
+      await page.keyboard.press('Escape');
+      await expect(viewer).toBeHidden();
+
+      await page.goto(`${base}wishlists/${wishlists[0]}/index.html`);
+      await expect(page.getByRole('link', { name: 'shop.example.test' })).toHaveAttribute(
+        'href',
+        'https://shop.example.test/lamp?a=1&b=2'
+      );
+      expect(errors).toEqual([]);
+      expect(others, 'nothing may come from another host').toEqual([]);
+      expect((await runExport()).lastExportCommit).toBe(repo.head());
+      expect(repo.changedFiles()).toContain(`${folder && `${folder}/`}assets/style.css`);
+    });
+  }
+
+  test('the site works without JavaScript @api-github-export', async ({ browser }) => {
+    const { albums, wishlists } = await addSiteContent();
+    const repo = new RemoteRepo('site');
+    allowKey(await generateKey());
+    for (const interactiveJs of [true, false]) {
+      await configure(repo, { albums, wishlists, interactiveJs });
+      expect(await runExport()).toMatchObject({ lastExportStatus: 'success' });
+      expect(repo.files().has('assets/app.js')).toBe(interactiveJs);
+      expect(repo.files().has('assets/search-index.json')).toBe(interactiveJs);
+      const viewport = { width: 360, height: 740 };
+      const context = await browser.newContext({ javaScriptEnabled: false, viewport });
+      const page = await context.newPage();
+      const others = await serveSite(page, repo);
+      const pages = [...repo.files().keys()].filter((file) => file.endsWith('index.html'));
+      expect(pages).toHaveLength(11);
+      for (const file of pages) {
+        await page.goto(`http://site.test/${file}`);
+        await expect(page.getByRole('heading', { level: 1 }), file).toBeVisible();
+        await expect(page.locator('input, button').filter({ visible: true }), file).toHaveCount(0);
+        const wide = page.locator('body *').filter({ visible: true });
+        const right = await wide.evaluateAll((all) =>
+          Math.max(...all.map((element) => element.getBoundingClientRect().right))
+        );
+        expect(Math.round(right), file).toBeLessThanOrEqual(360);
+      }
+      await page.goto(`http://site.test/albums/${albums[0]}/index.html`);
+      await expect(page.getByText('At <noon>')).toBeVisible();
+      await page.locator('.photos').getByRole('link', { name: 'Fog' }).click();
+      await expect(page).toHaveURL(/\/assets\/media\/.*\.png$/);
+      expect(others, 'nothing may come from another host').toEqual([]);
+      await context.close();
+    }
   });
 });
