@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use koillection_shared::{
-    CollectionDto, InventoryCheckRequest, InventoryCollectionSnapshot, InventoryCreateRequest,
-    InventoryDto,
+    set_inventory_item_checked, CollectionDto, InventoryCheckRequest, InventoryCollectionSnapshot,
+    InventoryCreateRequest, InventoryDto,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlInputElement;
@@ -11,9 +11,11 @@ use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::components::form_state::{use_edited, Edited};
 use crate::components::layout::AppLayout;
 use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
 use crate::formats::use_formats;
+use crate::logic::check_queue::CheckQueue;
 use crate::router::Route;
 
 #[function_component(InventoriesPage)]
@@ -311,7 +313,8 @@ pub struct InventoryDetailProps {
 #[function_component(InventoryDetailPage)]
 pub fn inventory_detail_page(props: &InventoryDetailProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
-    let inventory = use_state(|| None::<InventoryDto>);
+    let inventory = use_edited(|| None::<InventoryDto>);
+    let queue = use_mut_ref(CheckQueue::default);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let confirm = use_state(|| None::<ConfirmRequest>);
@@ -328,7 +331,7 @@ pub fn inventory_detail_page(props: &InventoryDetailProps) -> Html {
             spawn_local(async move {
                 match api::fetch_inventory(&inv_id).await {
                     Ok(found) => {
-                        inventory.set(Some(found));
+                        inventory.edit(|inventory| *inventory = Some(found));
                         error.set(None);
                     }
                     Err(err) => error.set(Some(err)),
@@ -345,17 +348,36 @@ pub fn inventory_detail_page(props: &InventoryDetailProps) -> Html {
         let error = error.clone();
 
         Callback::from(move |(item_id, checked): (String, bool)| {
+            // At once, not only when the server has answered
+            show_checked(&inventory, &item_id, checked);
+            if !queue.borrow_mut().push(item_id, checked) {
+                return;
+            }
             let inv_id = inv_id.clone();
+            let queue = queue.clone();
             let inventory = inventory.clone();
             let error = error.clone();
             spawn_local(async move {
-                let req = InventoryCheckRequest { item_id, checked };
-                match api::check_inventory_item(&inv_id, &req).await {
-                    Ok(updated) => {
-                        inventory.set(Some(updated));
-                        error.set(None);
+                error.set(None);
+                loop {
+                    let Some((item_id, checked)) = queue.borrow_mut().next() else {
+                        break;
+                    };
+                    let req = InventoryCheckRequest { item_id, checked };
+                    match api::check_inventory_item(&inv_id, &req).await {
+                        // Also brings what others have checked. An earlier answer does not know the
+                        // checks that are still waiting.
+                        Ok(saved) if queue.borrow().is_last() => {
+                            inventory.edit(|inventory| *inventory = Some(saved));
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            error.set(Some(err));
+                            if !queue.borrow().is_waiting(&req.item_id) {
+                                show_checked(&inventory, &req.item_id, !checked);
+                            }
+                        }
                     }
-                    Err(err) => error.set(Some(err)),
                 }
             });
         })
@@ -408,6 +430,15 @@ pub fn inventory_detail_page(props: &InventoryDetailProps) -> Html {
             </div>
         </AppLayout>
     }
+}
+
+fn show_checked(inventory: &Edited<Option<InventoryDto>>, item_id: &str, checked: bool) {
+    let item_id = item_id.to_string();
+    inventory.edit(move |inventory| {
+        if let Some(inventory) = inventory {
+            set_inventory_item_checked(&mut inventory.content, &item_id, checked);
+        }
+    });
 }
 
 fn render_inventory_detail_body(

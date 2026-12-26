@@ -6,8 +6,9 @@ use axum::Json;
 use chrono::Utc;
 use http::StatusCode;
 use koillection_shared::{
-    extract_id_from_iri, inventory_iri, ConstraintViolation, InventoryCheckRequest,
-    InventoryCollectionSnapshot, InventoryCreateRequest, InventoryItemSnapshot,
+    extract_id_from_iri, inventory_iri, recompute_inventory_counts, set_inventory_item_checked,
+    ConstraintViolation, InventoryCheckRequest, InventoryCollectionSnapshot,
+    InventoryCreateRequest, InventoryItemSnapshot,
 };
 use sqlx::types::Json as SqlxJson;
 use uuid::Uuid;
@@ -77,7 +78,7 @@ pub fn build_inventory_snapshot(
         }
     }
 
-    recompute_checked_counts(&mut content);
+    recompute_inventory_counts(&mut content);
     content
 }
 
@@ -140,60 +141,6 @@ fn build_collection_node(
     }
 
     node
-}
-
-/// Updates the `checked` flag of an item inside an inventory snapshot and recomputes all
-/// `totalCheckedItems` counts recursively. Returns `true` if the item was found.
-pub fn toggle_inventory_item(
-    content: &mut [InventoryCollectionSnapshot],
-    item_id: &str,
-    checked: bool,
-) -> bool {
-    let mut found = false;
-    for col in content.iter_mut() {
-        if toggle_in_collection(col, item_id, checked) {
-            found = true;
-        }
-    }
-    if found {
-        recompute_checked_counts(content);
-    }
-    found
-}
-
-fn toggle_in_collection(
-    col: &mut InventoryCollectionSnapshot,
-    item_id: &str,
-    checked: bool,
-) -> bool {
-    let mut found = false;
-    for item in &mut col.items {
-        if item.id == item_id {
-            item.checked = checked;
-            found = true;
-        }
-    }
-    for child in &mut col.children {
-        if toggle_in_collection(child, item_id, checked) {
-            found = true;
-        }
-    }
-    found
-}
-
-fn recompute_checked_counts(content: &mut [InventoryCollectionSnapshot]) {
-    for col in content.iter_mut() {
-        recompute_node_checked(col);
-    }
-}
-
-fn recompute_node_checked(col: &mut InventoryCollectionSnapshot) -> u64 {
-    let mut checked_count = col.items.iter().filter(|i| i.checked).count() as u64;
-    for child in &mut col.children {
-        checked_count += recompute_node_checked(child);
-    }
-    col.total_checked_items = checked_count;
-    checked_count
 }
 
 /// `GET /api/inventories`
@@ -465,7 +412,7 @@ pub async fn check_inventory_item(
     .ok_or_else(|| ApiError::not_found("Not Found"))?;
 
     let mut content = existing.content.0;
-    if !toggle_inventory_item(&mut content, &target_item_id, payload.checked) {
+    if !set_inventory_item_checked(&mut content, &target_item_id, payload.checked) {
         return Err(ApiError::not_found("Item not found in inventory"));
     }
 
@@ -552,16 +499,16 @@ mod tests {
         assert_eq!(snap[0].children[0].items[0].name, "Catan");
 
         // Toggle i2 -> checked = true
-        assert!(toggle_inventory_item(&mut snap, "i2", true));
+        assert!(set_inventory_item_checked(&mut snap, "i2", true));
         assert_eq!(snap[0].total_checked_items, 1);
         assert_eq!(snap[0].children[0].total_checked_items, 1);
         assert!(snap[0].children[0].items[0].checked);
 
         // Toggle missing item returns false
-        assert!(!toggle_inventory_item(&mut snap, "missing", true));
+        assert!(!set_inventory_item_checked(&mut snap, "missing", true));
 
         // Toggle i2 -> checked = false
-        assert!(toggle_inventory_item(&mut snap, "i2", false));
+        assert!(set_inventory_item_checked(&mut snap, "i2", false));
         assert_eq!(snap[0].total_checked_items, 0);
         assert_eq!(snap[0].children[0].total_checked_items, 0);
     }
