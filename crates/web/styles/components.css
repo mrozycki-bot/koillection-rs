@@ -1416,6 +1416,15 @@ select.form-control,
   border: 2px solid var(--danger) !important;
 }
 
+.intro {
+  margin: 0 0 16px;
+}
+
+/* Choices above a table */
+.act:has(+ .entries) {
+  margin-bottom: 14px;
+}
+
 .g2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1675,6 +1684,19 @@ select:is(.vs, .condition) {
 
 .fr > .btn {
   border: 0;
+}
+
+/* Rows without buttons to move them */
+.fr.one {
+  grid-template-columns: minmax(0, 1fr) 44px;
+}
+
+.fr.two {
+  grid-template-columns: minmax(110px, 190px) minmax(0, 1fr) 44px;
+}
+
+.fr.path {
+  grid-template-columns: minmax(110px, 190px) minmax(0, 1fr) 132px 44px;
 }
 
 .rate {
@@ -2189,6 +2211,35 @@ select:is(.vs, .condition) {
   .fr .mv {
     grid-row: 2;
     grid-column: 3;
+  }
+
+  .fr.one {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+
+  .fr.one > .btn {
+    grid-column: 2;
+  }
+
+  .fr.two {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+
+  .fr.two > .btn {
+    grid-column: 2;
+  }
+
+  .fr.two .vl {
+    grid-column: 1;
+  }
+
+  .fr.path {
+    grid-template-columns: minmax(0, 1fr) 132px 44px;
+  }
+
+  .fr.path > :nth-child(3) {
+    grid-row: 1;
+    grid-column: 2;
   }
 
   .g2:not(.k) {

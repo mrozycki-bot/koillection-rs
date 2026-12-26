@@ -187,6 +187,19 @@ where
     use_numbered_list_at(filters, page, page_size, on_page.clone(), on_page, fetch)
 }
 
+/// Loads a list as a whole.
+#[hook]
+pub fn use_whole_list<T, F>(fetch: impl Fn() -> F + 'static) -> NumberedList<T>
+where
+    T: 'static,
+    F: Future<Output = Result<Vec<T>, String>> + 'static,
+{
+    use_numbered_list((), usize::MAX, move |(), _| {
+        let loading = fetch();
+        async move { Ok(Page::whole(loading.await?)) }
+    })
+}
+
 /// Like [`use_numbered_list`], but the caller keeps the number of the page, for example in the
 /// address. `on_page` is called when the user chooses a page, and `on_last_page` with the last page
 /// when `page` does not exist.

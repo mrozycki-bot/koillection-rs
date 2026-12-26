@@ -20,6 +20,16 @@ pub struct Page<T> {
     pub total: usize,
 }
 
+impl<T> Page<T> {
+    /// A list that is loaded as a whole.
+    pub fn whole(entries: Vec<T>) -> Self {
+        Self {
+            total: entries.len(),
+            entries,
+        }
+    }
+}
+
 /// Something that a [`PagedList`] can recognize when it is loaded twice.
 pub trait Entry {
     fn id(&self) -> &str;

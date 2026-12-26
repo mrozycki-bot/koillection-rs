@@ -20,6 +20,7 @@ pub mod markdown;
 pub mod name_filter;
 pub mod new_visibility;
 pub mod paging;
+pub mod rows;
 pub mod search_builder;
 pub mod table_sort;
 pub mod template_changes;

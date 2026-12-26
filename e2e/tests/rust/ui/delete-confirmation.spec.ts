@@ -352,14 +352,16 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
       '/templates',
       `delete-template-${templateId}`,
       'Book Template',
-      `/api/templates/${templateId}`
+      `/api/templates/${templateId}`,
+      'template-menu'
     );
     const choiceListId = await create('/api/choice_lists', { name: 'Condition', choices: ['A'] });
     await expectConfirmation(
       '/choice-lists',
       `delete-choice-list-${choiceListId}`,
       'Condition',
-      `/api/choice_lists/${choiceListId}`
+      `/api/choice_lists/${choiceListId}`,
+      'choice-list-menu'
     );
 
     const listedInventoryId = await seedInventory(userId, 'Spring Audit');
@@ -393,7 +395,8 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
       '/scrapers',
       'delete-scraper-btn',
       'Book scraper',
-      `/api/scrapers/${scraperId}`
+      `/api/scrapers/${scraperId}`,
+      'scraper-menu'
     );
 
     const bob = await seedUser({ username: 'bob' });

@@ -21,6 +21,7 @@ pub mod more;
 pub mod overview;
 pub mod photo_form;
 pub mod profile;
+pub mod scraper_form;
 pub mod scrapers;
 pub mod search;
 pub mod settings;

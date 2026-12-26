@@ -278,8 +278,7 @@ textarea {
 }
 
 /* List view */
-.data-table,
-.entity-table {
+.data-table {
   width: 100%;
   border-collapse: collapse;
   background: var(--raised);
@@ -289,55 +288,18 @@ textarea {
 }
 
 .data-table th,
-.data-table td,
-.entity-table th,
-.entity-table td {
+.data-table td {
   padding: 0.65rem 0.9rem;
   text-align: left;
   border-bottom: 1px solid var(--line);
   font-size: 0.92rem;
 }
 
-.data-table th,
-.entity-table th {
+.data-table th {
   background: var(--soft);
   font-weight: 600;
   font-size: 0.85rem;
   color: var(--mute);
-}
-
-/* Wide tables scroll on their own, not the page */
-.table-scroll {
-  overflow-x: auto;
-}
-
-.entity-table .datum-value {
-  width: max-content;
-  max-width: 20rem;
-  word-break: normal;
-  overflow-wrap: break-word;
-}
-
-.entity-table .table-thumb {
-  display: block;
-  width: 2.5rem;
-  height: 2.5rem;
-  object-fit: cover;
-}
-
-.table-actions {
-  display: flex;
-  gap: 0.4rem;
-}
-
-.entity-table a {
-  color: var(--accent);
-  text-decoration: none;
-  font-weight: 600;
-}
-
-.entity-table a:hover {
-  text-decoration: underline;
 }
 
 .card-thumb {
@@ -365,8 +327,7 @@ textarea {
 }
 
 @media (max-width: 860px) {
-  .data-table,
-  :not(.table-scroll) > .entity-table {
+  .data-table {
     display: block;
     overflow-x: auto;
   }
@@ -516,36 +477,15 @@ textarea {
   border-radius: 6px;
 }
 
-.choice-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.5rem;
-}
-
-.choice-row input {
-  flex: 1;
-  padding: 0.55rem 0.75rem;
-  border: 1px solid var(--field);
-  border-radius: 6px;
-  font-size: 0.95rem;
-}
-
 .text-muted {
   color: var(--mute);
 }
 
 /* Wishlists & Albums */
-.action-group,
-.actions-cell,
-.filter-bar {
+.action-group {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
-}
-
-.filter-bar {
-  margin-bottom: 1rem;
 }
 
 .checkbox-inline,
@@ -553,14 +493,6 @@ textarea {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-}
-
-.dynamic-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.75rem;
-  margin-bottom: 0.75rem;
 }
 
 .card-link {

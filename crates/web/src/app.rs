@@ -31,7 +31,8 @@ use crate::pages::more::MorePage;
 use crate::pages::overview::{Overview, OverviewPage};
 use crate::pages::photo_form::PhotoFormPage;
 use crate::pages::profile::ProfilePage;
-use crate::pages::scrapers::{ScraperFormPage, ScrapersPage};
+use crate::pages::scraper_form::ScraperFormPage;
+use crate::pages::scrapers::ScrapersPage;
 use crate::pages::search::{SearchPage, SharedSearchPage};
 use crate::pages::settings::SettingsPage;
 use crate::pages::shared::{

@@ -1,7 +1,5 @@
 use koillection_shared::TemplateDto;
-use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
-use yew_router::prelude::*;
 
 use crate::api;
 use crate::components::button::{ButtonKind, LinkButton};
@@ -9,37 +7,68 @@ use crate::components::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
 use crate::components::lists_tabs::ListsTabs;
+use crate::components::name_table::{view_delete_entry, view_row_menu, NameTable};
+use crate::components::nav_link::NavLink;
 use crate::components::page_head::PageHead;
-use crate::components::states::{Empty, Message, MessageKind, Outline, Skeleton};
+use crate::components::page_task::spawn_page_task;
+use crate::components::paged_list::use_whole_list;
+use crate::components::states::Empty;
+use crate::logic::format::first_names;
 use crate::router::Route;
 
 #[function_component(TemplatesPage)]
 pub fn templates_page() -> Html {
-    let templates = use_state(Vec::<TemplateDto>::new);
-    let loading = use_state(|| true);
-    let error = use_state(|| None::<String>);
-    let reload = use_state(|| 0u32);
+    let entries = use_whole_list(api::fetch_templates);
     let confirm = use_state(|| None::<ConfirmRequest>);
 
-    {
-        let templates = templates.clone();
-        let loading = loading.clone();
-        let error = error.clone();
-        use_effect_with(*reload, move |_| {
-            loading.set(true);
-            spawn_local(async move {
-                match api::fetch_templates().await {
-                    Ok(list) => {
-                        templates.set(list);
-                        error.set(None);
-                    }
-                    Err(err) => error.set(Some(err)),
-                }
-                loading.set(false);
-            });
-            || ()
-        });
-    }
+    let view_add = |test_id: Option<&'static str>| {
+        html! {
+            <LinkButton to={Route::TemplateAdd} kind={ButtonKind::Main} icon={Icon::Plus} {test_id}>
+                {"Add template"}
+            </LinkButton>
+        }
+    };
+    let view_row = |entry: &TemplateDto| {
+        let edit = Route::TemplateEdit {
+            id: entry.id.clone(),
+        };
+        let on_delete = {
+            let confirm = confirm.clone();
+            let on_reload = entries.on_reload();
+            let entry = entry.clone();
+            Callback::from(move |_: MouseEvent| {
+                let id = entry.id.clone();
+                let on_reload = on_reload.clone();
+                confirm.set(Some(ConfirmRequest::delete(
+                    "template",
+                    &entry.name,
+                    "Items made with it keep their fields.",
+                    move || {
+                        let id = id.clone();
+                        let on_reload = on_reload.clone();
+                        async move {
+                            api::delete_template(&id).await?;
+                            on_reload.emit(());
+                            Ok(())
+                        }
+                    },
+                )));
+            })
+        };
+        html! {
+            <tr key={entry.id.clone()} data-testid={format!("template-row-{}", entry.id)}>
+                <td class="nm"><NavLink to={edit.clone()}>{ &entry.name }</NavLink></td>
+                <td><TemplateFields id={entry.id.clone()} /></td>
+                { view_row_menu(&entry.name, "template-menu", html! {
+                    <>
+                        <NavLink to={edit}>{ Icon::Edit }{"Edit"}</NavLink>
+                        <hr />
+                        { view_delete_entry(on_delete, format!("delete-template-{}", entry.id)) }
+                    </>
+                }) }
+            </tr>
+        }
+    };
 
     html! {
         <AppLayout title="Templates">
@@ -49,96 +78,49 @@ pub fn templates_page() -> Html {
                     title="Templates"
                     lead="A template is a set of fields you can add to an item in one step."
                 >
-                    <LinkButton
-                        to={Route::TemplateAdd}
-                        kind={ButtonKind::Main}
-                        icon={Icon::Plus}
-                        test_id="add-template-btn"
-                    >
-                        {"Add template"}
-                    </LinkButton>
+                    { view_add(Some("add-template-btn")) }
                 </PageHead>
-
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error}>{ err }</Message>
-                }
-
-                if *loading {
-                    <Skeleton outline={Outline::Table} label="Loading templates..." />
-                } else if templates.is_empty() {
-                    if error.is_none() {
-                        <Empty
-                            title="No templates yet."
-                            text="Create one to reuse metadata fields across items."
-                            test_id="templates-empty"
-                        />
-                    }
-                } else {
-                    <table class="entity-table" data-testid="templates-list">
-                        <thead>
-                            <tr>
-                                <th>{"Name"}</th>
-                                <th>{"Actions"}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            { for templates.iter().map(|tpl| {
-                                let id = tpl.id.clone();
-                                let del_id = tpl.id.clone();
-                                let name = tpl.name.clone();
-                                let confirm = confirm.clone();
-                                let reload = reload.clone();
-                                let on_delete = Callback::from(move |_| {
-                                    let del_id = del_id.clone();
-                                    let reload = reload.clone();
-                                    confirm.set(Some(ConfirmRequest::delete(
-                                        "template",
-                                        &name,
-                                        "The fields of this template are deleted too. Items created from it keep their data.",
-                                        move || {
-                                            let del_id = del_id.clone();
-                                            let reload = reload.clone();
-                                            async move {
-                                                api::delete_template(&del_id).await?;
-                                                reload.set(*reload + 1);
-                                                Ok(())
-                                            }
-                                        },
-                                    )));
-                                });
-                                html! {
-                                    <tr data-testid={format!("template-row-{}", tpl.id)}>
-                                        <td>
-                                            <Link<Route> to={Route::TemplateEdit { id: id.clone() }}>
-                                                { &tpl.name }
-                                            </Link<Route>>
-                                        </td>
-                                        <td>
-                                            <div class="page-actions">
-                                                <Link<Route>
-                                                    to={Route::TemplateEdit { id }}
-                                                    classes="btn btn-secondary btn-sm"
-                                                >
-                                                    {"Edit"}
-                                                </Link<Route>>
-                                                <button
-                                                    type="button"
-                                                    class="btn btn-danger btn-sm"
-                                                    data-testid={format!("delete-template-{}", tpl.id)}
-                                                    onclick={on_delete}
-                                                >
-                                                    {"Delete"}
-                                                </button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                }
-                            }) }
-                        </tbody>
-                    </table>
-                }
+                <section>
+                    { entries.view(
+                        "templates",
+                        html! {
+                            <Empty title="No templates yet" text="Make one for each kind of thing you collect." test_id="templates-empty">
+                                { view_add(None) }
+                            </Empty>
+                        },
+                        |entries| html! {
+                            <NameTable columns={vec![("Fields", "")]} test_id="templates-list">
+                                { for entries.iter().map(view_row) }
+                            </NameTable>
+                        },
+                    ) }
+                </section>
                 <ConfirmDialog request={confirm} />
             </div>
         </AppLayout>
     }
+}
+
+#[derive(Properties, PartialEq)]
+struct TemplateFieldsProps {
+    id: String,
+}
+
+/// The first fields of a template. Its row does not wait for them.
+#[function_component(TemplateFields)]
+fn template_fields(props: &TemplateFieldsProps) -> Html {
+    let names = use_state(String::new);
+    {
+        let names = names.clone();
+        use_effect_with(props.id.clone(), move |id| {
+            let id = id.clone();
+            spawn_page_task(async move {
+                // Without them, the row just has a name
+                if let Ok(fields) = api::fetch_template_fields(&id).await {
+                    names.set(first_names(fields.iter().map(|field| &field.name)));
+                }
+            })
+        });
+    }
+    names.as_str().into()
 }

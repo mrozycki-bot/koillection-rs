@@ -1,14 +1,19 @@
 use koillection_shared::{ChoiceListCreateRequest, ChoiceListDto, ChoiceListUpdateRequest};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
-use crate::components::form_state::{use_load, use_page_open};
+use crate::components::button::{Button, ButtonKind};
+use crate::components::field::{view_form_buttons, TextField};
+use crate::components::form::{Form, SaveError};
+use crate::components::form_rows::{use_fill_added, view_remove, RowInput};
+use crate::components::form_state::{use_edited, use_load, use_page_open, Edited};
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
-use crate::components::states::{Message, MessageKind};
+use crate::components::page_head::{PageHead, SectionHead};
 use crate::logic::changes::changed;
+use crate::logic::rows::Rows;
 use crate::router::Route;
 
 #[derive(Properties, PartialEq)]
@@ -48,15 +53,18 @@ pub fn choice_list_form_page(props: &ChoiceListFormProps) -> Html {
         })
     };
     let title = if props.id.is_some() {
-        "Edit Choice List"
+        "Edit choice list"
     } else {
-        "Add Choice List"
+        "Add choice list"
     };
 
     html! {
         <AppLayout {title}>
             { loader.view(|choice_list| html! {
-                <ChoiceListForm choice_list={(*choice_list).clone()} />
+                <>
+                    <PageHead {title} />
+                    <ChoiceListForm choice_list={(*choice_list).clone()} />
+                </>
             }) }
         </AppLayout>
     }
@@ -71,6 +79,7 @@ struct ChoiceListFormInnerProps {
 #[function_component(ChoiceListForm)]
 fn choice_list_form(props: &ChoiceListFormInnerProps) -> Html {
     let navigator = use_navigator().expect("Navigator must be available");
+    let cancel_navigator = navigator.clone();
     let page_open = use_page_open();
     let initial = |get: fn(&ChoiceListDto) -> &str, default: &str| {
         props.choice_list.as_ref().map_or(default, get).to_string()
@@ -78,11 +87,13 @@ fn choice_list_form(props: &ChoiceListFormInnerProps) -> Html {
 
     let saved = use_state(|| props.choice_list.clone());
     let name = use_state(|| initial(|c| &c.name, ""));
-    let choices = use_state(|| {
+    let choices = use_edited(|| {
         let saved = props.choice_list.as_ref().map(|c| c.choices.clone());
-        saved
-            .filter(|c| !c.is_empty())
-            .unwrap_or_else(|| vec![String::new()])
+        Rows::new(
+            saved
+                .filter(|c| !c.is_empty())
+                .unwrap_or_else(|| vec![String::new()]),
+        )
     });
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
@@ -94,8 +105,7 @@ fn choice_list_form(props: &ChoiceListFormInnerProps) -> Html {
         let submitting = submitting.clone();
         let error = error.clone();
 
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
+        Callback::from(move |()| {
             submitting.set(true);
             error.set(None);
 
@@ -114,14 +124,14 @@ fn choice_list_form(props: &ChoiceListFormInnerProps) -> Html {
                             name: changed(&old.name, &*name),
                             choices: changed(
                                 &old.choices,
-                                &cleaned_choices(&old.choices, &choices),
+                                &cleaned_choices(&old.choices, &choices.values()),
                             ),
                         };
                         api::update_choice_list(&old.id, &req).await?
                     } else {
                         let req = ChoiceListCreateRequest {
                             name: (*name).clone(),
-                            choices: cleaned_choices(&[], &choices),
+                            choices: cleaned_choices(&[], &choices.values()),
                         };
                         api::create_choice_list(&req).await?
                     };
@@ -139,106 +149,92 @@ fn choice_list_form(props: &ChoiceListFormInnerProps) -> Html {
         })
     };
 
-    let heading = if saved.is_some() {
-        "Edit Choice List"
-    } else {
-        "Add Choice List"
-    };
-
+    let on_cancel = Callback::from(move |_: MouseEvent| cancel_navigator.push(&Route::ChoiceLists));
+    let fill_added = use_fill_added(choices.last_key(), choice_id);
     let on_add_choice = {
         let choices = choices.clone();
-        Callback::from(move |_| {
-            let mut next = (*choices).clone();
-            next.push(String::new());
-            choices.set(next);
+        Callback::from(move |_: MouseEvent| {
+            fill_added.emit(());
+            choices.edit(|rows| rows.add(String::new()));
         })
     };
 
     html! {
         <>
-            <div class="card">
-                <h1>{ heading }</h1>
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error} test_id="choice-list-form-error">{ err }</Message>
-                }
-                <form onsubmit={on_submit} data-testid="choice-list-form">
-                    <div class="form-group">
-                        <label for="choice-list-name">{"Name"}</label>
-                        <input
-                            id="choice-list-name"
-                            type="text"
-                            required=true
-                            data-testid="choice-list-name-input"
-                            value={(*name).clone()}
-                            oninput={{
-                                let name = name.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    name.set(input.value());
-                                })
-                            }}
-                        />
+            if let Some(ref err) = *error {
+                <SaveError text={err.clone()} test_id="choice-list-form-error" />
+            }
+            <Form onsubmit={on_submit} test_id="choice-list-form">
+                <TextField
+                    id="choice-list-name"
+                    label="Name"
+                    required=true
+                    value={(*name).clone()}
+                    oninput={Callback::from(move |text| name.set(text))}
+                    test_id="choice-list-name-input"
+                />
+                <section>
+                    <SectionHead title="Choices" />
+                    <div>
+                        { for choices.iter().enumerate().map(|(idx, (key, choice))| {
+                            view_choice(idx, key, choice, &choices)
+                        }) }
                     </div>
-
-                    <div class="section-header">
-                        <h2>{"Choices"}</h2>
-                        <button
-                            type="button"
-                            class="btn btn-secondary btn-sm"
-                            data-testid="add-choice-btn"
-                            onclick={on_add_choice}
+                    <div class="act add-fields">
+                        <Button icon={Icon::Plus} onclick={on_add_choice} test_id="add-choice-btn">
+                            {"Add choice"}
+                        </Button>
+                    </div>
+                </section>
+                { view_form_buttons(
+                    html! {
+                        <Button
+                            kind={ButtonKind::Main}
+                            submit=true
+                            busy={*submitting}
+                            test_id="choice-list-submit"
                         >
-                            {"+ Add Choice"}
-                        </button>
-                    </div>
-
-                    { for choices.iter().enumerate().map(|(idx, choice)| {
-                        let choices_edit = choices.clone();
-                        let choices_rm = choices.clone();
-                        html! {
-                            <div class="choice-row" data-testid={format!("choice-row-{idx}")}>
-                                <input
-                                    type="text"
-                                    placeholder={format!("Choice #{}", idx + 1)}
-                                    data-testid={format!("choice-input-{idx}")}
-                                    value={choice.clone()}
-                                    oninput={Callback::from(move |e: InputEvent| {
-                                        let input: HtmlInputElement = e.target_unchecked_into();
-                                        let mut next = (*choices_edit).clone();
-                                        if let Some(slot) = next.get_mut(idx) {
-                                            *slot = input.value();
-                                        }
-                                        choices_edit.set(next);
-                                    })}
-                                />
-                                <button
-                                    type="button"
-                                    class="btn btn-danger btn-sm"
-                                    onclick={Callback::from(move |_| {
-                                        let mut next = (*choices_rm).clone();
-                                        next.remove(idx);
-                                        choices_rm.set(next);
-                                    })}
-                                >{"×"}</button>
-                            </div>
-                        }
-                    }) }
-
-                    <div class="form-actions">
-                        <button
-                            type="submit"
-                            class="btn btn-primary"
-                            disabled={*submitting}
-                            data-testid="choice-list-submit"
-                        >
-                            { if *submitting { "Saving..." } else { "Save Choice List" } }
-                        </button>
-                        <Link<Route> to={Route::ChoiceLists} classes="btn btn-secondary">
-                            {"Cancel"}
-                        </Link<Route>>
-                    </div>
-                </form>
-            </div>
+                            { if *submitting { "Saving..." } else { "Save choice list" } }
+                        </Button>
+                    },
+                    on_cancel,
+                    false,
+                ) }
+            </Form>
         </>
+    }
+}
+
+fn choice_id(key: u32) -> String {
+    format!("choice-{key}")
+}
+
+fn view_choice(idx: usize, key: u32, choice: &str, choices: &Edited<Rows<String>>) -> Html {
+    let label = format!("Choice {}", idx + 1);
+    let on_input = {
+        let choices = choices.clone();
+        Callback::from(move |text: String| {
+            choices.edit(move |rows| rows.edit(key, |choice| *choice = text));
+        })
+    };
+    let on_remove = {
+        let choices = choices.clone();
+        Callback::from(move |()| choices.edit(move |rows| rows.remove(key)))
+    };
+    html! {
+        <div class="fr one" {key} data-testid={format!("choice-row-{idx}")}>
+            <RowInput
+                id={choice_id(key)}
+                label={label.clone()}
+                value={choice.to_string()}
+                oninput={on_input}
+                test_id={format!("choice-input-{idx}")}
+            />
+            { view_remove(
+                if choice.is_empty() { &label } else { choice },
+                on_remove,
+                format!("choice-remove-{idx}"),
+            ) }
+        </div>
     }
 }

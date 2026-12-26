@@ -1,16 +1,12 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use gloo_timers::callback::Timeout;
 use koillection_shared::{
     collection_iri, entries_to_value, item_iri, list_entries, ChoiceListDto, DatumDto, DatumType,
     Feature, ScrapeResultDto, TemplateDto,
 };
-use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{
-    Element, File, HtmlElement, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement,
-};
+use web_sys::{File, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::api;
@@ -18,6 +14,9 @@ use crate::components::country_select::CountrySelect;
 use crate::components::features::IfFeature;
 use crate::components::field::Checkbox;
 use crate::components::form::{use_field_errors, FieldErrors};
+use crate::components::form_rows::{
+    use_fill_added, view_moves, view_remove, view_row_visibility, Move,
+};
 use crate::components::form_state::{
     list_or_warning, unlisted_option, use_edited, use_load, view_warnings, Edited, UNLISTED_ENTRY,
 };
@@ -103,26 +102,13 @@ pub fn datum_editor(props: &DatumEditorProps) -> Html {
     let field_errors = use_field_errors();
     let total = props.drafts.rows().len();
 
-    // The next row that appears was added by the user, who wants to fill it in
-    let fill_next = use_mut_ref(|| false);
-    {
-        let fill_next = fill_next.clone();
-        let last = props.drafts.rows().last().map(|row| row.key);
-        use_effect_with(last, move |last| {
-            if let Some(key) = last.filter(|_| fill_next.take()) {
-                let label = gloo_utils::document().get_element_by_id(&label_id(key));
-                if let Some(label) = label.and_then(|label| label.dyn_into::<HtmlElement>().ok()) {
-                    let _ = label.focus();
-                }
-            }
-        });
-    }
+    let fill_added = use_fill_added(props.drafts.rows().last().map(|row| row.key), label_id);
 
     let on_add_field = |new_type: DatumType| {
         let drafts = props.drafts.clone();
-        let fill_next = fill_next.clone();
+        let fill_added = fill_added.clone();
         Callback::from(move |_: MouseEvent| {
-            fill_next.replace(true);
+            fill_added.emit(());
             drafts.edit(move |list| {
                 list.add(new_type.as_str());
             });
@@ -255,16 +241,14 @@ fn label_id(key: u32) -> String {
     format!("datum-{key}-label")
 }
 
-/// Applies `edit` to a row with the text that `read` gets from the changed element.
-fn on_change<E: 'static>(
+/// Applies `edit` to a row with a new text.
+fn on_text(
     drafts: &Edited<DraftList>,
     key: u32,
-    read: impl Fn(E) -> String + 'static,
     edit: impl Fn(&mut DraftDatum, String) + Clone + 'static,
-) -> Callback<E> {
+) -> Callback<String> {
     let drafts = drafts.clone();
-    Callback::from(move |event: E| {
-        let text = read(event);
+    Callback::from(move |text: String| {
         let edit = edit.clone();
         drafts.edit(move |list| {
             if let Some(row) = list.row_mut(key) {
@@ -272,6 +256,16 @@ fn on_change<E: 'static>(
             }
         });
     })
+}
+
+/// Like [`on_text`] with the text that `read` gets from the changed element.
+fn on_change<E: 'static>(
+    drafts: &Edited<DraftList>,
+    key: u32,
+    read: impl Fn(E) -> String + 'static,
+    edit: impl Fn(&mut DraftDatum, String) + Clone + 'static,
+) -> Callback<E> {
+    on_text(drafts, key, edit).reform(read)
 }
 
 fn input_text(e: InputEvent) -> String {
@@ -290,18 +284,6 @@ fn set_value(row: &mut DraftDatum, value: String) {
     row.value = value;
 }
 
-/// Moving a row takes the focus from the button, so that it could be pressed only once.
-fn keep_focus(e: &MouseEvent) {
-    let button = e.target_dyn_into::<Element>();
-    let button = button.and_then(|target| target.closest("button").ok().flatten());
-    if let Some(button) = button.and_then(|button| button.dyn_into::<HtmlElement>().ok()) {
-        Timeout::new(0, move || {
-            let _ = button.focus();
-        })
-        .forget();
-    }
-}
-
 fn render_draft_row(
     idx: usize,
     total: usize,
@@ -311,16 +293,16 @@ fn render_draft_row(
     errors: &FieldErrors,
 ) -> Html {
     let key = draft.key;
-    let on_move = |edit: fn(&mut DraftList, u32)| {
-        let drafts = drafts.clone();
-        Callback::from(move |e: MouseEvent| {
-            drafts.edit(move |list| edit(list, key));
-            keep_focus(&e);
-        })
+    let to = |edit: fn(&mut DraftList, u32), possible: bool, test_id: String| Move {
+        onclick: possible.then(|| {
+            let drafts = drafts.clone();
+            Callback::from(move |()| drafts.edit(move |list| edit(list, key)))
+        }),
+        test_id,
     };
     let on_remove = {
         let drafts = drafts.clone();
-        Callback::from(move |_: MouseEvent| drafts.edit(move |list| list.remove(key)))
+        Callback::from(move |()| drafts.edit(move |list| list.remove(key)))
     };
     let type_name = DatumType::ALL
         .iter()
@@ -343,26 +325,11 @@ fn render_draft_row(
             aria-label={format!("Field {}", idx + 1)}
             data-testid={format!("datum-row-{idx}")}
         >
-            <div class="mv">
-                <button
-                    type="button"
-                    aria-label={format!("Move {name} up")}
-                    disabled={idx == 0}
-                    onclick={on_move(DraftList::move_up)}
-                    data-testid={format!("datum-up-{idx}")}
-                >
-                    { Html::from(Icon::Up) }
-                </button>
-                <button
-                    type="button"
-                    aria-label={format!("Move {name} down")}
-                    disabled={idx + 1 >= total}
-                    onclick={on_move(DraftList::move_down)}
-                    data-testid={format!("datum-down-{idx}")}
-                >
-                    { Html::from(Icon::Down) }
-                </button>
-            </div>
+            { view_moves(
+                name,
+                to(DraftList::move_up, idx > 0, format!("datum-up-{idx}")),
+                to(DraftList::move_down, idx + 1 < total, format!("datum-down-{idx}")),
+            ) }
             <div class="lb">
                 if !is_blank {
                     <input
@@ -381,26 +348,13 @@ fn render_draft_row(
                 <span class="ty" id={format!("{id}-type")}>{ type_name }</span>
             </div>
             <div class="vl">{ render_value_input(idx, draft, name, drafts, choice_lists, errors) }</div>
-            <select
-                class="vs"
-                aria-label={format!("Who can see {name}")}
-                data-testid={format!("datum-visibility-{idx}")}
-                value={draft.visibility.clone()}
-                onchange={on_change(drafts, key, selected_value, |row, visibility| row.visibility = visibility)}
-            >
-                <option value="public" selected={draft.visibility == "public"}>{"Public"}</option>
-                <option value="internal" selected={draft.visibility == "internal"}>{"Internal"}</option>
-                <option value="private" selected={draft.visibility == "private"}>{"Private"}</option>
-            </select>
-            <button
-                type="button"
-                class="btn ic"
-                aria-label={format!("Remove {name}")}
-                data-testid={format!("datum-remove-{idx}")}
-                onclick={on_remove}
-            >
-                { Html::from(Icon::Delete) }
-            </button>
+            { view_row_visibility(
+                name,
+                &draft.visibility,
+                on_text(drafts, key, |row, visibility| row.visibility = visibility),
+                format!("datum-visibility-{idx}"),
+            ) }
+            { view_remove(name, on_remove, format!("datum-remove-{idx}")) }
         </div>
     }
 }

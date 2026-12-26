@@ -1174,12 +1174,9 @@ pub async fn import_scraper_file(scraper_type: &str, file: &File) -> Result<Scra
     post_form("/api/scrapers/import", form).await
 }
 
-pub async fn export_scraper_json(id: &str) -> Result<String, String> {
-    send(accept_json(Request::get(&format!("/api/scrapers/{id}/export"))).build())
-        .await?
-        .text()
-        .await
-        .map_err(|err| format!("Failed to read exported scraper: {err}"))
+/// Address of the file for another installation. The server names it.
+pub fn scraper_file_url(id: &str) -> String {
+    format!("/api/scrapers/{id}/export")
 }
 
 pub async fn scrape_url(

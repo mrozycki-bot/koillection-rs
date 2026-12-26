@@ -2,17 +2,24 @@ use koillection_shared::{
     ChoiceListDto, DatumType, TemplateCreateRequest, TemplateDto, TemplateUpdateRequest,
 };
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, HtmlSelectElement};
+use web_sys::HtmlSelectElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api;
+use crate::components::button::{Button, ButtonKind};
+use crate::components::field::{view_form_buttons, TextField};
+use crate::components::form::{Form, SaveError};
+use crate::components::form_rows::{
+    use_fill_added, view_moves, view_remove, view_row_visibility, Move, RowInput, RowSelect,
+};
 use crate::components::form_state::{
     list_or_warning, unlisted_option, use_edited, use_load, use_page_open, view_warnings, Edited,
     UNLISTED_ENTRY,
 };
+use crate::components::icon::Icon;
 use crate::components::layout::AppLayout;
-use crate::components::states::{Message, MessageKind};
+use crate::components::page_head::{PageHead, SectionHead};
 use crate::logic::changes::changed;
 use crate::logic::template_changes::{DraftField, DraftFields};
 use crate::router::Route;
@@ -53,14 +60,19 @@ pub fn template_form_page(props: &TemplateFormProps) -> Html {
         use_load(move || load_form(id.clone()))
     };
     let title = if props.id.is_some() {
-        "Edit Template"
+        "Edit template"
     } else {
-        "Add Template"
+        "Add template"
     };
 
     html! {
         <AppLayout {title}>
-            { loader.view(|data| html! { <TemplateForm data={(*data).clone()} /> }) }
+            { loader.view(|data| html! {
+                <>
+                    <PageHead {title} />
+                    <TemplateForm data={(*data).clone()} />
+                </>
+            }) }
         </AppLayout>
     }
 }
@@ -122,13 +134,20 @@ fn template_form(props: &TemplateFormInnerProps) -> Html {
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
 
+    let fill_added = use_fill_added(fields.rows.last().map(|row| row.key), name_id);
     let on_add_field = {
         let fields = fields.clone();
         Callback::from(move |_: MouseEvent| {
+            fill_added.emit(());
             fields.edit(|list| {
                 list.add();
             });
         })
+    };
+
+    let on_cancel = {
+        let navigator = navigator.clone();
+        Callback::from(move |_: MouseEvent| navigator.push(&Route::Templates))
     };
 
     let on_submit = {
@@ -138,8 +157,7 @@ fn template_form(props: &TemplateFormInnerProps) -> Html {
         let submitting = submitting.clone();
         let error = error.clone();
 
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
+        Callback::from(move |()| {
             submitting.set(true);
             error.set(None);
 
@@ -182,195 +200,161 @@ fn template_form(props: &TemplateFormInnerProps) -> Html {
         })
     };
 
-    let heading = if saved.is_some() {
-        "Edit Template"
-    } else {
-        "Add Template"
-    };
-    let total_fields = fields.rows.len();
-
     html! {
         <>
             { view_warnings(&data.warnings) }
-            <div class="card">
-                <h1>{ heading }</h1>
-                if let Some(ref err) = *error {
-                    <Message kind={MessageKind::Error} test_id="template-form-error">{ err }</Message>
-                }
-                <form onsubmit={on_submit} data-testid="template-form">
-                    <div class="form-group">
-                        <label for="template-name">{"Template Name"}</label>
-                        <input
-                            id="template-name"
-                            type="text"
-                            required=true
-                            data-testid="template-name-input"
-                            value={(*name).clone()}
-                            oninput={{
-                                let name = name.clone();
-                                Callback::from(move |e: InputEvent| {
-                                    let input: HtmlInputElement = e.target_unchecked_into();
-                                    name.set(input.value());
-                                })
-                            }}
-                        />
+            if let Some(ref err) = *error {
+                <SaveError text={err.clone()} test_id="template-form-error" />
+            }
+            <Form onsubmit={on_submit} test_id="template-form">
+                <TextField
+                    id="template-name"
+                    label="Name"
+                    required=true
+                    value={(*name).clone()}
+                    oninput={Callback::from(move |text| name.set(text))}
+                    test_id="template-name-input"
+                />
+                <section>
+                    <SectionHead title="Fields" />
+                    // Rows keep their elements when they move only in a list without other elements
+                    <div>
+                        { for fields.rows.iter().enumerate().map(|(idx, row)| {
+                            view_row(idx, row, &fields, &data.choice_lists)
+                        }) }
                     </div>
-
-                    <div class="section-header">
-                        <h2>{"Fields"}</h2>
-                        <button
-                            type="button"
-                            class="btn btn-secondary btn-sm"
-                            data-testid="add-field-btn"
-                            onclick={on_add_field}
+                    <div class="act add-fields">
+                        <Button icon={Icon::Plus} onclick={on_add_field} test_id="add-field-btn">
+                            {"Add field"}
+                        </Button>
+                    </div>
+                </section>
+                { view_form_buttons(
+                    html! {
+                        <Button
+                            kind={ButtonKind::Main}
+                            submit=true
+                            busy={*submitting}
+                            test_id="template-submit"
                         >
-                            {"+ Add Field"}
-                        </button>
-                    </div>
-
-                    { for fields.rows.iter().enumerate().map(|(idx, f)| {
-                        let on_text = |set: fn(&mut DraftField, String)| {
-                            let fields = fields.clone();
-                            Callback::from(move |e: InputEvent| {
-                                let text = e.target_unchecked_into::<HtmlInputElement>().value();
-                                edit_row(&fields, idx, move |row| set(row, text));
-                            })
-                        };
-                        let on_select = |set: fn(&mut DraftField, String)| {
-                            let fields = fields.clone();
-                            Callback::from(move |e: Event| {
-                                let value = e.target_unchecked_into::<HtmlSelectElement>().value();
-                                edit_row(&fields, idx, move |row| set(row, value));
-                            })
-                        };
-                        let on_click = |edit: fn(&mut DraftFields, usize)| {
-                            let fields = fields.clone();
-                            Callback::from(move |_: MouseEvent| {
-                                fields.edit(move |list| edit(list, idx));
-                            })
-                        };
-
-                        html! {
-                            <div class="datum-editor-row" key={f.key} data-testid={format!("template-field-row-{idx}")}>
-                                <div class="datum-editor-row-header">
-                                    <strong>{ format!("Field #{}", idx + 1) }</strong>
-                                    <div class="datum-editor-row-actions">
-                                        <button
-                                            type="button"
-                                            class="btn btn-secondary btn-sm"
-                                            disabled={idx == 0}
-                                            onclick={on_click(|list, i| {
-                                                if i > 0 && i < list.rows.len() {
-                                                    list.rows.swap(i - 1, i);
-                                                }
-                                            })}
-                                        >{"↑"}</button>
-                                        <button
-                                            type="button"
-                                            class="btn btn-secondary btn-sm"
-                                            disabled={idx + 1 >= total_fields}
-                                            onclick={on_click(|list, i| {
-                                                if i + 1 < list.rows.len() {
-                                                    list.rows.swap(i, i + 1);
-                                                }
-                                            })}
-                                        >{"↓"}</button>
-                                        <button
-                                            type="button"
-                                            class="btn btn-danger btn-sm"
-                                            onclick={on_click(DraftFields::remove)}
-                                        >{"×"}</button>
-                                    </div>
-                                </div>
-
-                                <div class="form-row">
-                                    <div class="form-group">
-                                        <label>{"Field Name"}</label>
-                                        <input
-                                            type="text"
-                                            required={f.field_type != "blank-line"}
-                                            data-testid={format!("field-name-input-{idx}")}
-                                            value={f.name.clone()}
-                                            oninput={on_text(|row, name| row.name = name)}
-                                        />
-                                    </div>
-
-                                    <div class="form-group">
-                                        <label>{"Type"}</label>
-                                        <select
-                                            data-testid={format!("field-type-select-{idx}")}
-                                            value={f.field_type.clone()}
-                                            onchange={on_select(|row, field_type| row.field_type = field_type)}
-                                        >
-                                            { for DatumType::ALL.iter().map(|t| {
-                                                let val = t.as_str();
-                                                html! {
-                                                    <option value={val} selected={f.field_type == val}>
-                                                        { t.display_label() }
-                                                    </option>
-                                                }
-                                            }) }
-                                        </select>
-                                    </div>
-
-                                    <div class="form-group">
-                                        <label>{"Visibility"}</label>
-                                        <select
-                                            value={f.visibility.clone()}
-                                            onchange={on_select(|row, visibility| row.visibility = visibility)}
-                                        >
-                                            <option value="public" selected={f.visibility == "public"}>{"Public"}</option>
-                                            <option value="internal" selected={f.visibility == "internal"}>{"Internal"}</option>
-                                            <option value="private" selected={f.visibility == "private"}>{"Private"}</option>
-                                        </select>
-                                    </div>
-                                </div>
-
-                                if f.field_type == "choice-list" {
-                                    <div class="form-group">
-                                        <label>{"Choice List"}</label>
-                                        <select
-                                            required=true
-                                            data-testid={format!("field-choice-list-select-{idx}")}
-                                            value={f.choice_list_id.clone()}
-                                            onchange={on_select(|row, id| row.choice_list_id = id)}
-                                        >
-                                            <option value="" selected={f.choice_list_id.is_empty()}>{"Select a choice list..."}</option>
-                                            { unlisted_option(
-                                                f.choice_list_id.as_str(),
-                                                data.choice_lists.iter().map(|cl| cl.id.as_str()),
-                                                UNLISTED_ENTRY,
-                                            ) }
-                                            { for data.choice_lists.iter().map(|cl| {
-                                                let cid = cl.id.clone();
-                                                html! {
-                                                    <option value={cid.clone()} selected={f.choice_list_id == cid}>
-                                                        { &cl.name }
-                                                    </option>
-                                                }
-                                            }) }
-                                        </select>
-                                    </div>
-                                }
-                            </div>
-                        }
-                    }) }
-
-                    <div class="form-actions">
-                        <button
-                            type="submit"
-                            class="btn btn-primary"
-                            disabled={*submitting}
-                            data-testid="template-submit"
-                        >
-                            { if *submitting { "Saving..." } else { "Save Template" } }
-                        </button>
-                        <Link<Route> to={Route::Templates} classes="btn btn-secondary">
-                            {"Cancel"}
-                        </Link<Route>>
-                    </div>
-                </form>
-            </div>
+                            { if *submitting { "Saving..." } else { "Save template" } }
+                        </Button>
+                    },
+                    on_cancel,
+                    false,
+                ) }
+            </Form>
         </>
+    }
+}
+
+fn name_id(key: u32) -> String {
+    format!("field-{key}-name")
+}
+
+fn view_row(
+    idx: usize,
+    row: &DraftField,
+    fields: &Edited<DraftFields>,
+    choice_lists: &[ChoiceListDto],
+) -> Html {
+    let on_text = |set: fn(&mut DraftField, String)| {
+        let fields = fields.clone();
+        Callback::from(move |text: String| edit_row(&fields, idx, move |row| set(row, text)))
+    };
+    let on_select = |set: fn(&mut DraftField, String)| {
+        on_text(set).reform(|e: Event| e.target_unchecked_into::<HtmlSelectElement>().value())
+    };
+    let on_list = |edit: fn(&mut DraftFields, usize)| {
+        let fields = fields.clone();
+        Callback::from(move |()| fields.edit(move |list| edit(list, idx)))
+    };
+    let is_last = idx + 1 == fields.rows.len();
+    // For the labels of the controls, which have no visible ones
+    let name = match row.name.trim() {
+        "" => format!("field {}", idx + 1),
+        name => name.to_string(),
+    };
+    let choice_list_id = format!("field-{}-choice-list", row.key);
+
+    html! {
+        <div
+            class="fr"
+            key={row.key}
+            role="group"
+            aria-label={format!("Field {}", idx + 1)}
+            data-testid={format!("template-field-row-{idx}")}
+        >
+            { view_moves(
+                &name,
+                Move {
+                    onclick: (idx > 0).then(|| on_list(|list, i| list.rows.swap(i - 1, i))),
+                    test_id: format!("field-up-{idx}"),
+                },
+                Move {
+                    onclick: (!is_last).then(|| on_list(|list, i| list.rows.swap(i, i + 1))),
+                    test_id: format!("field-down-{idx}"),
+                },
+            ) }
+            <div class="lb">
+                <RowInput
+                    id={name_id(row.key)}
+                    label="Name"
+                    // The name of an empty line is not shown anywhere
+                    required={row.field_type != "blank-line"}
+                    value={row.name.clone()}
+                    oninput={on_text(|row, name| row.name = name)}
+                    test_id={format!("field-name-input-{idx}")}
+                />
+            </div>
+            <div class="vl">
+                <select
+                    aria-label={format!("Type of {name}")}
+                    data-testid={format!("field-type-select-{idx}")}
+                    value={row.field_type.clone()}
+                    onchange={on_select(|row, field_type| row.field_type = field_type)}
+                >
+                    { for DatumType::ALL.iter().map(|t| html! {
+                        <option value={t.as_str()} selected={row.field_type == t.as_str()}>
+                            { t.display_label() }
+                        </option>
+                    }) }
+                </select>
+                if row.field_type == "choice-list" {
+                    <RowSelect
+                        id={choice_list_id}
+                        label={format!("Choice list of {name}")}
+                        required=true
+                        value={row.choice_list_id.clone()}
+                        onchange={on_text(|row, id| row.choice_list_id = id)}
+                        test_id={format!("field-choice-list-select-{idx}")}
+                    >
+                        <option value="" selected={row.choice_list_id.is_empty()}>
+                            {"Select a choice list..."}
+                        </option>
+                        { unlisted_option(
+                            row.choice_list_id.as_str(),
+                            choice_lists.iter().map(|list| list.id.as_str()),
+                            UNLISTED_ENTRY,
+                        ) }
+                        { for choice_lists.iter().map(|list| html! {
+                            <option
+                                value={list.id.clone()}
+                                selected={row.choice_list_id == list.id}
+                            >
+                                { &list.name }
+                            </option>
+                        }) }
+                    </RowSelect>
+                }
+            </div>
+            { view_row_visibility(
+                &name,
+                &row.visibility,
+                on_text(|row, visibility| row.visibility = visibility),
+                format!("field-visibility-{idx}"),
+            ) }
+            { view_remove(&name, on_list(DraftFields::remove), format!("field-remove-{idx}")) }
+        </div>
     }
 }

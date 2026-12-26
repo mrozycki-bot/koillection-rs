@@ -42,6 +42,25 @@ pub fn format_percentage(count: u64, total: u64) -> String {
     format!("{} %", text.trim_end_matches('0').trim_end_matches('.'))
 }
 
+/// The first names of a list, e.g. `Artist, Year, Rating, Paid, Country and 4 more`.
+pub fn first_names<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> String {
+    const SHOWN: usize = 5;
+    let names: Vec<S> = names.into_iter().collect();
+    let names: Vec<&str> = names
+        .iter()
+        .map(|name| name.as_ref().trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    match names.get(SHOWN..) {
+        Some(rest) if !rest.is_empty() => format!(
+            "{} and {} more",
+            names[..SHOWN].join(", "),
+            format_count(rest.len())
+        ),
+        _ => names.join(", "),
+    }
+}
+
 /// The first `max` characters of a text, with an ellipsis if it is longer.
 pub fn truncate(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
@@ -216,5 +235,16 @@ mod tests {
         assert_eq!(short_class_label(r"App\Entity\Item"), "Item");
         assert_eq!(short_class_label("Item"), "Item");
         assert_eq!(short_class_label(""), "");
+    }
+
+    #[test]
+    fn a_long_list_shows_its_first_names() {
+        assert_eq!(first_names(Vec::<&str>::new()), "");
+        assert_eq!(first_names(["A", " ", "B "]), "A, B");
+        assert_eq!(first_names(["A", "B", "C", "D", "E"]), "A, B, C, D, E");
+        assert_eq!(
+            first_names(["A", "B", "C", "D", "E", "F", "G"]),
+            "A, B, C, D, E and 2 more"
+        );
     }
 }
