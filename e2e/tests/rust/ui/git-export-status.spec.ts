@@ -65,11 +65,11 @@ test('the export page explains metadata, lists skipped files and warns about lar
     'Beach (a.jpg): The image is damaged',
   ]);
 
-  const maxFileSize = page.getByLabel('Maximum File Size (MiB)');
+  const maxFileSize = page.getByLabel('Leave out files larger than, in MiB');
   await expect(maxFileSize).toHaveValue('100');
   await expect(page.getByTestId('gh-max-file-size-note')).toContainText('GitHub refuses');
   const save = page.getByTestId('gh-save-btn');
-  const saved = page.getByText('GitHub Pages configuration saved.');
+  const saved = page.getByTestId('gh-saved');
   for (const invalid of ['0', '-1', '1.5', '', '10241']) {
     await maxFileSize.fill(invalid);
     await save.click();

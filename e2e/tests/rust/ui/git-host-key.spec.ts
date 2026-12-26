@@ -87,7 +87,7 @@ test.describe('@ui-git-host-key Key of the SSH server for the GitHub Pages expor
 
     await page.getByTestId('gh-check-host-key-btn').click();
     const card = page.getByTestId('gh-host-key');
-    await expect(card).toContainText('Has Changed');
+    await expect(card).toContainText('has changed');
     await expect(page.getByTestId('gh-host-key-previous')).toHaveText(OTHER_FINGERPRINT);
     await expect(page.getByTestId('gh-host-key-fingerprint')).not.toHaveText(OTHER_FINGERPRINT);
     await page.getByTestId('gh-host-key-confirm-btn').click();

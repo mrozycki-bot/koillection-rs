@@ -5,6 +5,7 @@ use yew::prelude::*;
 
 use super::button::Button;
 use super::form::{use_field_errors, view_field_error};
+use super::marks::{view_status, StatusKind};
 
 /// Ids of the help and the error of the field `id`, for `aria-describedby`.
 fn described_by(id: &str, help: bool, error: bool) -> Option<String> {
@@ -78,6 +79,8 @@ pub struct TextFieldProps {
     #[prop_or_default]
     pub min: Option<AttrValue>,
     #[prop_or_default]
+    pub max: Option<AttrValue>,
+    #[prop_or_default]
     pub placeholder: Option<AttrValue>,
     #[prop_or_default]
     pub autocomplete: Option<AttrValue>,
@@ -115,6 +118,7 @@ pub fn text_field(props: &TextFieldProps) -> Html {
                 id={props.id.clone()}
                 type={props.kind.clone()}
                 min={props.min.clone()}
+                max={props.max.clone()}
                 required={props.required}
                 placeholder={props.placeholder.clone()}
                 autocomplete={props.autocomplete.clone()}
@@ -241,6 +245,41 @@ pub fn checkbox(props: &CheckboxProps) -> Html {
 }
 
 #[derive(Properties, PartialEq)]
+pub struct RadioProps {
+    /// The same for all choices of a group, which needs a `<fieldset>` around it.
+    pub name: AttrValue,
+    pub label: AttrValue,
+    pub checked: bool,
+    /// Called when the user chooses it.
+    pub onchange: Callback<()>,
+    #[prop_or_default]
+    pub help: Option<AttrValue>,
+    #[prop_or_default]
+    pub test_id: Option<AttrValue>,
+}
+
+#[function_component(Radio)]
+pub fn radio(props: &RadioProps) -> Html {
+    html! {
+        <label class="ck">
+            <input
+                type="radio"
+                name={props.name.clone()}
+                checked={props.checked}
+                data-testid={props.test_id.clone()}
+                onchange={props.onchange.reform(|_: Event| ())}
+            />
+            <span>
+                { &props.label }
+                if let Some(ref help) = props.help {
+                    <small>{ help }</small>
+                }
+            </span>
+        </label>
+    }
+}
+
+#[derive(Properties, PartialEq)]
 pub struct SaveBarProps {
     pub children: Html,
 }
@@ -249,6 +288,25 @@ pub struct SaveBarProps {
 #[function_component(SaveBar)]
 pub fn save_bar(props: &SaveBarProps) -> Html {
     html! { <div class="save">{ props.children.clone() }</div> }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SavedMarkProps {
+    /// Whether the user has saved, and changed nothing since.
+    pub shown: bool,
+    pub test_id: &'static str,
+}
+
+/// Next to the save button of a form that stays open.
+#[function_component(SavedMark)]
+pub fn saved_mark(props: &SavedMarkProps) -> Html {
+    html! {
+        <span class="saved" role="status">
+            if props.shown {
+                <span data-testid={props.test_id}>{ view_status(StatusKind::Ok, "Saved") }</span>
+            }
+        </span>
+    }
 }
 
 /// The buttons of a form that is used on a page and in a dialog.

@@ -1,148 +1,207 @@
-use koillection_shared::GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION;
+use koillection_shared::VisibilityWarningItemDto;
+use web_sys::HtmlElement;
 use yew::prelude::*;
 
-use super::actions::Actions;
-use super::state::PageState;
-use crate::components::host_key_card::HostKeyCard;
-use crate::logic::github_pages_labels::warning_label;
+use crate::components::button::{Button, ButtonKind};
+use crate::components::states::{Message, MessageKind};
+use crate::logic::github_pages_labels::{host_key_file, warning_label};
 
-/// Why exports wait for the user, or the key that the user has to compare.
-pub fn view_waiting(state: &PageState, actions: &Actions) -> Html {
-    let PageState {
-        testing,
-        triggering,
-        config,
-        pending_confirm_msg,
-        host_key,
-        ..
-    } = state.clone();
-    let Actions {
-        on_test_connection,
-        on_confirm_host_key,
-        on_cancel_host_key,
-        on_trigger_click,
-        ..
-    } = actions.clone();
-    let needs_confirmation = config.as_ref().is_some_and(|c| {
-        c.last_export_status.as_deref() == Some(GITHUB_PAGES_STATUS_NEEDS_CONFIRMATION)
-            && !c.respect_public_visibility_only
-    });
-    let needs_host_key = config.as_ref().is_some_and(|c| c.needs_host_key);
-    let git_available = config.as_ref().map(|c| c.git_available).unwrap_or(true);
+use super::actions::{Questions, UnconfirmedHostKey};
 
+#[derive(Properties, PartialEq)]
+pub struct NoticeProps {
+    #[prop_or(MessageKind::Warning)]
+    pub kind: MessageKind,
+    #[prop_or_default]
+    pub title: Option<AttrValue>,
+    pub children: Html,
+    #[prop_or_default]
+    pub test_id: Option<AttrValue>,
+    /// The page goes to it when it appears, because it answers something that the user did.
+    #[prop_or_default]
+    pub focus: bool,
+}
+
+/// A message that can be far away from the button that brings it up.
+#[function_component(Notice)]
+pub fn notice(props: &NoticeProps) -> Html {
+    let place = use_node_ref();
+    {
+        let place = place.clone();
+        use_effect_with(props.focus, move |&focus| {
+            if let Some(place) = place.cast::<HtmlElement>().filter(|_| focus) {
+                let _ = place.focus();
+                // A tall message starts at its title
+                place.scroll_into_view_with_bool(true);
+            }
+        });
+    }
+    html! {
+        <div ref={place} class="save-error" tabindex="-1">
+            <Message
+                kind={props.kind}
+                title={props.title.clone()}
+                test_id={props.test_id.clone()}
+            >
+                { props.children.clone() }
+            </Message>
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct ExportQuestionsProps {
+    pub questions: Questions,
+    /// The last export stopped, because it contains entries that nobody has confirmed.
+    pub needs_confirmation: bool,
+    pub needs_host_key: bool,
+    pub can_connect: bool,
+    /// Publishes; `true` confirms the entries that are shown.
+    pub on_export: Callback<bool>,
+    pub exporting: bool,
+    pub on_test: Callback<()>,
+    pub testing: bool,
+    /// Trusts exactly the key that is shown.
+    pub on_trust: Callback<()>,
+    pub on_cancel: Callback<()>,
+}
+
+/// What an export waits for. Nothing is published or sent before the user has answered.
+#[function_component(ExportQuestions)]
+pub fn export_questions(props: &ExportQuestionsProps) -> Html {
+    let on_cancel = props.on_cancel.reform(|_: MouseEvent| ());
     html! {
         <>
-                if needs_confirmation && pending_confirm_msg.is_none() {
-                    <div
-                        data-testid="gh-needs-confirmation"
-                        style="margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: var(--warn-soft);"
-                    >
-                        <strong>{"The last export was stopped and needs your confirmation. "}</strong>
-                        {"It contains non-public content you have not confirmed, so nothing was published. See the details under Export Status."}
-                        <div class="page-actions" style="margin-top: 0.6rem;">
-                            <button
-                                type="button"
-                                class="btn btn-primary btn-sm"
-                                disabled={*triggering || !git_available}
-                                onclick={on_trigger_click.clone()}
-                                data-testid="gh-review-non-public-btn"
-                            >
-                                {"Review Non-Public Content"}
-                            </button>
-                        </div>
+            if let Some(ref entries) = props.questions.entries {
+                <Notice
+                    key="confirm"
+                    title="Publish entries that are not public?"
+                    test_id="gh-confirm-non-public"
+                    focus=true
+                >
+                    <p>
+                        { if entries.len() == 1 {
+                            "This entry is not public. On the website, everybody can see it:"
+                        } else {
+                            "These entries are not public. On the website, everybody can see them:"
+                        } }
+                    </p>
+                    { view_entries(entries) }
+                    <p>
+                        {"Koillection remembers your answer for these entries, so automatic exports publish them too. To leave them out, turn on \"Only what is public\" below and save."}
+                    </p>
+                    <div class="act">
+                        <Button
+                            kind={ButtonKind::Delete}
+                            busy={props.exporting}
+                            onclick={props.on_export.reform(|_: MouseEvent| true)}
+                            test_id="gh-confirm-export-anyway-btn"
+                        >
+                            { if entries.len() == 1 { "Publish it too" } else { "Publish them too" } }
+                        </Button>
+                        <Button onclick={on_cancel.clone()}>{"Cancel"}</Button>
                     </div>
-                }
-
-                if let Some(ref unconfirmed) = *host_key {
-                    <HostKeyCard
-                        unconfirmed={unconfirmed.clone()}
-                        busy={*testing}
-                        on_confirm={on_confirm_host_key}
-                        on_cancel={on_cancel_host_key}
-                    />
-                } else if needs_host_key {
-                    <div
-                        data-testid="gh-needs-host-key"
-                        style="margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: var(--warn-soft);"
-                    >
-                        <strong>{"Exports wait until you confirm the key of your git server. "}</strong>
-                        {"The key proves that Koillection sends your export to the right server. Without your confirmation, nothing is published."}
-                        <div class="page-actions" style="margin-top: 0.6rem;">
-                            <button
-                                type="button"
-                                class="btn btn-primary btn-sm"
-                                disabled={*testing || !git_available}
-                                onclick={on_test_connection.clone()}
-                                data-testid="gh-check-host-key-btn"
-                            >
-                                { if *testing { "Checking..." } else { "Check the Server's Key" } }
-                            </button>
-                        </div>
+                </Notice>
+            } else if props.needs_confirmation {
+                <Notice key="review" title="The export waits for your answer" test_id="gh-needs-confirmation">
+                    <p>{"It contains entries that are not public and that you have not confirmed, so nothing was published."}</p>
+                    <div class="act">
+                        <Button
+                            busy={props.exporting}
+                            disabled={!props.can_connect}
+                            onclick={props.on_export.reform(|_: MouseEvent| false)}
+                            test_id="gh-review-non-public-btn"
+                        >
+                            {"Show these entries"}
+                        </Button>
                     </div>
-                }
+                </Notice>
+            }
+            if let Some(ref shown) = props.questions.host_key {
+                { view_host_key(shown, props, on_cancel) }
+            } else if props.needs_host_key {
+                <Notice
+                    title="Exports wait until you confirm the key of your git server"
+                    test_id="gh-needs-host-key"
+                >
+                    <p>{"The key proves that Koillection sends your export to the right server. Without your confirmation, nothing is published."}</p>
+                    <div class="act">
+                        <Button
+                            busy={props.testing}
+                            disabled={!props.can_connect}
+                            onclick={props.on_test.reform(|_: MouseEvent| ())}
+                            test_id="gh-check-host-key-btn"
+                        >
+                            { if props.testing { "Checking..." } else { "Check the key" } }
+                        </Button>
+                    </div>
+                </Notice>
+            }
         </>
     }
 }
 
-/// The non-public elements that an export would publish.
-pub fn view_confirmation(state: &PageState, actions: &Actions, confirm_box: &NodeRef) -> Html {
-    let PageState {
-        triggering,
-        pending_confirm_warnings,
-        pending_confirm_msg,
-        ..
-    } = state.clone();
-    let Actions {
-        on_confirm_trigger_click,
-        ..
-    } = actions.clone();
-
+fn view_entries(entries: &[VisibilityWarningItemDto]) -> Html {
     html! {
-        <>
-            if let Some(ref confirm_msg) = *pending_confirm_msg {
-                <div
-                    ref={confirm_box.clone()}
-                    class="card"
-                    data-testid="gh-confirm-non-public"
-                    style="margin-bottom: 1.5rem; background: var(--warn-soft);"
+        <ul class="long-list" tabindex="0" aria-label="Entries that are not public">
+            { for entries.iter().map(|entry| html! { <li>{ warning_label(entry) }</li> }) }
+        </ul>
+    }
+}
+
+/// Asks the user to compare the fingerprint of an SSH server.
+fn view_host_key(
+    shown: &UnconfirmedHostKey,
+    props: &ExportQuestionsProps,
+    on_cancel: Callback<MouseEvent>,
+) -> Html {
+    let UnconfirmedHostKey {
+        message,
+        key,
+        previous_fingerprint,
+    } = shown;
+    let changed = previous_fingerprint.is_some();
+    html! {
+        <Notice
+            key={key.fingerprint.clone()}
+            title={if changed { "The key of the server has changed" } else { "Is this the right server?" }}
+            test_id="gh-host-key"
+            focus=true
+        >
+            <p>{ message }</p>
+            <dl class="pairs">
+                <dt>{"Server"}</dt>
+                <dd><code data-testid="gh-host-key-server">{ &key.server }</code></dd>
+                <dt>{"Kind of key"}</dt>
+                <dd><code>{ &key.algorithm }</code></dd>
+                <dt>{ if changed { "New fingerprint" } else { "Fingerprint" } }</dt>
+                <dd><code data-testid="gh-host-key-fingerprint">{ &key.fingerprint }</code></dd>
+                if let Some(previous) = previous_fingerprint {
+                    <dt>{"Confirmed before"}</dt>
+                    <dd><code data-testid="gh-host-key-previous">{ previous }</code></dd>
+                }
+            </dl>
+            <p>
+                {"Compare the fingerprint with the one that the owner of the server publishes. On your own server, this command usually shows it: "}
+                <code>{ format!("ssh-keygen -lf {}", host_key_file(&key.algorithm)) }</code>
+            </p>
+            <div class="act">
+                <Button
+                    kind={if changed { ButtonKind::Delete } else { ButtonKind::Main }}
+                    busy={props.testing}
+                    onclick={props.on_trust.reform(|_: MouseEvent| ())}
+                    test_id="gh-host-key-confirm-btn"
                 >
-                    <h3>{"Confirm Non-Public Export"}</h3>
-                    <p>{ confirm_msg }</p>
-                    <p>{"Your confirmation is remembered for these elements, so automated exports can publish them too."}</p>
-                    if let Some(ref list) = *pending_confirm_warnings {
-                        if !list.is_empty() {
-                            <ul style="margin: 0.5rem 0 1rem 0; padding-left: 1.2rem; font-size: 0.9rem; max-height: 260px; overflow-y: auto;">
-                                { for list.iter().map(|w| html! { <li>{ warning_label(w) }</li> }) }
-                            </ul>
-                        }
-                    }
-                    <div class="page-actions">
-                        <button
-                            type="button"
-                            class="btn btn-primary"
-                            disabled={*triggering}
-                            onclick={on_confirm_trigger_click}
-                            data-testid="gh-confirm-export-anyway-btn"
-                        >
-                            {"Export Anyway"}
-                        </button>
-                        <button
-                            type="button"
-                            class="btn btn-secondary"
-                            onclick={
-                                let pending_confirm_warnings = pending_confirm_warnings.clone();
-                                let pending_confirm_msg = pending_confirm_msg.clone();
-                                Callback::from(move |_: MouseEvent| {
-                                    pending_confirm_warnings.set(None);
-                                    pending_confirm_msg.set(None);
-                                })
-                            }
-                        >
-                            {"Cancel"}
-                        </button>
-                    </div>
-                </div>
-            }
-        </>
+                    { if changed { "Trust the new key" } else { "The fingerprint is correct" } }
+                </Button>
+                <Button
+                    disabled={props.testing}
+                    onclick={on_cancel}
+                    test_id="gh-host-key-cancel-btn"
+                >
+                    {"Cancel"}
+                </Button>
+            </div>
+        </Notice>
     }
 }

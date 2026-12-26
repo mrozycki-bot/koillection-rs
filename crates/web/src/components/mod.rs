@@ -16,7 +16,6 @@ pub mod field_list;
 pub mod form;
 pub mod form_rows;
 pub mod form_state;
-pub mod host_key_card;
 pub mod icon;
 pub mod item_links;
 pub mod item_panel;

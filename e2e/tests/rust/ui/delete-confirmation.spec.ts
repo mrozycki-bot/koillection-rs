@@ -456,7 +456,7 @@ test.describe('@ui-delete-confirmation Confirmation before deleting', () => {
     const publicKey = page.getByTestId('gh-ssh-public-key');
 
     await page.goto('/tools/github-pages');
-    await page.locator('#gh-auth-method').selectOption('ssh');
+    await page.getByLabel('SSH key').check();
     // Nothing can be lost the first time, so no question.
     await generate.click();
     await expect(publicKey).toHaveValue(/^ssh-ed25519 /);

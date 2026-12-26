@@ -66,6 +66,10 @@ fn visibility_mark(visibility: &str) -> (Icon, &'static str) {
     }
 }
 
+pub fn visibility_name(visibility: &str) -> &'static str {
+    visibility_mark(visibility).1
+}
+
 /// Who can see an entry, as an icon with a word.
 pub fn view_visibility(visibility: &str) -> Html {
     let (icon, name) = visibility_mark(visibility);

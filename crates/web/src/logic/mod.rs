@@ -13,6 +13,7 @@ pub mod datum_value;
 pub mod delete_texts;
 pub mod display_settings;
 pub mod format;
+pub mod git_export_form;
 pub mod git_server_lists;
 pub mod github_pages_labels;
 pub mod history_filter;

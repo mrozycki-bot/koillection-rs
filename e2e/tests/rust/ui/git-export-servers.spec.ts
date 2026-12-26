@@ -99,7 +99,7 @@ test.describe('@ui-git-servers Git servers for the GitHub Pages export', () => {
     await expect(warning).toHaveCount(0);
     await url.fill('http://nas.lan/a/b.git');
     await expect(warning).toContainText('sent unencrypted');
-    await page.locator('#gh-auth-method').selectOption('ssh');
+    await page.getByLabel('SSH key').check();
     await expect(warning).toHaveCount(0);
   });
 });
