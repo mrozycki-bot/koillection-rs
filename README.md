@@ -258,6 +258,10 @@ just test-drop-in
 # Verify MySQL 8 -> PostgreSQL migration + koillection-rs boot & API parity
 just test-mysql-migration
 
+# Both build the production image. With `dev`, they use the development image instead
+just test-drop-in dev
+just test-mysql-migration dev
+
 # Run the Nix flake checks / build a package in Docker
 just nix-check
 just nix-build koillection-server

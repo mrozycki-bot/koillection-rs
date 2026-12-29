@@ -4,7 +4,7 @@ During development, every commit must pass formatting, linting, and all tests th
 
 ## Checking & Merging a Task
 
-- **During development:** `just check-affected` compares your work, including uncommitted and new files, with the merge base with `staging`. It prints why it runs or skips each suite and then runs the selected ones. `just check-affected --dry-run` only prints the decision. The rules are in `scripts/check.py`; a path without a rule runs the full suite.
+- **During development:** `just check-affected` compares your work, including uncommitted and new files, with the merge base with `staging`. It prints why it runs or skips each suite and then runs the selected ones. `just check-affected --dry-run` only prints the decision. The rules are in `scripts/check.py`; a path without a rule runs the full suite. The suites that test the Docker image use the development image, so a problem of the production image shows up only in the full run.
 - **Before merging:**
   1. Squash the branch into one commit and rebase it onto `staging`. The commit message explains the whole task: what changed and why.
   2. Run `just check-all` on exactly that commit, without uncommitted changes.

@@ -108,12 +108,12 @@ test-ui target="legacy-php" *args:
 # --- Stage 12 Drop-In & Migration Verification ---
 
 # Verify Legacy PHP -> koillection-rs drop-in parity (PostgreSQL DB + /uploads + JWT keys)
-test-drop-in:
-    bash e2e/scripts/test-drop-in.sh
+test-drop-in build="release":
+    bash e2e/scripts/test-drop-in.sh {{build}}
 
 # Verify MySQL 8 -> PostgreSQL migration + koillection-rs boot & API parity
-test-mysql-migration:
-    bash e2e/scripts/test-mysql-migration.sh
+test-mysql-migration build="release":
+    bash e2e/scripts/test-mysql-migration.sh {{build}}
 
 # --- Nix (in Docker, no local Nix needed) ---
 

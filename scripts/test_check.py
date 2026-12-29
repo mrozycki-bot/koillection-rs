@@ -137,9 +137,9 @@ class Running(unittest.TestCase):
 class Recording(unittest.TestCase):
     """The task tracker ignores test results outside of steps, so every suite must be one."""
 
-    def commands(self, tracker):
+    def commands(self, tracker, build="dev"):
         with mock.patch.object(check.shutil, "which", return_value=tracker):
-            return {suite: check.shell_command(suite, command, "dev", ["a.spec.ts"])
+            return {suite: check.shell_command(suite, command, build, ["a.spec.ts"])
                     for lane in check.LANES for suite, command in lane.items()}
 
     def test_every_suite_is_one_step(self):
@@ -159,6 +159,22 @@ class Recording(unittest.TestCase):
         self.assertEqual(commands["fmt"], "cargo fmt --all -- --check")
         self.assertEqual(commands["e2e-files"], "just test-rust-dev a.spec.ts")
         self.assertNotIn("task-tracker", " ".join(commands.values()))
+
+    def test_only_the_full_run_uses_the_release_image(self):
+        recipes = {"dev": "just test-rust-dev", "release": "just test-rust-parallel"}
+        for build, e2e in recipes.items():
+            with self.subTest(build):
+                commands = self.commands(None, build)
+                self.assertEqual(commands["e2e"], e2e)
+                self.assertEqual(commands["mysql"], f"just test-mysql-migration {build}")
+                self.assertTrue(commands["drop-in"].endswith(f" just test-drop-in {build}"))
+        for mode, build in (("all", "release"), ("affected", "dev")):
+            with self.subTest(mode), mock.patch.object(check, "run", return_value=[]) as run, \
+                    mock.patch.object(check, "changed_paths", return_value={"Cargo.lock"}), \
+                    mock.patch.object(check, "git", return_value="base"), mock.patch("builtins.print"), \
+                    mock.patch("sys.argv", ["check.py", mode]):
+                check.main()
+                self.assertEqual(run.call_args.args[1], build)
 
 
 class ChangedPaths(unittest.TestCase):

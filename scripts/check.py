@@ -23,7 +23,8 @@ LOGS = ROOT / "target" / "check"
 # --- What to run ---
 
 # Suites in the order in which they start. The two lanes run side by side: the first uses Cargo on
-# this computer, the second Docker. {args} is filled with test files, {image} is "dev" or "parallel".
+# this computer, the second Docker. {args} is filled with test files, {build} is the variant of the
+# Docker image (see BUILD in the Dockerfile): "release" in the full run, otherwise "dev".
 # {step} records the suite in the task tracker. The recipes of the E2E tests do that themselves.
 LANES = [
     {
@@ -36,15 +37,15 @@ LANES = [
     },
     {
         "typecheck": "{step} just e2e-typecheck",
-        "e2e": "just test-rust-{image}",
-        "e2e-files": "just test-rust-{image} {args}",
+        "e2e": "just test-rust-{recipe}",
+        "e2e-files": "just test-rust-{recipe} {args}",
         "nix": "{step} just nix-check",
-        "mysql": "{step} just test-mysql-migration",
+        "mysql": "{step} just test-mysql-migration {build}",
         # A project of its own, because this test deletes the data of its stack. Without the INT trap,
         # the Bash of macOS skips the EXIT trap after Ctrl+C.
         "drop-in": "export COMPOSE_PROJECT_NAME=koi-drop-in; trap 'exit 130' INT; "
                    "trap 'docker compose -f e2e/docker-compose.e2e.yml --profile \"*\" down -v' EXIT; "
-                   "{step} just test-drop-in",
+                   "{step} just test-drop-in {build}",
         "php": "just test-php",
     },
 ]
@@ -150,13 +151,14 @@ def describe(suite, reasons):
     return f"  run   {suite:<11} {'; '.join(parts)}"
 
 
-def shell_command(suite, command, image="", args=()):
+def shell_command(suite, command, build="release", args=()):
     """Fills the placeholders. Without the task tracker, the command runs as it is."""
     step = f"task-tracker step --name {suite} --" if shutil.which("task-tracker") else ""
-    return command.format(step=step, image=image, args=" ".join(args)).strip()
+    recipe = {"release": "parallel", "dev": "dev"}[build]
+    return command.format(step=step, build=build, recipe=recipe, args=" ".join(args)).strip()
 
 
-def run(plan, image, args):
+def run(plan, build, args):
     failed = []
     stopped = threading.Event()
     # The E2E tests start when this file is gone. Next to a build of all crates they would be so slow
@@ -179,7 +181,7 @@ def run(plan, image, args):
             start = time.monotonic()
             with log.open("w") as output:
                 code = subprocess.run(
-                    ["bash", "-euo", "pipefail", "-c", shell_command(suite, command, image, args)],
+                    ["bash", "-euo", "pipefail", "-c", shell_command(suite, command, build, args)],
                     cwd=ROOT, env=environment, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT).returncode
             if code:
                 failed.append(suite)
@@ -231,7 +233,7 @@ def main():
     files = [path for path in plan.get("e2e-files", {}).get("E2E test file", []) if (ROOT / path).exists()]
     if "e2e-files" in plan and not files:
         del plan["e2e-files"]
-    failed = run(plan, "parallel" if options.mode == "all" else "dev", [f.removeprefix("e2e/") for f in files])
+    failed = run(plan, "release" if options.mode == "all" else "dev", [f.removeprefix("e2e/") for f in files])
     if failed:
         sys.exit(f"Failed: {', '.join(failed)}")
     print("All selected suites passed" if options.mode == "affected" else "The full run passed")

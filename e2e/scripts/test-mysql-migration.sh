@@ -10,6 +10,8 @@ set -euo pipefail
 # 4. Verifies 100% row count parity and that all PostgreSQL foreign keys are recreated
 #    (the same ones as in an empty database that has only the schema of migrations/).
 # 5. Boots `koillection-rs` against the migrated PostgreSQL DB and verifies login + API endpoints.
+#
+#   test-mysql-migration.sh [release|dev]    (see BUILD in the Dockerfile)
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SUFFIX="$$"
@@ -26,7 +28,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "=== [MySQL Migration Test] 1/5: Building koillection-rs Docker image ==="
-docker build -t "${IMAGE_NAME}" "${ROOT_DIR}"
+docker build --build-arg BUILD="${1:-release}" -t "${IMAGE_NAME}" "${ROOT_DIR}"
 
 echo "=== [MySQL Migration Test] 2/5: Starting temporary MySQL 8.4 + PostgreSQL 18 containers ==="
 docker network create "${NET_NAME}" >/dev/null

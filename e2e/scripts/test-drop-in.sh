@@ -14,6 +14,8 @@ set -euo pipefail
 #    passes `koillection-rs clean-up --dry-run` with 0 orphaned files.
 # 7. Restart koillection-rs and verify that interrupted imports and GitHub Pages exports, and only
 #    those, are marked as failed, and that waiting and interrupted exports are started again.
+#
+#   test-drop-in.sh [release|dev]    (see BUILD in the Dockerfile)
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 COMPOSE_FILE="${ROOT_DIR}/e2e/docker-compose.e2e.yml"
@@ -249,7 +251,7 @@ docker exec "${PG_CID}" psql -v ON_ERROR_STOP=1 -U postgres -d koillection \
     -c "UPDATE koi_user SET date_format = 'm/d/Y' WHERE username = 'special1'"
 
 echo "=== [Drop-In Test] 4/7: Booting koillection-rs against the exact Legacy PHP DB, /uploads & JWT keys ==="
-"${COMPOSE[@]}" --profile rust-yew build koillection-rust
+"${COMPOSE[@]}" --profile rust-yew build --build-arg BUILD="${1:-release}" koillection-rust
 "${COMPOSE[@]}" --profile rust-yew up -d --no-start koillection-rust
 RUST_CID="$("${COMPOSE[@]}" ps -aq koillection-rust)"
 docker cp "${TMP_DIR}/jwt/private.pem" "${RUST_CID}:/app/config/jwt/private.pem"
