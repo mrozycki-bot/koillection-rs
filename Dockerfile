@@ -25,13 +25,22 @@ RUN rustup target add wasm32-unknown-unknown && \
         | tar -xz -C /usr/local/bin && \
     chmod +x /usr/local/bin/trunk
 
-# Server and web are built in stages of their own, so that Docker builds them side by side. In each
-# source stage, an empty main.rs stands in for the other crate, which the workspace needs.
+# Server and web are built in stages of their own, so that Docker builds them side by side. The
+# workspace needs both crates, so in each stage an empty one stands in for the other. It has no
+# dependencies: a change to the Cargo.toml of one crate then does not build the other one again.
+FROM toolchain AS stand-ins
+
+RUN for crate in server web; do \
+        mkdir -p "$crate/src" && \
+        echo "fn main() {}" > "$crate/src/main.rs" && \
+        printf '[package]\nname = "koillection-%s"\nversion.workspace = true\nedition.workspace = true\n' "$crate" \
+            > "$crate/Cargo.toml" || exit 1; \
+    done
+
 FROM toolchain AS server-src
 
 COPY Cargo.toml Cargo.lock ./
-COPY crates/web/Cargo.toml crates/web/Cargo.toml
-RUN mkdir crates/web/src && echo "fn main() {}" > crates/web/src/main.rs
+COPY --from=stand-ins /src/web crates/web
 COPY migrations ./migrations
 COPY crates/shared crates/shared
 COPY crates/server crates/server
@@ -41,38 +50,48 @@ COPY crates/web/fonts crates/web/fonts
 FROM toolchain AS web-src
 
 COPY Cargo.toml Cargo.lock ./
-COPY crates/server/Cargo.toml crates/server/Cargo.toml
-RUN mkdir crates/server/src && echo "fn main() {}" > crates/server/src/main.rs
+COPY --from=stand-ins /src/server crates/server
 COPY crates/shared crates/shared
 COPY crates/web crates/web
 
 # Compile the dependencies with dummy sources first, so that source edits do not repeat it
-FROM toolchain AS deps
+FROM toolchain AS server-deps
 
 COPY Cargo.toml Cargo.lock ./
+COPY --from=stand-ins /src/web crates/web
 COPY crates/shared/Cargo.toml crates/shared/Cargo.toml
 COPY crates/server/Cargo.toml crates/server/Cargo.toml
-COPY crates/web/Cargo.toml crates/web/Cargo.toml
 
-RUN mkdir -p crates/shared/src crates/server/src crates/web/src && \
+RUN mkdir -p crates/shared/src crates/server/src && \
     echo "pub fn dummy() {}" > crates/shared/src/lib.rs && \
     echo "pub fn dummy() {}" > crates/server/src/lib.rs && \
     echo "fn main() {}" > crates/server/src/main.rs && \
-    echo "fn main() {}" > crates/web/src/main.rs && \
     cargo build --release -p koillection-server && \
+    rm -rf crates
+
+FROM toolchain AS web-deps
+
+COPY Cargo.toml Cargo.lock ./
+COPY --from=stand-ins /src/server crates/server
+COPY crates/shared/Cargo.toml crates/shared/Cargo.toml
+COPY crates/web/Cargo.toml crates/web/Cargo.toml
+
+RUN mkdir -p crates/shared/src crates/web/src && \
+    echo "pub fn dummy() {}" > crates/shared/src/lib.rs && \
+    echo "fn main() {}" > crates/web/src/main.rs && \
     cargo build --release --target wasm32-unknown-unknown -p koillection-web && \
     rm -rf crates
 
 # Every build touches the sources first: cargo compares file times, and the compiled dummies and the
 # kept build folders, which all branches share, can be newer than the sources
-FROM deps AS server-release
+FROM server-deps AS server-release
 
 COPY --from=server-src /src ./
 RUN find crates migrations -type f -exec touch {} + && \
     cargo build --release -p koillection-server && \
     cp target/release/koillection-server /koillection-server
 
-FROM deps AS web-release
+FROM web-deps AS web-release
 
 COPY --from=web-src /src ./
 RUN find crates -type f -exec touch {} + && \
