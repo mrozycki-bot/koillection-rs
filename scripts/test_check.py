@@ -24,9 +24,9 @@ class Rules(unittest.TestCase):
             "README.md": set(),
             "docs/implementation_plan.md": set(),
             ".task-tracker.toml": set(),
-            "Cargo.lock": FULL,
-            "Cargo.toml": FULL,
-            "crates/server/Cargo.toml": FULL,
+            "Cargo.lock": FULL - {"nix"},
+            "Cargo.toml": FULL - {"nix"},
+            "crates/server/Cargo.toml": FULL - {"nix"},
             "migrations/0001_initial_schema.sql": FULL,
             "Dockerfile": FULL,
             ".dockerignore": FULL,
@@ -50,6 +50,7 @@ class Rules(unittest.TestCase):
             "crates/server/src/services/github_pages/site/style.css": {"unit", "e2e", "drop-in"},
             "e2e/tests/rust/api/features.spec.ts": {"typecheck", "e2e-files"},
             "e2e/tests/shared/api/features.spec.ts": {"typecheck", "e2e-files", "php"},
+            "e2e/tests/rust/api/shared-answers.spec.ts-snapshots/member-api-linux.txt": {"e2e"},
             "e2e/fixtures/rust/db.ts": {"typecheck", "e2e"},
             "e2e/fixtures/shared/db.ts": {"typecheck", "e2e", "php"},
             "e2e/adapters/legacy-php.ts": {"typecheck", "e2e", "php"},
@@ -73,6 +74,10 @@ class Rules(unittest.TestCase):
         for path in ("rust-toolchain.toml", "crates/web/index.html", "crates/web/logo.svg", "crates/new/src/lib.rs"):
             with self.subTest(path):
                 self.assertEqual(suites(path), FULL)
+
+    def test_dependencies_do_not_hide_a_change_to_nix(self):
+        self.assertNotIn("nix", suites("Cargo.lock", "crates/web/Cargo.toml", "crates/web/src/app.rs"))
+        self.assertIn("nix", suites("Cargo.lock", "flake.nix"))
 
     def test_no_change_runs_nothing(self):
         self.assertEqual(suites(), set())

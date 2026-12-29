@@ -61,7 +61,8 @@ FULL = set(SUITES) - {"php"} - set(INCLUDES.values())
 PHP_SUITE = r"e2e/(tests|fixtures)/shared/.*|e2e/adapters/legacy-php\.ts"
 RULES = [
     ("documentation", r"docs/.*|[^/]+\.md|\.task-tracker\.toml", set()),
-    ("dependencies", r"Cargo\.lock|(.*/)?Cargo\.toml", FULL),
+    # Without `nix`, which would compile all dependencies again. Only the full run finds problems there.
+    ("dependencies", r"Cargo\.lock|(.*/)?Cargo\.toml", FULL - {"nix"}),
     ("migrations", r"migrations/.*", FULL),
     ("Docker image", r"Dockerfile|\.dockerignore|docker/.*", FULL),
     ("the check tool and the recipes", r"scripts/.*|justfile", FULL),
@@ -81,6 +82,7 @@ RULES = [
     ("addresses of the pages", r"crates/web/src/router\.rs", {"tool-tests", "unit-web", "e2e"}),
     ("web code", r"crates/web/.*\.(rs|css)", {"unit-web", "e2e"}),
     ("E2E test file", r"e2e/tests/.*\.spec\.ts", {"typecheck", "e2e-files"}),
+    ("E2E snapshots", r"e2e/tests/.*\.spec\.ts-snapshots/.*", {"e2e"}),
     ("E2E fixtures and adapters", r"e2e/(fixtures|adapters)/.*\.ts", {"typecheck", "e2e"}),
     ("parallel E2E run", r"e2e/scripts/test-parallel\.sh|e2e/docker-compose\.parallel\.yml", {"e2e"}),
     ("drop-in test", r"e2e/scripts/test-drop-in\.sh", {"drop-in"}),

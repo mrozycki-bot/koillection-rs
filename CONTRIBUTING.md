@@ -9,7 +9,7 @@ During development, every commit must pass formatting, linting, and all tests th
   1. Squash the branch into one commit and rebase it onto `staging`. The commit message explains the whole task: what changed and why.
   2. Run `just check-all` on exactly that commit, without uncommitted changes.
   3. Fast-forward `staging` to it. If `staging` has moved in the meantime, rebase and run `just check-all` again.
-- The full run must not use the selection. A test that fails there but was not selected is a bug in the selection rules and gets a new rule. The only exception is the rule for the tests against Legacy PHP, see section 4.
+- The full run must not use the selection. A test that fails there but was not selected is a bug in the selection rules and gets a new rule. There are two exceptions: the rule for the tests against Legacy PHP, see section 4, and `nix` after a change to a `Cargo.toml` or `Cargo.lock`. Compiling all dependencies again in Nix takes minutes, so `just check-affected` leaves it to the full run. If you expect problems there, for example with a crate that needs a system library, run `just nix-check` yourself.
 - **Recording:** agents run every test and check through the user's task tracker, which records how long it took and what failed. `just check-affected --dry-run` needs no recording.
   - During development: `task-tracker run --task KOI-12 --reason development -- just check-affected`
   - Before merging: `task-tracker run --task KOI-12 --reason pre-merge -- just check-all`
