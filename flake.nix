@@ -49,13 +49,15 @@
 
           craneLib = (crane.mkLib pkgs).overrideToolchain (_: rustToolchain);
 
+          relativeTo = path: lib.removePrefix (toString ./. + "/") (toString path);
+
           # Include Cargo files, SQL migrations, and Yew HTML/CSS/font/Trunk files
           src = lib.cleanSourceWith {
             src = ./.;
             filter =
               path: type:
               let
-                relPath = lib.removePrefix (toString ./. + "/") (toString path);
+                relPath = relativeTo path;
               in
               (craneLib.filterCargoSources path type)
               || (lib.hasPrefix "migrations" relPath)
@@ -67,8 +69,39 @@
               || (lib.hasSuffix "Trunk.toml" relPath);
           };
 
-          commonArgs = {
+          # Server and web get only the files they need, so that an edit in one crate does not build the
+          # other one again. The workspace still needs the other crate: its manifest stays, and an empty
+          # main.rs stands in for its code. The Dockerfile does the same.
+          standIn = crate: ''
+            mkdir -p crates/${crate}/src
+            echo "fn main() {}" > crates/${crate}/src/main.rs
+          '';
+          serverSrc = lib.cleanSourceWith {
             inherit src;
+            filter =
+              path: type:
+              let
+                relPath = relativeTo path;
+              in
+              !(lib.hasPrefix "crates/web/" relPath)
+              || relPath == "crates/web/Cargo.toml"
+              # The published website of the Git export uses the same fonts, and a test compares the colours
+              || lib.hasPrefix "crates/web/fonts" relPath
+              || relPath == "crates/web/styles"
+              || relPath == "crates/web/styles/tokens.css";
+          };
+          webSrc = lib.cleanSourceWith {
+            inherit src;
+            filter =
+              path: type:
+              let
+                relPath = relativeTo path;
+              in
+              !(lib.hasPrefix "migrations" relPath)
+              && (!(lib.hasPrefix "crates/server/" relPath) || relPath == "crates/server/Cargo.toml");
+          };
+
+          commonArgs = {
             strictDeps = true;
             # For AVIF images: dav1d decodes them, and the encoder rav1e needs nasm on x86-64
             nativeBuildInputs = [
@@ -81,8 +114,13 @@
           };
 
           # Backend (native) dependencies & binary
+          serverArgs = commonArgs // {
+            src = serverSrc;
+            postPatch = standIn "web";
+          };
+
           serverCargoArtifacts = craneLib.buildDepsOnly (
-            commonArgs
+            serverArgs
             // {
               pname = "koillection-server-deps";
               cargoExtraArgs = "-p koillection-server";
@@ -90,7 +128,7 @@
           );
 
           koillection-server = craneLib.buildPackage (
-            commonArgs
+            serverArgs
             // {
               pname = "koillection-server";
               cargoArtifacts = serverCargoArtifacts;
@@ -102,7 +140,12 @@
           );
 
           # Frontend (Yew WASM) dependencies & Trunk bundle
-          wasmArgs = commonArgs // {
+          webCommonArgs = commonArgs // {
+            src = webSrc;
+            postPatch = standIn "server";
+          };
+
+          wasmArgs = webCommonArgs // {
             pname = "koillection-web";
             CARGO_BUILD_TARGET = "wasm32-unknown-unknown";
             cargoExtraArgs = "-p koillection-web";
@@ -110,7 +153,7 @@
           };
 
           # Web unit tests run natively: the WASM build below cannot execute them
-          webTestArgs = commonArgs // {
+          webTestArgs = webCommonArgs // {
             pname = "koillection-web-native";
             cargoExtraArgs = "-p koillection-web";
           };
