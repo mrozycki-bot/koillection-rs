@@ -16,6 +16,7 @@ pub mod loans;
 pub mod logs;
 pub mod me;
 pub mod metrics;
+pub mod oidc;
 pub mod photos;
 pub mod public_config;
 pub mod scrapers;
@@ -45,6 +46,7 @@ use tower_http::trace::TraceLayer;
 use crate::api::error::ApiError;
 use crate::api::request_security::{no_store, protect, RequestSecurity};
 use crate::auth::extractor::{AuthUser, AuthUserIdSlot};
+use crate::auth::oidc::{CALLBACK_PATH, LOGIN_PATH};
 use crate::services::github_pages::notify_content_changed;
 use crate::state::AppState;
 
@@ -78,6 +80,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/auth/first-connection", post(auth::first_connection))
         .route("/api/auth/refresh", post(auth::refresh))
         .route("/api/auth/status", get(auth::status))
+        .route(LOGIN_PATH, get(oidc::login))
+        .route(CALLBACK_PATH, get(oidc::callback))
+        .route("/api/me/oidc", get(oidc::get_link))
+        .route("/api/me/oidc/link", post(oidc::start_link))
+        .route("/api/me/oidc/unlink", post(oidc::unlink))
         // Users endpoints
         .route("/api/users", get(users::list_users))
         .route("/api/users/{id}", get(users::get_user))

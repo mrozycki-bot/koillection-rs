@@ -6,6 +6,7 @@ use sqlx::postgres::PgConnectOptions;
 
 use crate::api::client_address::{TrustedProxies, TrustedProxiesError};
 use crate::api::request_security::{RequestSecurity, RequestSecurityError};
+use crate::auth::oidc::{OidcSettings, OidcSettingsError, OidcVariables};
 use crate::services::ssrf::AllowedLocalServers;
 
 /// Default maximum upload body size (100 MiB) when `UPLOAD_MAX_FILESIZE` is not set.
@@ -51,6 +52,8 @@ pub struct AppConfig {
     pub cookie_secure: Option<String>,
     /// Checked by [`AppConfig::trusted_proxies`].
     pub trusted_proxies: Option<String>,
+    /// Checked by [`AppConfig::oidc_settings`].
+    pub oidc: OidcVariables,
     pub upload_max_filesize: usize,
     pub allowed_local_servers: AllowedLocalServers,
     pub listen_addr: std::net::IpAddr,
@@ -87,6 +90,13 @@ impl AppConfig {
         let cors_allow_origin = env::var("CORS_ALLOW_ORIGIN").ok();
         let cookie_secure = env::var("COOKIE_SECURE").ok();
         let trusted_proxies = env::var("TRUSTED_PROXIES").ok();
+        let oidc = OidcVariables {
+            issuer: env::var("OIDC_ISSUER").ok(),
+            client_id: env::var("OIDC_CLIENT_ID").ok(),
+            client_secret: env::var("OIDC_CLIENT_SECRET").ok(),
+            public_url: env::var("OIDC_PUBLIC_URL").ok(),
+            button_label: env::var("OIDC_BUTTON_LABEL").ok(),
+        };
         let upload_max_filesize =
             parse_upload_max_filesize(env::var("UPLOAD_MAX_FILESIZE").ok().as_deref());
 
@@ -127,6 +137,7 @@ impl AppConfig {
             cors_allow_origin,
             cookie_secure,
             trusted_proxies,
+            oidc,
             upload_max_filesize,
             allowed_local_servers,
             listen_addr,
@@ -152,6 +163,11 @@ impl AppConfig {
     /// Checks which reverse proxies may tell the address of a client. Only `serve` needs them.
     pub fn trusted_proxies(&self) -> Result<TrustedProxies, TrustedProxiesError> {
         TrustedProxies::new(self.trusted_proxies.as_deref())
+    }
+
+    /// Checks the settings of the OpenID Connect provider, `None` without any. Only `serve` needs them.
+    pub fn oidc_settings(&self) -> Result<Option<OidcSettings>, OidcSettingsError> {
+        OidcSettings::new(&self.oidc)
     }
 
     /// `DATABASE_URL`, or else the separate settings. Those are used as they are, without a URL in

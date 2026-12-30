@@ -9,7 +9,7 @@ use crate::components::bare_page::BarePage;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::field::{Checkbox, TextField};
 use crate::components::form::{Form, SaveError};
-use crate::router::Route;
+use crate::router::{use_oidc_problem, Route};
 
 #[function_component(LoginPage)]
 pub fn login_page() -> Html {
@@ -19,7 +19,8 @@ pub fn login_page() -> Html {
     let login = use_state(String::new);
     let password = use_state(String::new);
     let stay_signed_in = use_state(|| true);
-    let error = use_state(|| Option::<String>::None);
+    let oidc_problem = use_oidc_problem();
+    let error = use_state(|| oidc_problem.map(|problem| problem.message().to_string()));
     let submitting = use_state(|| false);
 
     if auth.loading {
@@ -32,6 +33,11 @@ pub fn login_page() -> Html {
         return html! { <Redirect<Route> to={Route::Collections} /> };
     }
 
+    // The button is outside of the form, so it takes over the choice in its address
+    let oidc_login = auth.oidc.clone().map(|oidc| {
+        let url = format!("{}?staySignedIn={}", oidc.login_url, *stay_signed_in);
+        (url, oidc.button_label)
+    });
     let on_submit = {
         let login = login.clone();
         let password = password.clone();
@@ -106,6 +112,9 @@ pub fn login_page() -> Html {
                     { if *submitting { "Signing in..." } else { "Sign in" } }
                 </Button>
             </Form>
+            if let Some((url, label)) = oidc_login {
+                <a class="btn" href={url} data-testid="login-oidc">{ label }</a>
+            }
         </BarePage>
     }
 }

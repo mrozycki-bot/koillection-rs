@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use koillection_shared::{Feature, MeDto, UserSummary};
+use koillection_shared::{AuthStatusResponse, Feature, MeDto, OidcLoginDto, UserSummary};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
@@ -43,6 +43,8 @@ pub struct AuthState {
     pub has_users: bool,
     pub user: Option<UserSummary>,
     pub preferences: Preferences,
+    /// How to sign in without a password, if the server offers it.
+    pub oidc: Option<OidcLoginDto>,
 }
 
 impl AuthState {
@@ -61,15 +63,13 @@ impl Default for AuthState {
             has_users: true,
             user: None,
             preferences: Preferences::default(),
+            oidc: None,
         }
     }
 }
 
 pub enum AuthAction {
-    Loaded {
-        has_users: bool,
-        user: Option<UserSummary>,
-    },
+    Loaded(AuthStatusResponse),
     SetUser(UserSummary),
     SetPreferences(Preferences),
     Logout,
@@ -80,17 +80,19 @@ impl Reducible for AuthState {
 
     fn reduce(self: Rc<Self>, action: Self::Action) -> Rc<Self> {
         match action {
-            AuthAction::Loaded { has_users, user } => Rc::new(Self {
+            AuthAction::Loaded(status) => Rc::new(Self {
                 loading: false,
-                has_users,
-                user,
+                has_users: status.has_users,
+                user: status.user,
                 preferences: self.preferences.clone(),
+                oidc: status.oidc,
             }),
             AuthAction::SetUser(user) => Rc::new(Self {
                 loading: false,
                 has_users: true,
                 user: Some(user),
                 preferences: self.preferences.clone(),
+                oidc: self.oidc.clone(),
             }),
             AuthAction::SetPreferences(preferences) => Rc::new(Self {
                 preferences,
@@ -101,6 +103,7 @@ impl Reducible for AuthState {
                 has_users: self.has_users,
                 user: None,
                 preferences: Preferences::default(),
+                oidc: self.oidc.clone(),
             }),
         }
     }
@@ -116,20 +119,21 @@ pub fn use_preferences() -> Preferences {
 }
 
 async fn load_auth_status(state: AuthContext) {
-    let (has_users, user) = match api::fetch_auth_status().await {
-        Ok(status) => (status.has_users, status.user),
-        Err(_) => (true, None),
-    };
-    state.dispatch(AuthAction::Loaded { has_users, user });
+    let status = api::fetch_auth_status()
+        .await
+        .unwrap_or(AuthStatusResponse {
+            has_users: true,
+            authenticated: false,
+            user: None,
+            oidc: None,
+        });
+    state.dispatch(AuthAction::Loaded(status));
 }
 
 /// Loads the signed-in user again after a change that affects them. Keeps the known one if that fails.
 pub async fn refresh_user(state: AuthContext) {
     if let Ok(status) = api::fetch_auth_status().await {
-        state.dispatch(AuthAction::Loaded {
-            has_users: status.has_users,
-            user: status.user,
-        });
+        state.dispatch(AuthAction::Loaded(status));
     }
 }
 

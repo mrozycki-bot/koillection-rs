@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use clap::Parser;
 use koillection_server::auth::jwt::JwtManager;
+use koillection_server::auth::oidc::OidcProvider;
 use koillection_server::cli::clean_up::run_clean_up;
 use koillection_server::cli::migrate_from_mysql::run_migrate_from_mysql;
 use koillection_server::cli::refresh_cached_values::run_refresh_cached_values;
@@ -133,6 +134,10 @@ async fn run_serve() -> anyhow::Result<()> {
     config.check_app_secret()?;
     let security = Arc::new(config.request_security()?);
     let trusted_proxies = Arc::new(config.trusted_proxies()?);
+    let oidc = match config.oidc_settings()? {
+        Some(settings) => Some(Arc::new(OidcProvider::new(settings, &config.app_secret)?)),
+        None => None,
+    };
     if let Some(ref driver) = config.db_driver {
         if driver.contains("mysql") {
             tracing::warn!(
@@ -256,6 +261,7 @@ async fn run_serve() -> anyhow::Result<()> {
         security,
         trusted_proxies,
         login_limiter: Arc::default(),
+        oidc,
         import_drafts,
         import_tx,
         github_pages_tx,

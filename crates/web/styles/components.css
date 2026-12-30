@@ -2917,6 +2917,11 @@ pre.box {
   border-top: 1px solid var(--line);
 }
 
+/* The bar reaches the end of the page, so another form after it needs that space again */
+.form:has(> .save) ~ .form {
+  margin-top: calc(var(--page-end) + 32px);
+}
+
 .saved {
   align-self: center;
 }

@@ -20,19 +20,19 @@ use koillection_shared::{
     ImportMappingRequest, ImportPreviewDto, InventoryCheckRequest, InventoryCreateRequest,
     InventoryDto, ItemAutocompleteItem, ItemCreateRequest, ItemDto, ItemNeighboursDto,
     ItemUpdateRequest, LoanCreateRequest, LoanDto, LogDto, LoginRequest, MeDto, MeUpdateRequest,
-    PhotoCreateRequest, PhotoDto, PhotoUpdateRequest, PrintableListDto, PublicConfigDto,
-    RootDisplayConfigurationsResponse, ScrapeRequest, ScrapeResultDto, ScraperCreateRequest,
-    ScraperDto, ScraperUpdateRequest, SearchCreateRequest, SearchDto, SearchExecuteRequest,
-    SearchExecuteResponse, SearchResultsDto, SearchSection, SearchUpdateRequest,
-    SharedAlbumDetailDto, SharedCollectionDetailDto, SharedFeaturesDto, SharedHeadingsDto,
-    SharedItemDetailDto, SharedProfileDto, SharedTagDetailDto, SharedWishlistDetailDto,
-    SignatureDto, SortWishesRequest, StatisticsDto, SuggestedFieldDto, TagAutocompleteItem,
-    TagCategoryCreateRequest, TagCategoryDto, TagCategoryUpdateRequest, TagCreateRequest, TagDto,
-    TagUpdateRequest, TagUsagePageDto, TemplateCreateRequest, TemplateDto, TemplateUpdateRequest,
-    TransferWishRequest, TriggerGitHubPagesExportRequest, UnusedTagsDto,
-    UpdateGitHubPagesConfigRequest, WishCreateRequest, WishDto, WishUpdateRequest,
-    WishlistCreateRequest, WishlistDeleteImpactDto, WishlistDto, WishlistUpdateRequest,
-    WEB_APP_HEADER,
+    OidcLinkDto, OidcLinkRequest, OidcLinkStartDto, PhotoCreateRequest, PhotoDto,
+    PhotoUpdateRequest, PrintableListDto, PublicConfigDto, RootDisplayConfigurationsResponse,
+    ScrapeRequest, ScrapeResultDto, ScraperCreateRequest, ScraperDto, ScraperUpdateRequest,
+    SearchCreateRequest, SearchDto, SearchExecuteRequest, SearchExecuteResponse, SearchResultsDto,
+    SearchSection, SearchUpdateRequest, SharedAlbumDetailDto, SharedCollectionDetailDto,
+    SharedFeaturesDto, SharedHeadingsDto, SharedItemDetailDto, SharedProfileDto,
+    SharedTagDetailDto, SharedWishlistDetailDto, SignatureDto, SortWishesRequest, StatisticsDto,
+    SuggestedFieldDto, TagAutocompleteItem, TagCategoryCreateRequest, TagCategoryDto,
+    TagCategoryUpdateRequest, TagCreateRequest, TagDto, TagUpdateRequest, TagUsagePageDto,
+    TemplateCreateRequest, TemplateDto, TemplateUpdateRequest, TransferWishRequest,
+    TriggerGitHubPagesExportRequest, UnusedTagsDto, UpdateGitHubPagesConfigRequest,
+    WishCreateRequest, WishDto, WishUpdateRequest, WishlistCreateRequest, WishlistDeleteImpactDto,
+    WishlistDto, WishlistUpdateRequest, WEB_APP_HEADER,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -222,6 +222,20 @@ pub async fn submit_first_connection(
 
 pub async fn submit_login(req: &LoginRequest) -> Result<AuthSessionResponse, String> {
     post_json("/api/auth/login", req).await
+}
+
+pub async fn fetch_oidc_link() -> Result<OidcLinkDto, String> {
+    get_json("/api/me/oidc").await
+}
+
+/// Returns the page of the provider where the browser has to go.
+pub async fn start_oidc_link(req: &OidcLinkRequest) -> Result<OidcLinkStartDto, String> {
+    post_json("/api/me/oidc/link", req).await
+}
+
+pub async fn unlink_oidc(req: &OidcLinkRequest) -> Result<(), String> {
+    send(accept_json(Request::post("/api/me/oidc/unlink")).json(req)).await?;
+    Ok(())
 }
 
 // --- Display Configurations ---

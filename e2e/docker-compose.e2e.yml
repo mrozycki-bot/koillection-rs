@@ -77,6 +77,11 @@ services:
       ALLOWED_LOCAL_SERVERS: mock-images:80
       # Makes the test runner a proxy, so that tests can act as clients with different addresses
       TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      OIDC_ISSUER: http://mock-oidc
+      OIDC_CLIENT_ID: koillection
+      OIDC_CLIENT_SECRET: mock-client-secret
+      OIDC_PUBLIC_URL: http://koillection-rust
+      OIDC_BUTTON_LABEL: Use the mock provider
     volumes:
       - e2e_uploads:/uploads
     depends_on:
@@ -105,6 +110,21 @@ services:
       timeout: 5s
       retries: 15
 
+  # An OpenID Connect provider. The browser of the tests and the app reach it at the same address
+  mock-oidc:
+    profiles: ["rust-yew"]
+    image: node:22-alpine
+    command: ["node", "/srv/server.mjs"]
+    environment:
+      ISSUER: http://mock-oidc
+    volumes:
+      - ./mock-oidc:/srv:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/jwks > /dev/null || exit 1"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
   playwright:
     profiles: ["runner"]
     image: mcr.microsoft.com/playwright:v1.52.0-noble
@@ -119,6 +139,7 @@ services:
       UPLOADS_DIR: /uploads
       GIT_REPOS_DIR: /srv/git
       GIT_SERVER_URL: ssh://git@git-server/srv/git
+      MOCK_OIDC_URL: http://mock-oidc
     volumes:
       - ./:/work
       - e2e_uploads:/uploads

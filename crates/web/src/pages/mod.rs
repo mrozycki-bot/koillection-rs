@@ -21,6 +21,7 @@ pub mod loan_form;
 pub mod loans;
 pub mod login;
 pub mod more;
+pub mod oidc_link;
 pub mod overview;
 pub mod photo_form;
 pub mod profile;

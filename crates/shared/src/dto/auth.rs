@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::dto::{FeaturesDto, MeDto};
+use crate::dto::{FeaturesDto, MeDto, OidcLoginDto};
 
 /// Legacy API Platform JWT login request (`POST /api/authentication_token`, username only).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,4 +86,7 @@ pub struct AuthStatusResponse {
     pub has_users: bool,
     pub authenticated: bool,
     pub user: Option<UserSummary>,
+    /// `None` if the server has no OpenID Connect provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oidc: Option<OidcLoginDto>,
 }

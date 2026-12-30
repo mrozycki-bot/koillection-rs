@@ -93,6 +93,32 @@ pub async fn get_me(
     Ok((StatusCode::OK, Json(dto)))
 }
 
+/// Checks the password that a signed-in user entered to confirm a change, `None` if it is right.
+/// Wrong ones count for the limit of failed logins. `missing` is the message without a password.
+pub(super) async fn wrong_current_password(
+    state: &AppState,
+    client: &ClientAddress,
+    user: &UserRow,
+    current_password: &str,
+    missing: &str,
+) -> Result<Option<ConstraintViolation>, ApiError> {
+    if current_password.is_empty() {
+        return Ok(Some(violation("currentPassword", missing)));
+    }
+    let attempt = state
+        .login_limiter
+        .start(client, Account::SignedIn(&user.id))
+        .await?;
+    if verify_password(current_password, &user.password).await {
+        attempt.succeeded();
+        return Ok(None);
+    }
+    Ok(Some(violation(
+        "currentPassword",
+        "The current password is incorrect.",
+    )))
+}
+
 /// `PATCH /api/me` and `PUT /api/me`
 /// Changing the password or email needs `currentPassword`. A new password ends all other logins.
 pub async fn update_me(
@@ -139,25 +165,10 @@ pub async fn update_me(
     let changes_credentials = new_email.is_some() || new_password.is_some();
     if changes_credentials {
         let current_password = payload.current_password.as_deref().unwrap_or_default();
-        if current_password.is_empty() {
-            violations.push(violation(
-                "currentPassword",
-                "Enter your current password to change your password or email.",
-            ));
-        } else {
-            let attempt = state
-                .login_limiter
-                .start(&client, Account::SignedIn(&user_id))
-                .await?;
-            if verify_password(current_password, &auth.user.password).await {
-                attempt.succeeded();
-            } else {
-                violations.push(violation(
-                    "currentPassword",
-                    "The current password is incorrect.",
-                ));
-            }
-        }
+        let missing = "Enter your current password to change your password or email.";
+        violations.extend(
+            wrong_current_password(&state, &client, &auth.user, current_password, missing).await?,
+        );
     }
 
     let visibility = match payload.visibility.as_deref() {

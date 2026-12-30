@@ -45,7 +45,8 @@ pub(crate) fn issue_token(
     .map_err(|err| ApiError::internal(format!("JWT signing error: {err}")))
 }
 
-const USER_SELECT_COLUMNS: &str = "id, username, email, password, avatar, enabled, roles, \
+pub(super) const USER_SELECT_COLUMNS: &str =
+    "id, username, email, password, avatar, enabled, roles, \
     currency, locale, timezone, date_format, first_day_of_week, disk_space_allowed, visibility, \
     last_date_of_activity, theme, wishlists_feature_enabled, tags_feature_enabled, \
     signs_feature_enabled, albums_feature_enabled, loans_feature_enabled, \
@@ -347,6 +348,7 @@ pub async fn status(
             has_users: user_count > 0,
             authenticated,
             user: summary,
+            oidc: state.oidc.as_ref().map(|provider| provider.login_dto()),
         }),
     ))
 }

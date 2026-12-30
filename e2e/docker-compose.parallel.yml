@@ -7,6 +7,14 @@ services:
       args:
         BUILD: ${E2E_BUILD}
     ports: !reset []
+    # The browser is in the networks of all stacks, where only these names are unique
+    environment:
+      OIDC_ISSUER: http://${COMPOSE_PROJECT_NAME}-mock-oidc-1
+      OIDC_PUBLIC_URL: http://${COMPOSE_PROJECT_NAME}-koillection-rust-1
+
+  mock-oidc:
+    environment:
+      ISSUER: http://${COMPOSE_PROJECT_NAME}-mock-oidc-1
 
   git-server:
     image: ${E2E_PROJECT}-git-server

@@ -84,6 +84,17 @@ impl ApiError {
         }
     }
 
+    /// Another server that the request needs does not work.
+    pub fn unavailable(detail: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            title: "An error occurred".to_string(),
+            detail: detail.into(),
+            violations: None,
+            retry_after: None,
+        }
+    }
+
     pub fn internal(detail: impl Into<String>) -> Self {
         tracing::error!("Internal server error: {}", detail.into());
         Self {

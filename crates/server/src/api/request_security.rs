@@ -109,6 +109,16 @@ impl RequestSecurity {
         }
     }
 
+    /// Whether cookies for the app at `address` are for https. Unlike [`Self::is_https`], this also
+    /// works for requests without `Origin`, such as a return from another website.
+    pub fn uses_https(&self, address: &Url) -> bool {
+        match self.cookie_secure {
+            CookieSecure::Always => true,
+            CookieSecure::Never => false,
+            CookieSecure::Auto => address.scheme() == "https",
+        }
+    }
+
     /// Allows other origins to use the API with a token. They cannot use the login cookie, because
     /// `Access-Control-Allow-Credentials` is never sent, and [`WEB_APP_HEADER`] must not be allowed.
     fn cors_layer(&self) -> CorsLayer {
@@ -282,6 +292,22 @@ mod tests {
         assert!(allows_origin(pattern, "https://app.example.com").await);
         assert!(!allows_origin(pattern, "https://app.example.com.evil.org").await);
         assert!(!allows_origin(pattern, "http://localhost").await);
+    }
+
+    #[test]
+    fn cookies_for_an_address_follow_its_scheme_unless_set() {
+        let https = Url::parse("https://koi.example.com").expect("address");
+        let http = Url::parse("http://nas.lan").expect("address");
+        for (setting, for_https, for_http) in [
+            (None, true, false),
+            (Some("auto"), true, false),
+            (Some("always"), true, true),
+            (Some("never"), false, false),
+        ] {
+            let security = RequestSecurity::new(None, setting).expect("valid settings");
+            assert_eq!(security.uses_https(&https), for_https, "{setting:?}");
+            assert_eq!(security.uses_https(&http), for_http, "{setting:?}");
+        }
     }
 
     #[test]

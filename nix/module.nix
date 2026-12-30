@@ -12,13 +12,15 @@ let
     cfg.appSecretFile != null
     || cfg.jwtPassphraseFile != null
     || cfg.database.passwordFile != null
-    || cfg.database.urlFile != null;
+    || cfg.database.urlFile != null
+    || cfg.oidc.clientSecretFile != null;
 
   credentials =
     lib.optional (cfg.appSecretFile != null) "app_secret:${cfg.appSecretFile}"
     ++ lib.optional (cfg.jwtPassphraseFile != null) "jwt_passphrase:${cfg.jwtPassphraseFile}"
     ++ lib.optional (cfg.database.passwordFile != null) "db_password:${cfg.database.passwordFile}"
-    ++ lib.optional (cfg.database.urlFile != null) "database_url:${cfg.database.urlFile}";
+    ++ lib.optional (cfg.database.urlFile != null) "database_url:${cfg.database.urlFile}"
+    ++ lib.optional (cfg.oidc.clientSecretFile != null) "oidc_client_secret:${cfg.oidc.clientSecretFile}";
 
   startScript = pkgs.writeShellScript "koillection-rs-start" ''
     set -euo pipefail
@@ -35,6 +37,9 @@ let
       fi
       if [ -r "$CREDENTIALS_DIRECTORY/database_url" ]; then
         export DATABASE_URL="$(cat "$CREDENTIALS_DIRECTORY/database_url")"
+      fi
+      if [ -r "$CREDENTIALS_DIRECTORY/oidc_client_secret" ]; then
+        export OIDC_CLIENT_SECRET="$(cat "$CREDENTIALS_DIRECTORY/oidc_client_secret")"
       fi
     fi
 
@@ -277,6 +282,43 @@ in
       };
     };
 
+    oidc = {
+      issuer = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "https://id.example.com/application/o/koillection/";
+        description = "Issuer of an OpenID Connect provider through which users can sign in (`OIDC_ISSUER`), exactly as the provider shows it. `null` disables this login.";
+      };
+
+      clientId = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        example = "koillection";
+        description = "ID of the client at the provider (`OIDC_CLIENT_ID`).";
+      };
+
+      clientSecretFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        example = "/run/secrets/koillection-oidc-client-secret";
+        description = "Path to a file containing `OIDC_CLIENT_SECRET` (loaded securely via systemd LoadCredential). Required unless `environmentFile` provides it.";
+      };
+
+      publicUrl = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        example = "https://collections.example.com";
+        description = "Address of the app in the browser, without a path (`OIDC_PUBLIC_URL`). The redirect address at the provider is this followed by `/api/auth/oidc/callback`.";
+      };
+
+      buttonLabel = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "Sign in with Authentik";
+        description = "Text of the button on the login page (`OIDC_BUTTON_LABEL`).";
+      };
+    };
+
     nginx = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -311,6 +353,15 @@ in
         # Nix cannot look into environmentFile; the server itself refuses to start without APP_SECRET.
         assertion = cfg.appSecretFile != null || cfg.environmentFile != null;
         message = "services.koillection-rs needs an APP_SECRET: set services.koillection-rs.appSecretFile, or set services.koillection-rs.environmentFile to a file that contains APP_SECRET.";
+      }
+      {
+        assertion = cfg.oidc.issuer == null || (cfg.oidc.clientId != "" && cfg.oidc.publicUrl != "");
+        message = "services.koillection-rs.oidc.clientId and oidc.publicUrl must be set when services.koillection-rs.oidc.issuer is set.";
+      }
+      {
+        # Without the issuer, the server would refuse to start because of the secret alone
+        assertion = cfg.oidc.clientSecretFile == null || cfg.oidc.issuer != null;
+        message = "services.koillection-rs.oidc.issuer must be set when services.koillection-rs.oidc.clientSecretFile is set.";
       }
       {
         assertion = !cfg.nginx.enable || cfg.nginx.hostName != "";
@@ -386,6 +437,14 @@ in
         }
         // lib.optionalAttrs (trustedProxies != [ ]) {
           TRUSTED_PROXIES = lib.concatStringsSep "," trustedProxies;
+        }
+        // lib.optionalAttrs (cfg.oidc.issuer != null) {
+          OIDC_ISSUER = cfg.oidc.issuer;
+          OIDC_CLIENT_ID = cfg.oidc.clientId;
+          OIDC_PUBLIC_URL = cfg.oidc.publicUrl;
+        }
+        // lib.optionalAttrs (cfg.oidc.issuer != null && cfg.oidc.buttonLabel != null) {
+          OIDC_BUTTON_LABEL = cfg.oidc.buttonLabel;
         }
         // lib.optionalAttrs useLocalSocket {
           DATABASE_URL = "postgresql:///${cfg.database.name}?host=/run/postgresql";

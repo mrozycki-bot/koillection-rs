@@ -55,6 +55,7 @@ class Rules(unittest.TestCase):
             "e2e/fixtures/shared/db.ts": {"typecheck", "e2e", "php"},
             "e2e/adapters/legacy-php.ts": {"typecheck", "e2e", "php"},
             "e2e/adapters/yew-spa.ts": {"typecheck", "e2e"},
+            "e2e/mock-oidc/server.mjs": {"e2e"},
             "e2e/scripts/test-parallel.sh": {"e2e"},
             "e2e/docker-compose.parallel.yml": {"e2e"},
             "e2e/scripts/test-drop-in.sh": {"drop-in"},

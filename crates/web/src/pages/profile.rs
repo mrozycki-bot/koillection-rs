@@ -17,6 +17,7 @@ use crate::components::page_head::PageHead;
 use crate::components::toast::use_toaster;
 use crate::logic::account_changes::me_changes;
 use crate::logic::format::{format_bytes, format_day};
+use crate::pages::oidc_link::OidcLink;
 use crate::pages::settings::view_account_tabs;
 use crate::router::Route;
 
@@ -58,6 +59,7 @@ pub fn profile_page() -> Html {
             <div data-testid="profile-page">
                 <PageHead title="Profile" />
                 { loader.view(|me| html! { <ProfileForm me={(*me).clone()} /> }) }
+                <OidcLink />
             </div>
         </AppLayout>
     }

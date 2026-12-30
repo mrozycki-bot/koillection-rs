@@ -25,6 +25,11 @@ pub struct LoginCookies {
 }
 
 impl LoginCookies {
+    /// For a browser that reaches the server over https, or not, independent of the request.
+    pub fn new(https: bool) -> Self {
+        Self { https }
+    }
+
     /// Headers that sign the browser in with `login`, for as long as its token is valid.
     pub fn issue(self, login: &LoginToken) -> HeaderMap {
         let token = &login.token;
@@ -77,7 +82,7 @@ pub fn login_cookie_token(headers: &HeaderMap) -> Option<&str> {
     cookie_value(headers, SECURE_COOKIE).or_else(|| cookie_value(headers, PLAIN_COOKIE))
 }
 
-fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(super) fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(COOKIE)
         .iter()

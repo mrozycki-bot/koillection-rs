@@ -85,6 +85,7 @@ RULES = [
     ("E2E test file", r"e2e/tests/.*\.spec\.ts", {"typecheck", "e2e-files"}),
     ("E2E snapshots", r"e2e/tests/.*\.spec\.ts-snapshots/.*", {"e2e"}),
     ("E2E fixtures and adapters", r"e2e/(fixtures|adapters)/.*\.ts", {"typecheck", "e2e"}),
+    ("mock provider of the E2E tests", r"e2e/mock-oidc/.*", {"e2e"}),
     ("parallel E2E run", r"e2e/scripts/test-parallel\.sh|e2e/docker-compose\.parallel\.yml", {"e2e"}),
     ("drop-in test", r"e2e/scripts/test-drop-in\.sh", {"drop-in"}),
     ("MySQL migration test", r"e2e/scripts/test-mysql-migration\.sh", {"mysql"}),

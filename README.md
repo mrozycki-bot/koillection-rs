@@ -58,6 +58,8 @@ The headings that you choose for your collections, wishlists and albums, and for
 | `TRUSTED_PROXIES` | *(unset)* | IP addresses or networks of your reverse proxies, separated by commas (e.g. `127.0.0.1,fd00:5::/64`). Set it when you use a reverse proxy, so that failed logins are limited for each client. The server refuses to start when an entry is invalid. See [Limit for failed logins](#limit-for-failed-logins). |
 | `UPLOAD_MAX_FILESIZE` | `100M` | Max HTTP upload body size (e.g. `20M`, `100M`, `1G`). |
 | `ALLOWED_LOCAL_SERVERS` | *(empty)* | Servers on the local network that scraping and image downloads of CSV imports may connect to, as comma-separated `host:port` entries (e.g. `nas.lan:8080,192.168.1.5:80`). By default only public addresses are allowed. An entry matches only that exact host and port. Cloud metadata and link-local addresses are always blocked. |
+| `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` / `OIDC_PUBLIC_URL` | *(unset)* | Login through an OpenID Connect provider. Set all four or none; the server refuses to start otherwise. See [Login with OpenID Connect](#login-with-openid-connect). |
+| `OIDC_BUTTON_LABEL` | `Use single sign-on` | Text of the button for it on the login page. |
 | `PUID` / `PGID` | *(unset)* | Optional UID/GID user-switching in Docker when starting as `root`. |
 
 Unlike the PHP version, scraping from a URL does not run the JavaScript of the page, so content that a page loads with JavaScript is not found. As a workaround, open the page in your browser, save it as a complete web page and open "Fill in from a web page" in the form and choose "From file". Images and links that have a relative address in the saved file are left empty, which includes the images that the browser saved next to the file. Images with a full `http` or `https` address are downloaded by the server.
@@ -88,7 +90,7 @@ Outgoing requests for scraping do not use a proxy: `HTTP_PROXY` and similar vari
 
 ### Application secret
 
-`APP_SECRET` is used only to encrypt the credentials of the GitHub Pages export. Logins do not depend on it (they use the JWT keypair), so changing it signs nobody out. Maintenance commands do not need it.
+`APP_SECRET` encrypts the credentials of the GitHub Pages export, and a cookie for the few minutes in which someone signs in at an OpenID Connect provider. Existing logins do not depend on it (they use the JWT keypair), so changing it signs nobody out. Maintenance commands do not need it.
 
 **Updating from a version that started without `APP_SECRET`:** set it before you update. At startup, credentials that were encrypted with the old public default are encrypted again with your secret. The old default is publicly known, so if you used the GitHub export without an `APP_SECRET`, also replace the access token or deploy key.
 
@@ -123,6 +125,23 @@ Behind a reverse proxy, all requests come from the address of the proxy, so set 
 Without `TRUSTED_PROXIES`, the server cannot tell the clients behind a proxy apart. When a request with the headers of a proxy comes from a private or loopback address, only the limit of 5 for each username applies, and the server logs a warning. Someone who keeps entering wrong passwords for your username can then also lock you out. A proxy with a public address must be set: otherwise all its clients share the limit of 25.
 
 If you use no proxy, set `TRUSTED_PROXIES=127.0.0.1`. Clients on your local network then cannot avoid the limit of 25 by sending the headers of a proxy.
+
+### Login with OpenID Connect
+
+Users can sign in through one OpenID Connect provider, such as Authentik, Authelia or Keycloak, in addition to their password.
+
+1. Create a confidential client (also called "web application") with the authorization code flow at your provider. Its redirect address is `OIDC_PUBLIC_URL` followed by `/api/auth/oidc/callback`, for example `https://collections.example.com/api/auth/oidc/callback`.
+2. Set `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` to the values of this client.
+3. Set `OIDC_ISSUER` to the issuer exactly as the provider shows it, including a `/` at the end if there is one. The provider describes itself at this address followed by `/.well-known/openid-configuration`.
+4. Set `OIDC_PUBLIC_URL` to the address of the app in the browser, without a path. This login works only at that address, because the provider sends the browser back there. With `COOKIE_SECURE=auto`, its login cookie is `Secure` if the address starts with `https://`.
+
+Each user then links an account of the provider once, under "Single sign-on" in the profile. This needs the current password, and so does unlinking. Nobody is linked by name or email, because users can enter any email address here. New users are still created by an administrator, and the provider decides nothing about their rights.
+
+- Signing out ends the login here, not the one at the provider.
+- Disabling someone at the provider does not end a login that already exists here, which can last a month, and does not stop the password. Disable the user in the administration, too.
+- The provider may be on the local network and may use plain `http`, but then others in the network can read and change its answers. The server does not accept certificates of a private certificate authority.
+- Links belong to the issuer. After a change of `OIDC_ISSUER`, users have to link their accounts again.
+- If the provider is down, the server still starts, and signing in with a password works.
 
 ### Access from other origins
 

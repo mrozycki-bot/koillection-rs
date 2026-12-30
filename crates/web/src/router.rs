@@ -1,4 +1,4 @@
-use koillection_shared::Feature;
+use koillection_shared::{Feature, OidcProblem};
 use serde::{Deserialize, Serialize};
 use yew::hook;
 use yew_router::prelude::*;
@@ -17,6 +17,21 @@ pub fn use_parent_query() -> Option<String> {
         .and_then(|query| query.parent)
         // Anything else is not an id and could change the address of the request
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
+
+/// The query with which the server sends the browser back when signing in elsewhere did not work.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OidcProblemQuery {
+    pub oidc_problem: Option<OidcProblem>,
+}
+
+/// The [`OidcProblemQuery`] of the current address. Unknown problems are ignored.
+#[hook]
+pub fn use_oidc_problem() -> Option<OidcProblem> {
+    use_location()
+        .and_then(|location| location.query::<OidcProblemQuery>().ok())
+        .and_then(|query| query.oidc_problem)
 }
 
 /// The query of the pages with search results.

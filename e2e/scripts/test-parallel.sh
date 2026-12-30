@@ -47,7 +47,7 @@ echo "=== Starting ${STACKS} stacks ==="
 docker volume create koillection_e2e_node_modules >/dev/null
 pids=()
 for ((i = 1; i <= STACKS; i++)); do
-    stack "$i" up -d --wait koillection-rust git-server mock-http &
+    stack "$i" up -d --wait koillection-rust git-server mock-http mock-oidc &
     pids+=("$!")
 done
 for i in "${!pids[@]}"; do

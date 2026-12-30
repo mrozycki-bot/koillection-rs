@@ -8,6 +8,7 @@ if (stacks > 0) {
   const host = `${process.env.E2E_PROJECT}-${stack}`;
   process.env.BASE_URL = `http://${host}-koillection-rust-1`;
   process.env.DATABASE_URL = `postgresql://postgres:password@${host}-postgresql-1:5432/koillection`;
+  process.env.MOCK_OIDC_URL = `http://${host}-mock-oidc-1`;
   process.env.UPLOADS_DIR = `/stacks/${stack}/uploads`;
   process.env.GIT_REPOS_DIR = `/stacks/${stack}/git`;
   process.env.MOCK_SERVER_DIR = `/stacks/${stack}/mock-http`;
