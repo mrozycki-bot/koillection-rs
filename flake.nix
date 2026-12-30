@@ -70,11 +70,14 @@
           };
 
           # Server and web get only the files they need, so that an edit in one crate does not build the
-          # other one again. The workspace still needs the other crate: its manifest stays, and an empty
-          # main.rs stands in for its code. The Dockerfile does the same.
+          # other one again. The workspace needs both crates, so an empty one stands in for the other. It
+          # has no dependencies, so that a change to the other Cargo.toml does not matter either. The
+          # Dockerfile does the same.
           standIn = crate: ''
             mkdir -p crates/${crate}/src
             echo "fn main() {}" > crates/${crate}/src/main.rs
+            printf '[package]\nname = "koillection-${crate}"\nversion.workspace = true\nedition.workspace = true\n' \
+              > crates/${crate}/Cargo.toml
           '';
           serverSrc = lib.cleanSourceWith {
             inherit src;
@@ -84,7 +87,6 @@
                 relPath = relativeTo path;
               in
               !(lib.hasPrefix "crates/web/" relPath)
-              || relPath == "crates/web/Cargo.toml"
               # The published website of the Git export uses the same fonts, and a test compares the colours
               || lib.hasPrefix "crates/web/fonts" relPath
               || relPath == "crates/web/styles"
@@ -98,7 +100,7 @@
                 relPath = relativeTo path;
               in
               !(lib.hasPrefix "migrations" relPath)
-              && (!(lib.hasPrefix "crates/server/" relPath) || relPath == "crates/server/Cargo.toml");
+              && !(lib.hasPrefix "crates/server" relPath);
           };
 
           commonArgs = {
